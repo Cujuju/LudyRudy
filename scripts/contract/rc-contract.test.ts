@@ -265,6 +265,19 @@ function fileContracts(target: () => ContractTarget) {
       expect.objectContaining({ name, path: `${BUCKET}/${name}`, isDir: false }))));
   });
 
+  it('memory root aliases with and without a trailing slash share the same entries', async () => {
+    const { rc, seedFile } = target();
+    const slashRoot = remoteFs(MEMORY_REMOTE, '/');
+    const seed = `${BUCKET}/seed.txt`;
+    const copy = `${BUCKET}/via-slash.txt`;
+    await seedFile(MEMORY_REMOTE, seed);
+    await expect(rc.call('operations/list', { fs: slashRoot, remote: '' })).resolves.toMatchObject({
+      list: [expect.objectContaining({ Name: BUCKET, IsDir: true })],
+    });
+    await rc.call('operations/copyfile', copyRequest(MEMORY_FS, seed, slashRoot, copy));
+    await expect(rc.stat(MEMORY_REMOTE, copy)).resolves.toMatchObject({ name: 'via-slash.txt', isDir: false, size: SEEDS.original.bytes });
+  });
+
   it.each(['crypt', 'backing'] as const)('crypt shows backing names and deleting through the %s view removes both entries', async (view) => {
     const { rc, seedFile } = target();
     await createCrypt(rc);
@@ -424,10 +437,10 @@ for (const [name, start] of [['real', startRealTarget], ['fake', startFakeTarget
     });
     if (real) managedContracts(target);
     else {
-      it('handles POSIX absolute local paths without looping at root', async () => {
+      it('copies POSIX absolute local paths from root and excludes relative paths', async () => {
         const { rc, seedFile } = target();
         const localRemote = 'contract-local';
-        const fs = remoteFs(localRemote, '/tmp/ludyrudy-posix');
+        const fs = remoteFs(localRemote, '/tmp/demo/');
         await createConfig(rc, MEMORY_REMOTE, 'memory');
         await createConfig(rc, localRemote, 'local');
         await seedFile(MEMORY_REMOTE, 'occupied/keep.txt', 'replacement');
@@ -436,6 +449,24 @@ for (const [name, start] of [['real', startRealTarget], ['fake', startFakeTarget
         await expect(rc.call('operations/list', { fs, remote: 'occupied' })).resolves.toMatchObject({
           list: [expect.objectContaining({ Name: 'keep.txt', Size: SEEDS.replacement.bytes, IsDir: false })],
         });
+
+        const absoluteFromRoot = 'tmp/demo/absolute.txt';
+        const relativePath = 'relative.txt';
+        await seedFile(localRemote, `/${absoluteFromRoot}`);
+        await seedFile(localRemote, relativePath);
+        const root = { fs: remoteFs(localRemote, '/'), remote: '' };
+        await expect(rc.call('operations/stat', root)).resolves.toMatchObject({ item: { IsDir: true } });
+        await rc.call('operations/mkdir', root);
+        await expect(rc.call('operations/list', root)).resolves.toMatchObject({
+          list: [expect.objectContaining({ Name: 'tmp', IsDir: true })],
+        });
+
+        const { jobid } = await rc.call('sync/copy', {
+          srcFs: root.fs, dstFs: MEMORY_FS, _async: true, _config: { DryRun: false }, _filter: { ExcludeRule: [] },
+        });
+        await expect.poll(() => rc.call('job/status', { jobid })).toMatchObject({ finished: true, success: true });
+        await expect.soft(rc.stat(MEMORY_REMOTE, absoluteFromRoot)).resolves.toMatchObject({ isDir: false, size: SEEDS.original.bytes });
+        await expect(rc.stat(MEMORY_REMOTE, relativePath)).resolves.toBeNull();
       });
     }
   });
