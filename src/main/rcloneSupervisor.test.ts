@@ -34,7 +34,7 @@ vi.mock('electron', () => ({
 }));
 vi.mock('./updater', () => ({ updates: { status: vi.fn(), check: vi.fn(), download: vi.fn(), quitAndInstall: vi.fn() } }));
 vi.mock('./window', () => ({ mainWindow: () => ({ webContents: mocks.sender }), isQuitting: () => false }));
-vi.mock('node:child_process', () => ({ spawn: mocks.spawn }));
+vi.mock('node:child_process', async (importOriginal) => ({ ...await importOriginal<typeof import('node:child_process')>(), spawn: mocks.spawn }));
 vi.mock('node:timers/promises', { spy: true });
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>();
@@ -938,23 +938,30 @@ describe('RcloneSupervisor', () => {
     expect(rmSync).toHaveBeenCalledWith(vi.mocked(linkSync).mock.calls[0]?.[0], { force: true });
   });
 
-  it.each(['local owner', 'foreign owner', 'foreign reclaim intent'])('checks liveness before reclaiming a lease with a %s', async (entry) => {
+  it.each([
+    'local owner', 'foreign machine', 'unknown machine', 'foreign PID namespace', 'foreign reclaim intent',
+    ...(process.platform === 'linux' || process.platform === 'darwin' ? ['prior boot'] : []),
+  ])('applies reclaim rules to a lease with a %s', async (entry) => {
     const configPath = join(directory, 'rclone.conf');
     const lockPath = `${configPath}.ludyrudy.lock`;
     acquireConfigLease(configPath, 'daemon');
-    const record = { ...JSON.parse(await readFile(lockPath, 'utf8')) as { namespace: string }, pid: 999_999, childPid: process.pid };
+    const record = { ...JSON.parse(await readFile(lockPath, 'utf8')) as { machine: string; boot: string | null; pidNamespace: string }, pid: 999_999, childPid: process.pid };
     await writeFile(lockPath, JSON.stringify(record));
     expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
-    const foreignNamespace = '0000000000999999';
-    await writeFile(lockPath, JSON.stringify({ ...record, childPid: null, namespace: entry === 'foreign owner' ? foreignNamespace : record.namespace }));
-    if (entry === 'foreign reclaim intent') {
+    const foreign = '0000000000999999';
+    const priorBoot = entry === 'prior boot';
+    const machine = entry === 'foreign machine' ? foreign : entry === 'unknown machine' ? null : record.machine;
+    const boot = priorBoot ? foreign : record.boot;
+    const pidNamespace = entry === 'foreign PID namespace' || priorBoot ? foreign : record.pidNamespace;
+    const pid = priorBoot ? process.pid : record.pid;
+    await writeFile(lockPath, JSON.stringify({ ...record, machine, boot, pidNamespace, pid, childPid: priorBoot ? process.pid : null }));
+    if (entry === 'foreign reclaim intent' || priorBoot) {
       await mkdir(`${lockPath}.reclaim`);
-      await writeFile(join(`${lockPath}.reclaim`, `${foreignNamespace}-${record.pid}-${crypto.randomUUID()}`), '');
+      await writeFile(join(`${lockPath}.reclaim`, `${priorBoot ? machine : foreign}-${boot ?? 'none'}-${pidNamespace}-${pid}-${crypto.randomUUID()}`), '');
     }
-    if (entry !== 'local owner') return expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
+    if (entry !== 'local owner' && !priorBoot) return expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
     acquireConfigLease(configPath, 'encryption').release();
-    await writeFile(lockPath, JSON.stringify({ ...record, childPid: null, namespace: null }));
-    expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
+    expect(statSync(`${lockPath}.reclaim`, { throwIfNoEntry: false })).toBeUndefined();
   });
 
   it('preserves the action conflict when a competing lease prevents restart', async () => {

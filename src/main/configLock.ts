@@ -1,27 +1,38 @@
+import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, copyFileSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
-import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
 const MAX_SYMLINK_HOPS = 40;
 const LEASE_ATTEMPTS = 3;
 const LOCK_MODE = 0o600;
-const PID_NAMESPACE_HEX_LENGTH = 16;
-function getPidNamespace(): string | null {
+const IDENTITY_HEX_LENGTH = 16;
+const IDENTITY_COMMAND_OPTIONS = { encoding: 'utf8', timeout: 2_000 } as const;
+type Identity = { machine: string | null; boot: string | null; pidNamespace: string | null };
+let identity: Identity | undefined;
+function hashIdentity(read: () => string | undefined): string | null {
   try {
-    const host = hostname();
-    if (!host) return null;
-    const identity = [process.platform, host];
-    if (process.platform === 'linux') {
-      const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
-      const pidNamespace = readlinkSync('/proc/self/ns/pid');
-      if (!bootId || !pidNamespace) return null;
-      identity.push(bootId, pidNamespace);
-    }
-    return createHash('sha256').update(identity.join('\0')).digest('hex').slice(0, PID_NAMESPACE_HEX_LENGTH);
+    const value = read()?.trim();
+    return value ? createHash('sha256').update(value).digest('hex').slice(0, IDENTITY_HEX_LENGTH) : null;
   } catch { return null; }
 }
-const PID_NAMESPACE = getPidNamespace();
+function localIdentity(): Identity {
+  if (identity) return identity;
+  const platform = process.platform;
+  let machine = null, boot = null, pidNamespace = null;
+  if (platform === 'linux') {
+    machine = hashIdentity(() => readFileSync('/etc/machine-id', 'utf8')) ?? hashIdentity(() => readFileSync('/var/lib/dbus/machine-id', 'utf8'));
+    boot = hashIdentity(() => readFileSync('/proc/sys/kernel/random/boot_id', 'utf8'));
+    pidNamespace = hashIdentity(() => readlinkSync('/proc/self/ns/pid'));
+  } else if (platform === 'darwin') {
+    machine = hashIdentity(() => /"IOPlatformUUID"\s*=\s*"([^"]+)"/.exec(execFileSync('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], IDENTITY_COMMAND_OPTIONS))?.[1]);
+    boot = hashIdentity(() => execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], IDENTITY_COMMAND_OPTIONS));
+  } else if (platform === 'win32') {
+    machine = hashIdentity(() => /MachineGuid\s+REG_SZ\s+(\S+)/.exec(execFileSync('reg', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid'], { ...IDENTITY_COMMAND_OPTIONS, windowsHide: true }))?.[1]);
+  }
+  if (platform === 'darwin' || platform === 'win32') pidNamespace = hashIdentity(() => `${platform}:host`);
+  return identity = { machine, boot, pidNamespace };
+}
 const CONFLICT = 'Another LudyRudy process is using this rclone config. Close it or wait and try again.';
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const releasedTokens = new Set<string>();
@@ -33,7 +44,7 @@ export interface ConfigLease {
 }
 
 type Owner = 'daemon' | 'encryption';
-type LockRecord = { token: string; pid: number; childPid: number | null; owner: Owner; namespace: string | null };
+type LockRecord = Identity & { token: string; pid: number; childPid: number | null; owner: Owner };
 
 export function resolveCanonicalConfigPath(path: string): string {
   let candidate = resolve(path);
@@ -71,8 +82,8 @@ function readLock(path: string, throwOnReadError = false) {
     return null;
   }
   try {
-    const { token, pid, childPid, namespace } = (JSON.parse(contents) as Partial<LockRecord> | null) ?? {};
-    return typeof token === 'string' ? { contents, token, pid, childPid, namespace } : null;
+    const { token, pid, childPid, machine, boot, pidNamespace } = (JSON.parse(contents) as Partial<LockRecord> | null) ?? {};
+    return typeof token === 'string' ? { contents, token, pid, childPid, machine, boot, pidNamespace } : null;
   } catch {
     return null;
   }
@@ -89,15 +100,17 @@ function isDead(pid: number | undefined): boolean {
 }
 
 function reclaimStaleLock(path: string, token: string): void {
+  const local = localIdentity();
   const stale = readLock(path);
-  if (!PID_NAMESPACE || stale?.namespace !== PID_NAMESPACE) throw new Error(CONFLICT);
+  if (!stale || !local.machine || stale.machine !== local.machine) throw new Error(CONFLICT);
   const { pid, childPid, token: staleToken } = stale;
-  const releasedHere = pid === process.pid && releasedTokens.has(staleToken);
-  if (!releasedHere && (!isDead(pid) || (childPid != null && !isDead(childPid)))) {
+  const releasedHere = pid === process.pid && releasedTokens.has(staleToken) && (!local.boot || stale.boot === local.boot) && stale.pidNamespace === local.pidNamespace;
+  const priorBoot = Boolean(local.boot && stale.boot && stale.boot !== local.boot);
+  if (!releasedHere && !priorBoot && (!local.pidNamespace || stale.pidNamespace !== local.pidNamespace || !isDead(pid) || (childPid != null && !isDead(childPid)))) {
     throw new Error(CONFLICT);
   }
   const directory = `${path}.reclaim`;
-  const claim = `${PID_NAMESPACE}-${process.pid}-${token}`;
+  const claim = `${local.machine}-${local.boot ?? 'none'}-${local.pidNamespace ?? 'none'}-${process.pid}-${token}`;
   const marker = join(directory, claim);
   mkdirSync(directory, { recursive: true });
   try {
@@ -110,8 +123,10 @@ function reclaimStaleLock(path: string, token: string): void {
     // Publish an intent before scanning so stale reclaimers cannot delete a replacement lease.
     for (const other of readdirSync(directory)) {
       if (other === claim) continue;
-      const [namespace, pid] = other.split('-', 2);
-      if (namespace !== PID_NAMESPACE || !isDead(Number(pid))) throw new Error(CONFLICT);
+      const [machine, boot, pidNamespace, pid] = other.split('-', 4);
+      if (machine !== local.machine) throw new Error(CONFLICT);
+      const priorBoot = local.boot && boot && boot !== 'none' && boot !== local.boot;
+      if (!priorBoot && (!local.pidNamespace || pidNamespace !== local.pidNamespace || !isDead(Number(pid)))) throw new Error(CONFLICT);
       rmSync(join(directory, other), { force: true });
     }
     if (readLock(path)?.contents === stale.contents) {
@@ -131,7 +146,7 @@ function reclaimStaleLock(path: string, token: string): void {
 export function acquireConfigLease(configPath: string, owner: Owner): ConfigLease {
   configPath = resolveCanonicalConfigPath(configPath);
   const lockPath = `${configPath}.ludyrudy.lock`;
-  const record: LockRecord = { token: randomUUID(), pid: process.pid, childPid: null, owner, namespace: PID_NAMESPACE };
+  const record: LockRecord = { token: randomUUID(), pid: process.pid, childPid: null, owner, ...localIdentity() };
   const temp = `${lockPath}.${record.token}.tmp`;
   mkdirSync(dirname(configPath), { recursive: true });
   try {
