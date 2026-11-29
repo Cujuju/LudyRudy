@@ -6,10 +6,21 @@ import { errorMessage } from './actions';
 export const DIRECTORY_FRESH_MS = 60_000;
 export const QUOTA_FRESH_MS = 5 * 60_000;
 export const MAX_CACHED_DIRECTORIES = 200;
+export const MAX_CACHED_ENTRIES = 20_000;
+export const MAX_CACHED_BYTES = 8 * 1024 * 1024;
+const MAX_SCROLL_POSITIONS = 200;
+const ENTRY_OVERHEAD_BYTES = 128;
+const UTF16_CODE_UNIT_BYTES = 2;
+
+interface CacheWeight {
+  entries: number;
+  bytes: number;
+}
 
 interface CacheRecord<T> {
   value: T;
   fetchedAt: number;
+  weight?: CacheWeight;
 }
 
 interface RequestState<T> {
@@ -29,7 +40,22 @@ export function createBrowserRequest<Target, Value>(request: BrowserRequest<Targ
   const [state, setState] = createSignal<RequestState<Value>>();
   let revision = 0;
   let disposed = false;
-  onCleanup(() => { disposed = true; });
+  onCleanup(() => {
+    disposed = true;
+    setState(undefined);
+  });
+
+  function preview(key: string): Value | undefined {
+    const current = untrack(state);
+    return current?.key === key ? current.value : undefined;
+  }
+
+  function showPreview(target: Target, key: string, force: boolean): boolean {
+    const cached = force ? undefined : request.peek(target);
+    const fresh = cached?.fresh ?? false;
+    setState({ key, value: cached ? cached.value : preview(key), loading: !fresh, error: '' });
+    return fresh;
+  }
 
   async function load(target: Target | false, force = false): Promise<void> {
     if (disposed || !active()) return;
@@ -40,17 +66,12 @@ export function createBrowserRequest<Target, Value>(request: BrowserRequest<Targ
       return;
     }
     const key = request.key(target);
-    const previous = untrack(state);
-    let value = previous?.key === key ? previous.value : undefined;
     try {
-      const cached = force ? undefined : request.peek(target);
-      if (cached) value = cached.value;
-      setState({ key, value, loading: !cached?.fresh, error: '' });
-      if (cached?.fresh) return;
-      value = await request.fetch(target, force);
+      if (showPreview(target, key, force)) return;
+      const value = await request.fetch(target, force);
       if (isCurrent()) setState({ key, value, loading: false, error: '' });
     } catch (cause) {
-      if (isCurrent()) setState({ key, value, loading: false, error: errorMessage(cause) });
+      if (isCurrent()) setState({ key, value: preview(key), loading: false, error: errorMessage(cause) });
     }
   }
 
@@ -67,28 +88,52 @@ export interface BrowserCacheOptions {
   directoryFreshMs?: number;
   quotaFreshMs?: number;
   maxDirectories?: number;
+  maxEntries?: number;
+  maxBytes?: number;
 }
 
-const dirKey = (remote: string, path: string) => `${remote}\0${remotePath(path, true)}`;
+export const directoryKey = (remote: string, path: string) => `${remote}\0${remotePath(path, true)}`;
 
-function createResourceCache<T>(now: () => number, freshMs: number, maxEntries = Infinity) {
+interface CacheBudget<T> {
+  maxEntries: number;
+  maxBytes: number;
+  measure: (key: string, value: T) => CacheWeight;
+}
+
+function createResourceCache<T>(now: () => number, freshMs: number, maxRecords = Infinity, budget?: CacheBudget<T>) {
   const records = new Map<string, CacheRecord<T>>();
   const pending = new Map<string, Promise<T>>();
+  let entries = 0;
+  let bytes = 0;
 
-  function remember(key: string, record: CacheRecord<T>): void {
+  function forget(key: string): void {
+    const weight = records.get(key)?.weight;
+    if (weight) {
+      entries -= weight.entries;
+      bytes -= weight.bytes;
+    }
     records.delete(key);
-    records.set(key, record);
-    while (records.size > maxEntries) {
+  }
+
+  function remember(key: string, value: T): void {
+    forget(key);
+    const weight = budget?.measure(key, value);
+    if (weight && budget && (weight.entries > budget.maxEntries || weight.bytes > budget.maxBytes)) return;
+    records.set(key, { value, weight, fetchedAt: now() });
+    entries += weight?.entries ?? 0;
+    bytes += weight?.bytes ?? 0;
+    while (records.size > maxRecords || (budget && (entries > budget.maxEntries || bytes > budget.maxBytes))) {
       const oldest = records.keys().next().value;
       if (oldest === undefined) break;
-      records.delete(oldest);
+      forget(oldest);
     }
   }
 
   function peek(key: string) {
     const record = records.get(key);
     if (!record) return undefined;
-    remember(key, record);
+    records.delete(key);
+    records.set(key, record);
     return { value: record.value, fresh: now() - record.fetchedAt < freshMs };
   }
 
@@ -100,7 +145,7 @@ function createResourceCache<T>(now: () => number, freshMs: number, maxEntries =
       if (inflight) return inflight;
     }
     const request = fetcher().then((value) => {
-      if (pending.get(key) === request) remember(key, { value, fetchedAt: now() });
+      if (pending.get(key) === request) remember(key, value);
       return value;
     }).finally(() => {
       if (pending.get(key) === request) pending.delete(key);
@@ -110,7 +155,7 @@ function createResourceCache<T>(now: () => number, freshMs: number, maxEntries =
   }
 
   function invalidate(key: string): void {
-    records.delete(key);
+    forget(key);
     pending.delete(key);
   }
 
@@ -124,29 +169,61 @@ function createResourceCache<T>(now: () => number, freshMs: number, maxEntries =
     clear(): void {
       records.clear();
       pending.clear();
+      entries = 0;
+      bytes = 0;
     },
   };
+}
+
+function directoryWeight(key: string, listing: RemoteEntry[]): CacheWeight {
+  let codeUnits = key.length;
+  for (const entry of listing) {
+    codeUnits += entry.path.length + entry.name.length + entry.mimeType.length + entry.modTime.length
+      + (entry.id?.length ?? 0) + (entry.tier?.length ?? 0) + (entry.encrypted?.length ?? 0);
+  }
+  return { entries: listing.length, bytes: listing.length * ENTRY_OVERHEAD_BYTES + codeUnits * UTF16_CODE_UNIT_BYTES };
 }
 
 export function createBrowserCache(options: BrowserCacheOptions = {}) {
   const now = options.now ?? Date.now;
   const directories = createResourceCache<RemoteEntry[]>(now, options.directoryFreshMs ?? DIRECTORY_FRESH_MS,
-    options.maxDirectories ?? MAX_CACHED_DIRECTORIES);
+    options.maxDirectories ?? MAX_CACHED_DIRECTORIES, {
+      maxEntries: options.maxEntries ?? MAX_CACHED_ENTRIES,
+      maxBytes: options.maxBytes ?? MAX_CACHED_BYTES,
+      measure: directoryWeight,
+    });
   const quotas = createResourceCache<RemoteQuota>(now, options.quotaFreshMs ?? QUOTA_FRESH_MS);
+  const scrollPositions = new Map<string, number>();
+
+  function saveScroll(key: string, top: number): void {
+    scrollPositions.delete(key);
+    if (top > 0) scrollPositions.set(key, top);
+    if (scrollPositions.size > MAX_SCROLL_POSITIONS) {
+      const oldest = scrollPositions.keys().next().value;
+      if (oldest !== undefined) scrollPositions.delete(oldest);
+    }
+  }
 
   return {
+    saveScroll,
+    restoreScroll(key: string, fallbackTop = 0): number {
+      const top = scrollPositions.get(key);
+      if (top === undefined) return fallbackTop;
+      saveScroll(key, top);
+      return top;
+    },
     peekDirectory(remote: string, path: string) {
-      const record = directories.peek(dirKey(remote, path));
+      const record = directories.peek(directoryKey(remote, path));
       return record && { items: record.value, fresh: record.fresh };
     },
     loadDirectory(remote: string, path: string, fetcher: () => Promise<RemoteEntry[]>, opts?: { force?: boolean }) {
-      return directories.load(dirKey(remote, path), fetcher, opts);
+      return directories.load(directoryKey(remote, path), fetcher, opts);
     },
     invalidateDirectory(remote: string, path: string): void {
-      directories.invalidate(dirKey(remote, path));
+      directories.invalidate(directoryKey(remote, path));
     },
     invalidatePrefix(remote: string, prefix: string): void {
-      const exact = dirKey(remote, prefix);
+      const exact = directoryKey(remote, prefix);
       const childPrefix = exact === `${remote}\0` ? exact : `${exact}/`;
       directories.invalidateMatching((key) => key === exact || key.startsWith(childPrefix));
     },
@@ -156,6 +233,7 @@ export function createBrowserCache(options: BrowserCacheOptions = {}) {
     clear(): void {
       directories.clear();
       quotas.clear();
+      scrollPositions.clear();
     },
   };
 }

@@ -96,8 +96,7 @@ function extensionOf(name: string): string {
   return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
-function specificKindFromMime(mimeType: string): FileKind | null {
-  const mime = mimeType.toLowerCase().split(';', 1)[0]?.trim() ?? '';
+function specificKindFromMime(mime: string): FileKind | null {
   if (!mime || mime === 'application/octet-stream') return null;
   if (mime === 'application/pdf') return 'pdf';
   if (mime.startsWith('image/')) return 'image';
@@ -136,25 +135,41 @@ function timestampOf(value: string): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-export function sortEntries(entries: readonly RemoteEntry[], sort: SortState): RemoteEntry[] {
+export interface IndexedEntry {
+  entry: RemoteEntry;
+  searchName: string;
+  type: FileTypeInfo;
+  timestamp: number;
+}
+
+export function indexEntries(entries: readonly RemoteEntry[]): IndexedEntry[] {
+  return entries.map((entry) => ({
+    entry,
+    searchName: entry.name.toLowerCase(),
+    type: classifyEntry(entry),
+    timestamp: timestampOf(entry.modTime),
+  }));
+}
+
+function entryComparator(key: SortKey): (a: IndexedEntry, b: IndexedEntry) => number {
+  switch (key) {
+    case 'name': return (a, b) => compareNames(a.entry.name, b.entry.name);
+    case 'size': return (a, b) => a.entry.size - b.entry.size;
+    case 'modTime': return (a, b) => a.timestamp - b.timestamp;
+    case 'type': return (a, b) => compareLabels(a.type.label, b.type.label);
+    default: return (a, b) => compareLabels(a.entry[key] ?? '', b.entry[key] ?? '');
+  }
+}
+
+export function sortIndexedEntries(entries: readonly IndexedEntry[], sort: SortState): IndexedEntry[] {
   const factor = sort.direction === 'asc' ? 1 : -1;
   const { key } = sort;
   const groupsDirectories = key === 'name' || key === 'size';
-  const sortValue = (entry: RemoteEntry): string | number => {
-    switch (key) {
-      case 'name': return entry.name;
-      case 'size': return entry.size;
-      case 'type': return classifyEntry(entry).label;
-      case 'modTime': return timestampOf(entry.modTime);
-      default: return entry[key] ?? '';
-    }
-  };
+  const compare = entryComparator(key);
 
-  return entries.map((entry) => ({ entry, value: sortValue(entry) })).sort((a, b) => {
+  return entries.toSorted((a, b) => {
     if (groupsDirectories && a.entry.isDir !== b.entry.isDir) return a.entry.isDir ? -1 : 1;
-    const diff = typeof a.value === 'number' && typeof b.value === 'number'
-      ? a.value - b.value
-      : (key === 'name' ? compareNames : compareLabels)(String(a.value), String(b.value));
-    return diff !== 0 ? diff * factor : compareNames(a.entry.name, b.entry.name);
-  }).map(({ entry }) => entry);
+    const diff = compare(a, b);
+    return diff !== 0 || key === 'name' ? diff * factor : compareNames(a.entry.name, b.entry.name);
+  });
 }

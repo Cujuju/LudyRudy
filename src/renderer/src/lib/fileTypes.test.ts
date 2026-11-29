@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RemoteEntry } from '@shared/types';
-import { classifyEntry, isBrowserColumnList, nextSort, sortEntries } from './fileTypes';
+import { classifyEntry, indexEntries, isBrowserColumnList, nextSort, sortIndexedEntries } from './fileTypes';
 
 function entry(overrides: Partial<RemoteEntry> & { name: string }): RemoteEntry {
   return {
@@ -55,63 +55,63 @@ describe('nextSort', () => {
   });
 });
 
-describe('sortEntries', () => {
-  const items: RemoteEntry[] = [
+describe('sortIndexedEntries', () => {
+  const items = indexEntries([
     entry({ name: 'zebra.txt', size: 100, modTime: '2026-01-02T00:00:00Z' }),
     entry({ name: 'Documents', isDir: true, size: 0, modTime: '2026-01-01T00:00:00Z' }),
     entry({ name: 'alpha.pdf', size: 500, modTime: '2026-01-03T00:00:00Z' }),
     entry({ name: 'Archive', isDir: true, size: 0, modTime: '2026-01-05T00:00:00Z' }),
     entry({ name: 'banner.png', size: 250, modTime: '2026-01-04T00:00:00Z' }),
-  ];
+  ]);
 
   it('keeps folders first and sorts by name', () => {
-    expect(sortEntries(items, { key: 'name', direction: 'asc' }).map((i) => i.name))
+    expect(sortIndexedEntries(items, { key: 'name', direction: 'asc' }).map(({ entry }) => entry.name))
       .toEqual(['Archive', 'Documents', 'alpha.pdf', 'banner.png', 'zebra.txt']);
-    expect(sortEntries(items, { key: 'name', direction: 'desc' }).map((i) => i.name))
+    expect(sortIndexedEntries(items, { key: 'name', direction: 'desc' }).map(({ entry }) => entry.name))
       .toEqual(['Documents', 'Archive', 'zebra.txt', 'banner.png', 'alpha.pdf']);
   });
 
   it('sorts by type label across files and folders', () => {
-    const withArchive = [...items, entry({ name: 'bundle.zip', size: 50, modTime: '2026-01-01T00:00:00Z' })];
-    expect(sortEntries(withArchive, { key: 'type', direction: 'asc' }).map((i) => i.name))
+    const withArchive = [...items, ...indexEntries([entry({ name: 'bundle.zip', size: 50, modTime: '2026-01-01T00:00:00Z' })])];
+    expect(sortIndexedEntries(withArchive, { key: 'type', direction: 'asc' }).map(({ entry }) => entry.name))
       .toEqual(['bundle.zip', 'Archive', 'Documents', 'banner.png', 'alpha.pdf', 'zebra.txt']);
   });
 
   it('sorts by size with folders first', () => {
-    expect(sortEntries(items, { key: 'size', direction: 'desc' }).map((i) => i.name))
+    expect(sortIndexedEntries(items, { key: 'size', direction: 'desc' }).map(({ entry }) => entry.name))
       .toEqual(['Archive', 'Documents', 'alpha.pdf', 'banner.png', 'zebra.txt']);
   });
 
   it('sorts by modTime across files and folders', () => {
-    expect(sortEntries(items, { key: 'modTime', direction: 'desc' }).map((i) => i.name))
+    expect(sortIndexedEntries(items, { key: 'modTime', direction: 'desc' }).map(({ entry }) => entry.name))
       .toEqual(['Archive', 'banner.png', 'alpha.pdf', 'zebra.txt', 'Documents']);
   });
 
   it('uses ascending natural names to break descending ties and handles invalid dates', () => {
-    const files = [
+    const files = indexEntries([
       entry({ name: 'file10.txt', size: 100, modTime: 'invalid', tier: 'standard' }),
       entry({ name: 'file2.txt', size: 100, modTime: '', tier: 'STANDARD' }),
       entry({ name: 'file1.txt', size: 100, modTime: '2026-01-01T00:00:00Z', tier: 'Archive' }),
-    ];
+    ]);
     for (const key of ['name', 'size', 'type'] as const) {
-      expect(sortEntries(files, { key, direction: key === 'name' ? 'asc' : 'desc' }).map(({ name }) => name))
+      expect(sortIndexedEntries(files, { key, direction: key === 'name' ? 'asc' : 'desc' }).map(({ entry }) => entry.name))
         .toEqual(['file1.txt', 'file2.txt', 'file10.txt']);
     }
     for (const key of ['tier', 'modTime'] as const) {
-      expect(sortEntries(files.slice(0, 2), { key, direction: 'desc' }).map(({ name }) => name))
+      expect(sortIndexedEntries(files.slice(0, 2), { key, direction: 'desc' }).map(({ entry }) => entry.name))
         .toEqual(['file2.txt', 'file10.txt']);
     }
-    expect(sortEntries(files, { key: 'modTime', direction: 'desc' }).map(({ name }) => name))
+    expect(sortIndexedEntries(files, { key: 'modTime', direction: 'desc' }).map(({ entry }) => entry.name))
       .toEqual(['file1.txt', 'file2.txt', 'file10.txt']);
   });
 
   it('sorts by optional metadata columns and validates persisted column lists', () => {
-    const withTier = [
+    const withTier = indexEntries([
       entry({ name: 'cold.bin', tier: 'GLACIER' }),
       entry({ name: 'hot.bin', tier: 'STANDARD' }),
       entry({ name: 'archive.bin', tier: 'ARCHIVE' }),
-    ];
-    expect(sortEntries(withTier, { key: 'tier', direction: 'asc' }).map((i) => i.name))
+    ]);
+    expect(sortIndexedEntries(withTier, { key: 'tier', direction: 'asc' }).map(({ entry }) => entry.name))
       .toEqual(['archive.bin', 'cold.bin', 'hot.bin']);
     expect(isBrowserColumnList(['type', 'size', 'tier'])).toBe(true);
     expect(isBrowserColumnList(['type', 'bogus'])).toBe(false);
