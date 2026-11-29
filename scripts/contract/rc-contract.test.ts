@@ -423,5 +423,20 @@ for (const [name, start] of [['real', startRealTarget], ['fake', startFakeTarget
       registerJobContracts(target);
     });
     if (real) managedContracts(target);
+    else {
+      it('handles POSIX absolute local paths without looping at root', async () => {
+        const { rc, seedFile } = target();
+        const localRemote = 'contract-local';
+        const fs = remoteFs(localRemote, '/tmp/ludyrudy-posix');
+        await createConfig(rc, MEMORY_REMOTE, 'memory');
+        await createConfig(rc, localRemote, 'local');
+        await seedFile(MEMORY_REMOTE, 'occupied/keep.txt', 'replacement');
+        await rc.call('operations/copyfile', copyRequest(MEMORY_FS, 'occupied/keep.txt', fs, 'occupied/keep.txt'));
+        await expect(rc.call('operations/stat', { fs, remote: 'occupied' })).resolves.toMatchObject({ item: { IsDir: true } });
+        await expect(rc.call('operations/list', { fs, remote: 'occupied' })).resolves.toMatchObject({
+          list: [expect.objectContaining({ Name: 'keep.txt', Size: SEEDS.replacement.bytes, IsDir: false })],
+        });
+      });
+    }
   });
 }

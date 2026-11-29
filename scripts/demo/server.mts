@@ -208,12 +208,16 @@ export async function startDemoRclone() {
   }
 
   function children(entries: Map<string, RcItem>, path: string): RcItem[] {
-    return [...entries.values()].filter(({ Path }) => Path === path || !path || Path.startsWith(path + '/'));
+    const prefix = path.endsWith('/') ? path : `${path}/`;
+    return [...entries.values()].filter(({ Path }) => Path === path || !path || Path.startsWith(prefix));
   }
 
   function makeDir(entries: Map<string, RcItem>, path: string): void {
-    for (let dir = path; dir && dir !== '.'; dir = posix.dirname(dir)) {
+    for (let dir = path; dir && dir !== '.' && dir !== '/'; ) {
       if (!entries.has(dir)) entries.set(dir, item(dir));
+      const parent = posix.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
     }
   }
 
@@ -303,7 +307,7 @@ export async function startDemoRclone() {
     const dryRun = (input._config as { DryRun?: boolean } | undefined)?.DryRun;
     const rules = (input._filter as { ExcludeRule?: string[] } | undefined)?.ExcludeRule ?? [];
     const excluded = (name: string) => rules.some((rule) => posix.matchesGlob(name, rule) || posix.matchesGlob(posix.basename(name), rule));
-    const relative = (root: string, path: string) => root ? path.slice(root.length + 1) : path;
+    const relative = (root: string, path: string) => (!root ? path : root.endsWith('/') ? path.slice(root.length) : path.slice(root.length + 1));
     const work = () => {
       if (dryRun || (source.entries === target.entries && source.key === target.key)) return;
       const registry = new Set<string>();

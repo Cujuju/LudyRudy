@@ -44,6 +44,6 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm rclone:fetch
-      - run: RCLONE_CONTRACT_REQUIRED=1 pnpm test:contract --reporter=verbose
+      - run: RCLONE_CONTRACT_REQUIRED=1 pnpm test:contract
         timeout-minutes: 5
       - run: env -u ELECTRON_RUN_AS_NODE pnpm smoke
