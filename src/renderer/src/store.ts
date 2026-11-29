@@ -6,7 +6,7 @@ import type { AppSnapshot } from '@shared/ipc';
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/settings';
 import { createBrowserCache } from './lib/browserCache';
 
-export const SETTINGS_SECTIONS = ['General', 'Appearance', 'Daemon & Security', 'Notifications', 'About'] as const;
+export const SETTINGS_SECTIONS = ['General', 'Appearance', 'Daemon & Security', 'Notifications', 'Updates', 'About'] as const;
 export type SettingsSection = typeof SETTINGS_SECTIONS[number];
 
 export function createAppStore() {
@@ -81,6 +81,16 @@ export function createAppStore() {
     }
   }
 
+  async function updateUpdates(patch: Partial<AppSettings['updates']>): Promise<void> {
+    if (settingsProblem()) return;
+    setError('');
+    try {
+      await api.updateUpdates(patch);
+    } catch (cause) {
+      reportError(cause);
+    }
+  }
+
   async function refresh(): Promise<void> {
     if (refreshing()) return;
     setRefreshing(true);
@@ -95,7 +105,7 @@ export function createAppStore() {
   }
 
   return { settings, browserSession, settingsSection, setSettingsSection, build, snapshot, logs, auth, browserTarget, setBrowserTarget,
-    browserCache, launchAtLoginSupported, maximized, ready, settingsProblem, error, refreshing, updateGeneral, refresh };
+    browserCache, launchAtLoginSupported, maximized, ready, settingsProblem, error, refreshing, updateGeneral, updateUpdates, refresh };
 }
 
 export type AppStore = ReturnType<typeof createAppStore>;

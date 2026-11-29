@@ -28,7 +28,7 @@ function readOptional(file: string): Buffer | null {
 
 let current: AppSettings | undefined;
 let settingsProblem: string | null = null;
-const listeners = new Set<(value: AppSettings) => void>();
+const listeners = new Set<(next: AppSettings, prev: AppSettings) => void>();
 
 export function getSettings(): AppSettings {
   if (current) return current;
@@ -51,16 +51,16 @@ export function getSettingsProblem(): string | null {
 }
 
 export function updateSettings(patch: Partial<AppSettings>): AppSettings {
-  const previous = getSettings();
+  const prev = getSettings();
   if (settingsProblem) throw new Error(settingsProblem);
-  const next = normalizeSettings({ ...previous, ...patch });
+  const next = normalizeSettings({ ...prev, ...patch });
   writeFileAtomic(profileFile('settings.json'), JSON.stringify(next, null, 2));
   current = next;
-  for (const listener of listeners) listener(next);
+  for (const listener of listeners) listener(next, prev);
   return next;
 }
 
-export function onSettingsChange(listener: (settings: AppSettings) => void): void {
+export function onSettingsChange(listener: (next: AppSettings, prev: AppSettings) => void): void {
   listeners.add(listener);
 }
 

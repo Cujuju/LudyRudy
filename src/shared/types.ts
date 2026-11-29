@@ -1,5 +1,16 @@
 import type { MountOptionMap } from './mountOptions';
 
+/** Matches @cujuju/electron-updates UpdateStatus; kept Node-free so renderer typechecks without @types/node. */
+export type UpdateStatus =
+  | { state: 'unavailable'; reason: string }
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'up-to-date'; checkedAt: string }
+  | { state: 'available'; version: string; nightly: boolean }
+  | { state: 'downloading'; version: string; nightly: boolean; percent: number }
+  | { state: 'ready'; version: string; nightly: boolean }
+  | { state: 'error'; message: string };
+
 export interface DaemonStatus {
   state: 'stopped' | 'starting' | 'running' | 'error';
   endpoint: string | null;
