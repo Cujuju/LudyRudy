@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { acquireConfigLease, resolveCanonicalConfigPath } from './configLock';
 import { argument, resolveRclone } from './paths';
 import { configEncrypted, managedPaths, type RcloneSupervisor } from './rcloneSupervisor';
-import { getSettings, readConfigPassword, replaceConfigWithPassword, saveConfigPassword, writeFileAtomic } from './settingsStore';
+import { CONFIG_CONFLICT_ERROR, digest, getSettings, InterruptedConfigPasswordError, readConfigPassword, replaceConfigWithPassword, saveConfigPassword, writeFileAtomic } from './settingsStore';
 
 const CONFIG_TIMEOUT_MS = 10_000;
 const PASSWORD_WHITESPACE_ERROR = 'A new config password cannot start or end with whitespace.';
@@ -20,15 +20,6 @@ function runConfig(binary: string, path: string, command: string[], password: st
   });
 }
 
-function resolvedConfigPath(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return path;
-  }
-}
-
 function configSnapshot(path: string) {
   let descriptor: number;
   try {
@@ -38,8 +29,8 @@ function configSnapshot(path: string) {
     throw error;
   }
   try {
-    const { dev, ino } = fstatSync(descriptor, { bigint: true });
-    return { dev, ino, contents: readFileSync(descriptor) };
+    const { dev, ino, mode } = fstatSync(descriptor, { bigint: true });
+    return { dev, ino, mode: Number(mode), contents: readFileSync(descriptor) };
   } finally {
     closeSync(descriptor);
   }
@@ -63,30 +54,35 @@ export async function setConfigPassword(daemon: RcloneSupervisor, password: stri
     const { binaryPath } = resolveRclone(config.binaryPath);
     if (!binaryPath) throw new Error('The rclone executable could not be found.');
     const configured = managedPaths(config).configPath;
-    const configPath = resolvedConfigPath(configured);
-    const original = configSnapshot(configPath);
-    const assertUnchanged = () => {
-      const current = configSnapshot(configPath);
-      const unchanged = original === null ? current === null : current !== null &&
-        current.dev === original.dev && current.ino === original.ino && current.contents.equals(original.contents);
-      if (resolvedConfigPath(configured) !== configPath || !unchanged) {
-        throw new Error('The rclone config changed during encryption setup. Try again.');
-      }
-    };
-    const oldPassword = await readConfigPassword(configPath);
-    await mkdir(dirname(configPath), { recursive: true });
-    const directory = mkdtempSync(join(dirname(configPath), '.rclone-encryption-'));
-    const stage = join(directory, 'rclone.conf');
+    const lease = acquireConfigLease(configured, 'encryption');
+    let failed = false;
+    let directory: string | undefined;
     try {
+      const { configPath } = lease;
+      const original = configSnapshot(configPath);
+      const assertUnchanged = () => {
+        if (resolveCanonicalConfigPath(configured) !== configPath) throw new Error(CONFIG_CONFLICT_ERROR);
+        const current = configSnapshot(configPath);
+        const unchanged = original === null ? current === null : current !== null &&
+          current.dev === original.dev && current.ino === original.ino &&
+          current.mode === original.mode && current.contents.equals(original.contents);
+        if (!unchanged) throw new Error(CONFIG_CONFLICT_ERROR);
+      };
+      directory = mkdtempSync(join(dirname(configPath), '.rclone-encryption-'));
+      const stage = join(directory, 'rclone.conf');
       writeFileAtomic(stage, original?.contents ?? '');
       const verify = (value: string | null) => runConfig(binaryPath, stage, ['listremotes', '--ask-password=false'], value);
-      if (await configEncrypted(stage)) {
+      const encrypted = await configEncrypted(stage);
+      const oldPassword = await readConfigPassword(configPath).catch((error: unknown) => {
+        if (error instanceof InterruptedConfigPasswordError && (!encrypted || password !== null)) return null;
+        throw error;
+      });
+      if (encrypted) {
         const unlocked = !!oldPassword && await verify(oldPassword).then(() => true, () => false);
         if (!unlocked) {
           if (!password) throw new Error('Supply the existing encryption password before removing it.');
           await verify(password);
-          assertUnchanged();
-          await saveConfigPassword(configPath, password);
+          await saveConfigPassword(configPath, password, assertUnchanged);
           return;
         }
       }
@@ -96,9 +92,26 @@ export async function setConfigPassword(daemon: RcloneSupervisor, password: stri
       await runConfig(binaryPath, stage, ['config', 'encryption', action], oldPassword, password === null ? '' : `${password}\n${password}\n`);
       if (await configEncrypted(stage) !== (password !== null)) throw new Error('rclone did not apply the requested config encryption.');
       await verify(password);
-      await replaceConfigWithPassword(configPath, stage, password, assertUnchanged);
+      await replaceConfigWithPassword(configPath, stage, password, {
+        assertUnchanged, originalDigest: original ? digest(original.contents) : null,
+        existed: original !== null, mode: original?.mode,
+      });
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      rmSync(directory, { recursive: true, force: true });
+      try {
+        if (directory) rmSync(directory, { recursive: true, force: true });
+      } catch (error) {
+        failed = true;
+        throw error;
+      } finally {
+        try {
+          lease.release();
+        } catch (error) {
+          if (!failed) throw error;
+        }
+      }
     }
   }, (running) => {
     if (running && hasOuterWhitespace) throw new Error(PASSWORD_WHITESPACE_ERROR);

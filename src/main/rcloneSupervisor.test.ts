@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
+import { linkSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ipcMain } from 'electron';
 import { INVOKE, type AppSnapshot } from '@shared/ipc';
 import { normalizeSettings } from '@shared/settings';
+import { acquireConfigLease, resolveCanonicalConfigPath } from './configLock';
 import { registerIpc } from './ipc';
 import { openJobManager } from './jobManager';
 import { openMountManager } from './mountManager';
@@ -31,8 +34,12 @@ vi.mock('electron', () => ({
 }));
 vi.mock('./updater', () => ({ updates: { status: vi.fn(), check: vi.fn(), download: vi.fn(), quitAndInstall: vi.fn() } }));
 vi.mock('./window', () => ({ mainWindow: () => ({ webContents: mocks.sender }), isQuitting: () => false }));
-vi.mock('node:child_process', () => ({ spawn: mocks.spawn }));
+vi.mock('node:child_process', async (importOriginal) => ({ ...await importOriginal<typeof import('node:child_process')>(), spawn: mocks.spawn }));
 vi.mock('node:timers/promises', { spy: true });
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, linkSync: vi.fn(fs.linkSync), readFileSync: vi.fn(fs.readFileSync), rmSync: vi.fn(fs.rmSync) };
+});
 vi.mock('./paths', () => ({
   argument: mocks.argument, profileFile: mocks.profileFile,
   resolveRclone: () => ({ binaryPath: '/bundled/rclone', binarySource: 'bundled' }),
@@ -777,6 +784,10 @@ describe('RcloneSupervisor', () => {
     const ready = vi.fn();
     const daemon = openDaemon({ log, ready });
     await daemon.start();
+    const configPath = join(directory, 'rclone.conf');
+    expect(JSON.parse(await readFile(`${configPath}.ludyrudy.lock`, 'utf8'))).toMatchObject({ owner: 'daemon', childPid: child.pid });
+    await expect(openDaemon().start()).rejects.toThrow('Another LudyRudy process');
+    expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
     expect(daemon.current().daemon).toMatchObject({ mode: 'managed', state: 'running', attached: false, pid: 12 });
     expect(ready).toHaveBeenCalledTimes(1);
     const [binary, args, { env }] = mocks.spawn.mock.lastCall!;
@@ -804,6 +815,7 @@ describe('RcloneSupervisor', () => {
     expect(fetch.mock.calls.slice(-2).map(([url]) => new URL(String(url)).pathname)).toEqual(['/mount/unmountall', '/core/quit']);
     expect(child.kill).not.toHaveBeenCalled();
     expect(daemon.current().daemon.state).toBe('stopped');
+    acquireConfigLease(configPath, 'encryption').release();
   });
 
   it('runs startup hooks once per managed process across RC reconnects', async () => {
@@ -857,6 +869,113 @@ describe('RcloneSupervisor', () => {
     vi.mocked(delay).mockResolvedValueOnce(undefined);
     await daemon.stop();
     expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
+  });
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('stops and starts again after %s on lock release', async (code) => {
+    const first = new FakeChild();
+    const second = new FakeChild();
+    mocks.spawn.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    fixture(() => first.close());
+    const daemon = openDaemon();
+    await daemon.start();
+    const lockPath = `${daemon.current().daemon.configPath}.ludyrudy.lock`;
+    const filesystemCall = code === 'EPERM' ? rmSync : readFileSync;
+    vi.mocked(filesystemCall).mockImplementationOnce(() => {
+      throw Object.assign(new Error('The lock file is held open.'), { code });
+    });
+
+    await expect(daemon.stop()).resolves.toBeUndefined();
+    expect(first.kill).not.toHaveBeenCalled();
+    expect(filesystemCall).toHaveBeenLastCalledWith(lockPath, code === 'EPERM' ? { force: true } : 'utf8');
+    if (code !== 'EPERM') expect(rmSync).not.toHaveBeenCalledWith(lockPath, { force: true });
+    await daemon.start();
+    expect(mocks.spawn).toHaveBeenCalledTimes(2);
+    expect(daemon.current().daemon.state).toBe('running');
+    fixture(() => second.close());
+    await daemon.stop();
+  });
+
+  it.skipIf(process.platform !== 'win32' && process.platform !== 'darwin')('contends for one lease across filesystem aliases', async () => {
+    const aliasDirectory = await mkdtemp(join(tmpdir(), 'ludyrudy-config-alias-'));
+    const name = 'long-rclone-config-file.conf';
+    const configPath = join(aliasDirectory, name);
+    try {
+      await writeFile(configPath, '');
+      const aliases: string[] = [];
+      if (process.platform === 'win32') {
+        const { execFileSync } = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+        const shortPath = execFileSync('cmd.exe', ['/d', '/u', '/c', `for %I in (${name}) do @echo %~sI`], {
+          cwd: aliasDirectory, encoding: 'utf16le',
+        }).trim();
+        if (basename(shortPath).toLowerCase() !== name) aliases.push(shortPath);
+      }
+      const caseAlias = join(aliasDirectory, name.toUpperCase());
+      if (statSync(caseAlias, { throwIfNoEntry: false })) aliases.push(caseAlias);
+
+      const lease = acquireConfigLease(configPath, 'daemon');
+      for (const alias of aliases) {
+        expect(resolveCanonicalConfigPath(alias)).toBe(lease.configPath);
+        expect(() => acquireConfigLease(alias, 'encryption')).toThrow('Another LudyRudy process');
+      }
+    } finally {
+      await rm(aliasDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it('publishes a complete lease even with a crash-left temp file', async () => {
+    const configPath = join(directory, 'rclone.conf');
+    await writeFile(`${configPath}.ludyrudy.lock.${crypto.randomUUID()}.tmp`, '');
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    vi.mocked(linkSync).mockImplementationOnce((temp, lockPath) => {
+      expect(statSync(lockPath, { throwIfNoEntry: false })).toBeUndefined();
+      fs.linkSync(temp, lockPath);
+      expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toMatchObject({
+        token: expect.any(String), pid: process.pid, childPid: null, owner: 'daemon',
+      });
+    });
+    acquireConfigLease(configPath, 'daemon').release();
+    expect(linkSync).toHaveBeenCalledOnce();
+    expect(rmSync).toHaveBeenCalledWith(vi.mocked(linkSync).mock.calls[0]?.[0], { force: true });
+  });
+
+  it.each([
+    'local owner', 'foreign machine', 'unknown machine', 'foreign PID namespace', 'foreign reclaim intent',
+    ...(process.platform === 'linux' || process.platform === 'darwin' ? ['prior boot'] : []),
+  ])('applies reclaim rules to a lease with a %s', async (entry) => {
+    const configPath = join(directory, 'rclone.conf');
+    const lockPath = `${configPath}.ludyrudy.lock`;
+    acquireConfigLease(configPath, 'daemon');
+    const record = { ...JSON.parse(await readFile(lockPath, 'utf8')) as { machine: string; boot: string | null; pidNamespace: string }, pid: 999_999, childPid: process.pid };
+    await writeFile(lockPath, JSON.stringify(record));
+    expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
+    const foreign = '0000000000999999';
+    const priorBoot = entry === 'prior boot';
+    const machine = entry === 'foreign machine' ? foreign : entry === 'unknown machine' ? null : record.machine;
+    const boot = priorBoot ? foreign : record.boot;
+    const pidNamespace = entry === 'foreign PID namespace' || priorBoot ? foreign : record.pidNamespace;
+    const pid = priorBoot ? process.pid : record.pid;
+    await writeFile(lockPath, JSON.stringify({ ...record, machine, boot, pidNamespace, pid, childPid: priorBoot ? process.pid : null }));
+    if (entry === 'foreign reclaim intent' || priorBoot) {
+      await mkdir(`${lockPath}.reclaim`);
+      await writeFile(join(`${lockPath}.reclaim`, `${priorBoot ? machine : foreign}-${boot ?? 'none'}-${pidNamespace}-${pid}-${crypto.randomUUID()}`), '');
+    }
+    if (entry !== 'local owner' && !priorBoot) return expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
+    acquireConfigLease(configPath, 'encryption').release();
+    expect(statSync(`${lockPath}.reclaim`, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
+  it('preserves the action conflict when a competing lease prevents restart', async () => {
+    const child = new FakeChild();
+    mocks.spawn.mockReturnValue(child);
+    fixture(() => child.close());
+    const daemon = openDaemon();
+    await daemon.start();
+    const conflict = new Error('The rclone config changed during encryption setup. Try again.');
+    await expect(daemon.whileStopped(async () => {
+      acquireConfigLease(join(directory, 'rclone.conf'), 'encryption');
+      throw conflict;
+    })).rejects.toBe(conflict);
+    expect(daemon.current().daemon.error).toContain('Another LudyRudy process');
   });
 
   it('publishes crashes and can start a fresh process with new credentials', async () => {
