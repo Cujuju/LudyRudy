@@ -49,9 +49,18 @@ it('rejects an occupied virtual prefix even when stat returns no item', async ()
 });
 
 it('reports a folder created after preflight alongside the moved file', async () => {
-  const { daemon } = setup(features(), stat(), list(), json({}), list('Archive/keep.txt'));
+  const parent = json({ list: [{ Path: DESTINATION, Name: DESTINATION, Size: -1, IsDir: true }] });
+  const { daemon } = setup(features(), stat(), list(), json({}), parent);
   await expect(moveFile(daemon, REMOTE, 'old.txt', REMOTE, DESTINATION))
     .rejects.toThrow('The destination already existed as a folder; both the moved file and folder now exist at the destination. Check both paths.');
+});
+
+it('confirms a file move by listing the parent instead of the file', async () => {
+  const destination = 'Archive/new.txt';
+  const { daemon, fetch } = setup(features(), stat(), list(), json({}));
+  fetch.mockImplementationOnce(async (_url, request) => JSON.parse(String(request?.body)).remote === DESTINATION
+    ? list(destination) : rcError('error in ListJSON: readdir new.txt: The system cannot find the path specified.'));
+  await expect(moveFile(daemon, REMOTE, 'old.txt', REMOTE, destination)).resolves.toBeUndefined();
 });
 
 it('reports an unconfirmed file move if postflight is unavailable', async () => {
@@ -63,7 +72,7 @@ it('reports an unconfirmed file move if postflight is unavailable', async () => 
 
 it.each([['Docs', 'docs'], ['Docs/nested', 'docs'], ['Docs', 'docs/sub']])('rejects a case-insensitive directory move from %s to %s', async (source, destination) => {
   const { daemon, fetch } = setup(features(true));
-  const expected = source === SOURCE && destination === 'docs' ? 'The destination matches the source path on this case-insensitive remote.'
+  const expected = source === SOURCE && destination === 'docs' ? 'The destination is an equivalent spelling of the source path on this remote.'
     : 'Choose a destination outside the source tree.';
   await expect(moveDirectory(daemon, REMOTE, source, destination)).rejects.toThrow(expected);
   expect(fetch).toHaveBeenCalledOnce();
@@ -72,7 +81,15 @@ it.each([['Docs', 'docs'], ['Docs/nested', 'docs'], ['Docs', 'docs/sub']])('reje
 it('rejects a case-only file alias before issuing a mutation', async () => {
   const { daemon, fetch } = setup(features(true));
   await expect(moveFile(daemon, REMOTE, 'Report.txt', REMOTE, 'report.txt'))
-    .rejects.toThrow('The destination matches the source path on this case-insensitive remote.');
+    .rejects.toThrow('The destination is an equivalent spelling of the source path on this remote.');
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it('rejects a Unicode normalization alias on a case-sensitive backend', async () => {
+  const { daemon, fetch } = setup(features(false), stat(), list(), json({}), list());
+  const source = 'caf\u00e9.txt';
+  await expect(moveFile(daemon, REMOTE, source, REMOTE, source.normalize('NFD')))
+    .rejects.toThrow('The destination is an equivalent spelling of the source path on this remote.');
   expect(fetch).toHaveBeenCalledOnce();
 });
 
@@ -115,7 +132,7 @@ it.each(['remaining source', 'extra destination entry'])('reports the conflict w
   const { daemon } = setup(features(), stat(), list(), list('Docs/note.txt'), json({}), ...postflight);
   await expect(moveDirectory(daemon, REMOTE, SOURCE, DESTINATION)).rejects.toThrow(evidence === 'remaining source'
     ? 'The folder moved, but the source folder still exists. Check both folders.'
-    : 'The destination already existed and was merged with the moved folder. Check both folders.');
+    : 'The destination contains entries that were not in the source folder when the move started. Check both folders.');
 });
 
 it('accepts a destination snapshot with equivalent casing on a case-insensitive backend', async () => {
@@ -134,6 +151,7 @@ it.each([
   { kind: 'file', failure: 'transport' }, { kind: 'file', failure: 'timeout' }, { kind: 'file', failure: 'response body' },
   { kind: 'file', failure: 'truncated JSON' }, { kind: 'folder', failure: 'truncated JSON' },
   { kind: 'folder', failure: 'transport' }, { kind: 'folder', failure: 'timeout' },
+  { kind: 'file', failure: 502 }, { kind: 'folder', failure: 504 },
 ])('reports an uncertain $kind move after a $failure failure', async ({ kind, failure }) => {
   const isFile = kind === 'file';
   const beforeMove = [features(), stat(), list(), ...(isFile ? [] : [list('Docs/note.txt')])];
@@ -142,6 +160,8 @@ it.each([
     fetch.mockResolvedValueOnce(new Response(new ReadableStream({ start: (controller) => controller.error(new TypeError('closed')) })));
   } else if (failure === 'truncated JSON') {
     fetch.mockResolvedValueOnce(new Response('{'));
+  } else if (typeof failure === 'number') {
+    fetch.mockResolvedValueOnce(new Response(null, { status: failure }));
   } else {
     if (failure === 'timeout') vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
     fetch.mockRejectedValueOnce(new TypeError('closed'));

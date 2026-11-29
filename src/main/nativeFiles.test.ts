@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { basename, dirname, resolve } from 'node:path';
 import { nativeFiles } from './nativeFiles';
-import { RcloneClient } from './rcloneClient';
+import { NO_CLOBBER, RcloneClient } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
 const dialog = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }));
@@ -62,11 +62,11 @@ it('reports completed and skipped uploads after a destination appears during the
     ]),
     ['/operations/copyfile', {
       srcFs: dirname(first), srcRemote: basename(first), dstFs: 'drive:', dstRemote: 'docs/first.txt',
-      _config: { Immutable: true, IgnoreTimes: true, IgnoreExisting: false, UpdateOlder: false, SizeOnly: false, Checksum: false, CompareDest: [], CopyDest: [] },
+      _config: NO_CLOBBER,
     }],
     ['/operations/copyfile', {
       srcFs: dirname(second), srcRemote: basename(second), dstFs: 'drive:', dstRemote: 'docs/second.txt',
-      _config: { Immutable: true, IgnoreTimes: true, IgnoreExisting: false, UpdateOlder: false, SizeOnly: false, Checksum: false, CompareDest: [], CopyDest: [] },
+      _config: NO_CLOBBER,
     }],
   ]);
 });

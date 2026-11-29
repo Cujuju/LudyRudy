@@ -1,6 +1,6 @@
-import { remotePath } from '@shared/remotePath';
+import { parentRemotePath, remotePath } from '@shared/remotePath';
 import type { RemoteEntry } from '@shared/types';
-import { emptyIfPathMissing, NO_CLOBBER, RcloneUnavailableError, remoteFs, type RcloneClient } from './rcloneClient';
+import { emptyIfPathMissing, NO_CLOBBER, RcloneHttpError, RcloneUnavailableError, remoteFs, type RcloneClient } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
 const DAEMON_CHANGED = 'The rclone daemon changed during move setup.';
@@ -8,8 +8,13 @@ const CHECK_FOLDERS = 'Check both folders before retrying.';
 const FILE_UNCONFIRMED = 'Could not confirm whether the move completed. Check both paths before retrying.';
 const FOLDER_UNCONFIRMED = `Could not confirm whether the folder move completed. ${CHECK_FOLDERS}`;
 const PROGRESS_UNCONFIRMED = `Some files may have moved. ${CHECK_FOLDERS}`;
+const GATEWAY_UNCONFIRMED_STATUSES = new Set([502, 504]);
 
-const pathKey = (path: string, caseInsensitive: boolean) => caseInsensitive ? path.toLowerCase() : path;
+function pathKey(path: string, caseInsensitive: boolean): string {
+  const normalized = path.normalize('NFC');
+  return caseInsensitive ? normalized.toLowerCase() : normalized;
+}
+
 const samePath = (from: string, to: string, caseInsensitive: boolean) =>
   pathKey(from, caseInsensitive) === pathKey(to, caseInsensitive);
 
@@ -20,13 +25,15 @@ function overlapsTree(from: string, to: string, caseInsensitive: boolean): boole
 }
 
 function rejectAlias(from: string, to: string, caseInsensitive: boolean): void {
-  if (samePath(from, to, caseInsensitive)) {
-    throw new Error('The destination matches the source path on this case-insensitive remote.');
+  if (from !== to && samePath(from, to, caseInsensitive)) {
+    throw new Error('The destination is an equivalent spelling of the source path on this remote.');
   }
 }
 
 function moveOutcomeUnknown(error: unknown): boolean {
-  return error instanceof RcloneUnavailableError || (error instanceof Error && error.message.endsWith(' timed out.'));
+  return error instanceof RcloneUnavailableError
+    || (error instanceof RcloneHttpError && GATEWAY_UNCONFIRMED_STATUSES.has(error.status))
+    || (error instanceof Error && error.message.endsWith(' timed out.'));
 }
 
 export async function moveFile(daemon: RcloneSupervisor, src: string, srcPath: string, dst: string, dstPath: string): Promise<void> {
@@ -51,9 +58,9 @@ export async function moveFile(daemon: RcloneSupervisor, src: string, srcPath: s
     throw new Error(FILE_UNCONFIRMED, { cause: error });
   }
 
-  const children = await rc.list(dst, to).catch(emptyIfPathMissing)
+  const entries = await rc.list(dst, parentRemotePath(to)).catch(emptyIfPathMissing)
     .catch((error: unknown) => { throw new Error(FILE_UNCONFIRMED, { cause: error }); });
-  if (children.length) {
+  if (entries.some((entry) => entry.isDir && entry.path === to)) {
     throw new Error('The destination already existed as a folder; both the moved file and folder now exist at the destination. Check both paths.');
   }
 }
@@ -99,7 +106,7 @@ export async function moveDirectory(daemon: RcloneSupervisor, remote: string, so
   const sourceEntries = await rc.listRecursive(remote, from);
   if (daemon.forRemote(remote) !== rc) throw new Error(DAEMON_CHANGED);
 
-  // Per-file moves can partially complete or race other writers. An empty destination can merge without leaving any detectable difference.
+  // Not atomic: per-file moves can partially complete. Server-side folder moves (e.g. WebDAV MOVE with Overwrite) can replace entries created after preflight.
   try {
     await rc.call('sync/move', {
       srcFs: remoteFs(remote, from), dstFs: remoteFs(remote, to),
@@ -120,7 +127,7 @@ export async function moveDirectory(daemon: RcloneSupervisor, remote: string, so
   const unconfirmed = (error: unknown): never => { throw new Error(FOLDER_UNCONFIRMED, { cause: error }); };
   const destinationEntries = await rc.listRecursive(remote, to).catch(unconfirmed);
   if (destinationEntries.some((entry) => !snapshot.has(relativeKey(entry, to, caseInsensitive)))) {
-    throw new Error('The destination already existed and was merged with the moved folder. Check both folders.');
+    throw new Error('The destination contains entries that were not in the source folder when the move started. Check both folders.');
   }
   if (await rc.stat(remote, from).catch(unconfirmed)) {
     throw new Error('The folder moved, but the source folder still exists. Check both folders.');

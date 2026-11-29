@@ -396,7 +396,7 @@ function fileContracts(target: () => ContractTarget) {
     });
     const destination = `${BUCKET}/destination`;
     await expect(moveDirectory(daemon, MEMORY_REMOTE, `${BUCKET}/source`, destination))
-      .rejects.toThrow('The destination already existed and was merged with the moved folder. Check both folders.');
+      .rejects.toThrow('The destination contains entries that were not in the source folder when the move started. Check both folders.');
     await expect(rc.stat(MEMORY_REMOTE, `${destination}/nested/report.txt`)).resolves.toMatchObject({ size: SEEDS.original.bytes });
     await expect(rc.stat(MEMORY_REMOTE, `${destination}/keep.txt`)).resolves.toMatchObject({ size: SEEDS.replacement.bytes });
   });
@@ -413,9 +413,9 @@ function fileContracts(target: () => ContractTarget) {
     await expect(rc.call('operations/stat', { fs, remote: 'docs/report.txt' })).resolves.toMatchObject({ item: { IsDir: false } });
     const daemon = await moveDaemon(active);
     await expect(moveFile(daemon, remote, 'Docs/Report.txt', remote, 'docs/report.txt'))
-      .rejects.toThrow('The destination matches the source path on this case-insensitive remote.');
+      .rejects.toThrow('The destination is an equivalent spelling of the source path on this remote.');
     await expect(moveDirectory(daemon, remote, 'Docs', 'docs'))
-      .rejects.toThrow('The destination matches the source path on this case-insensitive remote.');
+      .rejects.toThrow('The destination is an equivalent spelling of the source path on this remote.');
     await expect(moveDirectory(daemon, remote, 'Docs', 'docs/sub'))
       .rejects.toThrow('Choose a destination outside the source tree.');
   });
@@ -453,6 +453,36 @@ function fileContracts(target: () => ContractTarget) {
 }
 
 function managedContracts(target: () => ContractTarget) {
+  it('moves a local file to a free name', async () => {
+    const active = target();
+    const { rc, localDir } = active;
+    const remote = 'contract-local';
+    await createConfig(rc, remote, 'alias', { remote: localDir });
+    const { path: source, bytes } = SEEDS.original;
+    const destination = 'renamed.pdf';
+    await expect(moveFile(await moveDaemon(active), remote, source, remote, destination)).resolves.toBeUndefined();
+    await expect(rc.stat(remote, source)).resolves.toBeNull();
+    await expect(rc.stat(remote, destination)).resolves.toMatchObject({ size: bytes, isDir: false });
+  });
+
+  it('moves to the requested name with inherited --name-transform', async () => {
+    const { daemon, localDir } = target();
+    if (!daemon) throw new Error('Expected a managed daemon.');
+    vi.stubEnv('RCLONE_NAME_TRANSFORM', 'replace=destination:occupied');
+    await daemon.restart();
+    const rc = daemon.client();
+    const source = `${BUCKET}/source.txt`;
+    const destination = `${BUCKET}/destination.txt`;
+    const occupied = `${BUCKET}/occupied.txt`;
+    await createConfig(rc, MEMORY_REMOTE, 'memory');
+    await rc.call('operations/copyfile', copyRequest(localDir, SEEDS.original.path, MEMORY_FS, source));
+    await rc.call('operations/copyfile', copyRequest(localDir, SEEDS.replacement.path, MEMORY_FS, occupied));
+    await daemon.refreshInventory();
+    await moveFile(daemon, MEMORY_REMOTE, source, MEMORY_REMOTE, destination);
+    await expect(rc.stat(MEMORY_REMOTE, destination)).resolves.toMatchObject({ size: SEEDS.original.bytes });
+    await expect(rc.stat(MEMORY_REMOTE, occupied)).resolves.toMatchObject({ size: SEEDS.replacement.bytes });
+  }, FIXTURE_TIMEOUT_MS);
+
   it('rejects a late file collision with inherited --compare-dest', async () => {
     const { daemon } = target();
     if (!daemon) throw new Error('Expected a managed daemon.');

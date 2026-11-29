@@ -11,10 +11,10 @@ export type BandwidthLimit = Pick<TransferStats, 'bwLimitTx' | 'bwLimitRx'> & { 
 type NoParams = Record<string, never>;
 export interface RcFile { fs: string; remote: string }
 export interface RcListRequest extends RcFile { _config?: { UseServerModTime?: boolean }; opt?: { showEncrypted?: boolean; recurse?: boolean } }
-// Force a transfer comparison and clear inherited alternate destinations that can bypass it.
+// Force a transfer comparison and clear inherited settings that can bypass it or change the destination name.
 export const NO_CLOBBER = {
   Immutable: true, IgnoreTimes: true, IgnoreExisting: false, UpdateOlder: false, SizeOnly: false, Checksum: false,
-  CompareDest: [], CopyDest: [],
+  CompareDest: [], CopyDest: [], NameTransform: [],
 } as const;
 export interface RcCopyFile { srcFs: string; srcRemote: string; dstFs: string; dstRemote: string; _config?: typeof NO_CLOBBER }
 export interface RcMountOptions {
