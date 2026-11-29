@@ -70,23 +70,25 @@ it.each([
   { choice: 'Cancel', isDir: false, uploaded: [], config: undefined },
   { choice: 'Keep both', isDir: false, uploaded: ['name (1).txt'], config: NO_CLOBBER },
   { choice: 'Replace', isDir: false, uploaded: ['name.txt'], config: REPLACE_EXISTING },
+  { choice: 'Replace', isDir: false, uploaded: ['cafe\u0301.txt'], config: REPLACE_EXISTING, name: 'caf\u00e9.txt', names: ['cafe\u0301.txt'] },
+  { choice: 'Cancel', isDir: false, uploaded: [], config: undefined, name: 'caf\u00e9.txt', names: ['caf\u00e9.txt', 'cafe\u0301.txt'] },
   { choice: 'Cancel', isDir: true, uploaded: [], config: undefined },
-])('handles $choice for an existing destination (isDir=$isDir)', async ({ choice, isDir, uploaded, config }) => {
-  const buttons = isDir ? ['Keep both', 'Cancel'] : ['Keep both', 'Replace', 'Cancel'];
-  dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [resolve('name.txt')] });
+])('handles $choice for an existing destination (isDir=$isDir, names=$names)', async ({ choice, isDir, uploaded, config, name = 'name.txt', names = [name] }) => {
+  const buttons = isDir || names.length > 1 ? ['Keep both', 'Cancel'] : ['Keep both', 'Replace', 'Cancel'];
+  dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [resolve(name)] });
   dialog.showMessageBox.mockResolvedValue({ response: buttons.indexOf(choice) });
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ Features: { CaseInsensitive: false } }))
-    .mockResolvedValueOnce(Response.json({ list: [{ Path: 'name.txt', Name: 'name.txt', Size: 12, IsDir: isDir }] }))
+    .mockResolvedValueOnce(Response.json({ list: names.map((Name) => ({ Path: Name, Name, Size: 12, IsDir: isDir })) }))
     .mockResolvedValueOnce(Response.json({}));
   vi.stubGlobal('fetch', fetch);
   await expect(managedFiles().uploadFiles('drive', 'docs')).resolves.toEqual({ uploaded });
   expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    type: 'warning', noLink: true, buttons, defaultId: 0, cancelId: buttons.indexOf('Cancel'), detail: 'name.txt',
+    type: 'warning', noLink: true, buttons, defaultId: 0, cancelId: buttons.indexOf('Cancel'), detail: name,
   }));
   const copies = fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/operations/copyfile');
-  expect(copies.map(([, request]) => JSON.parse(String(request?.body)))).toEqual(uploaded.map((name) =>
-    expect.objectContaining({ srcRemote: 'name.txt', dstRemote: `docs/${name}`, _config: config })));
+  expect(copies.map(([, request]) => JSON.parse(String(request?.body)))).toEqual(uploaded.map((destination) =>
+    expect.objectContaining({ srcRemote: name, dstRemote: `docs/${destination}`, _config: config })));
 });
 
 it('keeps both repeated basenames without offering Replace', async () => {

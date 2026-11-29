@@ -3,6 +3,7 @@ import { basename, dirname, posix } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import type { UploadResult } from '@shared/ipc';
 import { remotePath } from '@shared/remotePath';
+import type { RemoteEntry } from '@shared/types';
 import { errorMessage, managedPaths, type RcloneSupervisor } from './rcloneSupervisor';
 import { emptyIfPathMissing, NO_CLOBBER, REPLACE_EXISTING, remoteFs } from './rcloneClient';
 import { pathKey } from './fileMoves';
@@ -54,20 +55,25 @@ export function nativeFiles(daemon: RcloneSupervisor) {
       const { caseInsensitive } = await rc.fsFeatures(remote);
       const entries = await rc.list(remote, path).catch(emptyIfPathMissing);
       const nameKey = (name: string) => pathKey(name, caseInsensitive);
-      const listedKeys = new Set(entries.map(({ name }) => nameKey(name)));
+      const entriesByKey = new Map<string, RemoteEntry[]>();
+      for (const entry of entries) {
+        const key = nameKey(entry.name);
+        const matches = entriesByKey.get(key);
+        if (matches) matches.push(entry);
+        else entriesByKey.set(key, [entry]);
+      }
       const selectedKeys = new Set<string>();
       const selection = filePaths.map((file) => {
         const name = basename(file);
         const key = nameKey(name);
         const repeat = selectedKeys.has(key);
         selectedKeys.add(key);
-        return { file, name, repeat, conflict: listedKeys.has(key) };
+        return { file, name, repeat, matches: entriesByKey.get(key) };
       });
-      const affected = selection.filter(({ repeat, conflict }) => repeat || conflict);
+      const affected = selection.filter(({ repeat, matches }) => repeat || matches);
       let replace = false;
       if (affected.length) {
-        const canReplace = !affected.some(({ repeat }) => repeat)
-          && !entries.some(({ name, isDir }) => isDir && selectedKeys.has(nameKey(name)));
+        const canReplace = affected.every(({ repeat, matches }) => !repeat && matches?.length === 1 && matches[0]?.isDir === false);
         const buttons = canReplace ? ['Keep both', 'Replace', 'Cancel'] : ['Keep both', 'Cancel'];
         const affectedNames = [...new Set(affected.map(({ name }) => name))];
         const detail = affectedNames.slice(0, MAX_LISTED_NAMES);
@@ -84,10 +90,11 @@ export function nativeFiles(daemon: RcloneSupervisor) {
         replace = buttons[response] === 'Replace';
       }
       // Reserve the names kept by first occurrences before choosing any suffixes.
-      const occupied = new Set([...listedKeys, ...selectedKeys]);
-      for (const [index, { file, name, repeat, conflict }] of selection.entries()) {
-        let destination = name;
-        if (!replace && (repeat || conflict)) {
+      const occupied = new Set([...entriesByKey.keys(), ...selectedKeys]);
+      for (const [index, { file, name, repeat, matches }] of selection.entries()) {
+        const replacement = replace ? matches?.[0] : undefined;
+        let destination = replacement?.name ?? name;
+        if (!replace && (repeat || matches)) {
           const extension = posix.extname(name);
           const stem = posix.basename(name, extension);
           for (let suffix = 1; occupied.has(nameKey(destination)); suffix++) {
@@ -99,7 +106,7 @@ export function nativeFiles(daemon: RcloneSupervisor) {
           if (rc !== localTransfer(remote)) throw new Error('The rclone daemon changed during upload.');
           await rc.call('operations/copyfile', {
             srcFs: dirname(file), srcRemote: name, dstFs: remoteFs(remote), dstRemote: posix.join(path, destination),
-            _config: replace && conflict ? REPLACE_EXISTING : NO_CLOBBER,
+            _config: replacement ? REPLACE_EXISTING : NO_CLOBBER,
           });
           uploaded.push(destination);
         } catch (error) {
