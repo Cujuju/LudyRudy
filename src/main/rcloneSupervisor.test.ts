@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { linkSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -938,13 +938,20 @@ describe('RcloneSupervisor', () => {
     expect(rmSync).toHaveBeenCalledWith(vi.mocked(linkSync).mock.calls[0]?.[0], { force: true });
   });
 
-  it('reclaims a stale lease only after both recorded processes exit', async () => {
+  it.each(['local owner', 'foreign owner', 'foreign reclaim intent'])('checks liveness before reclaiming a lease with a %s', async (entry) => {
     const configPath = join(directory, 'rclone.conf');
     const lockPath = `${configPath}.ludyrudy.lock`;
-    const record = { token: crypto.randomUUID(), pid: 2 ** 31 - 1, childPid: process.pid, owner: 'daemon' };
+    acquireConfigLease(configPath, 'daemon');
+    const record = { ...JSON.parse(await readFile(lockPath, 'utf8')) as { namespace: string }, pid: 999_999, childPid: process.pid };
     await writeFile(lockPath, JSON.stringify(record));
     expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
-    await writeFile(lockPath, JSON.stringify({ ...record, childPid: null }));
+    const foreignNamespace = '0000000000999999';
+    await writeFile(lockPath, JSON.stringify({ ...record, childPid: null, namespace: entry === 'foreign owner' ? foreignNamespace : record.namespace }));
+    if (entry === 'foreign reclaim intent') {
+      await mkdir(`${lockPath}.reclaim`);
+      await writeFile(join(`${lockPath}.reclaim`, `${foreignNamespace}-${record.pid}-${crypto.randomUUID()}`), '');
+    }
+    if (entry !== 'local owner') return expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
     acquireConfigLease(configPath, 'encryption').release();
   });
 

@@ -1,10 +1,18 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, copyFileSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
 const MAX_SYMLINK_HOPS = 40;
 const LEASE_ATTEMPTS = 3;
 const LOCK_MODE = 0o600;
+const PID_NAMESPACE_HEX_LENGTH = 16;
+const linuxPidNamespace = () => {
+  try {
+    return process.platform === 'linux' ? readlinkSync('/proc/self/ns/pid') : '';
+  } catch { return ''; }
+};
+const PID_NAMESPACE = createHash('sha256').update(`${process.platform}\0${hostname()}\0${linuxPidNamespace()}`).digest('hex').slice(0, PID_NAMESPACE_HEX_LENGTH);
 const CONFLICT = 'Another LudyRudy process is using this rclone config. Close it or wait and try again.';
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const releasedTokens = new Set<string>();
@@ -16,7 +24,7 @@ export interface ConfigLease {
 }
 
 type Owner = 'daemon' | 'encryption';
-type LockRecord = { token: string; pid: number; childPid: number | null; owner: Owner };
+type LockRecord = { token: string; pid: number; childPid: number | null; owner: Owner; namespace: string };
 
 export function resolveCanonicalConfigPath(path: string): string {
   let candidate = resolve(path);
@@ -54,8 +62,8 @@ function readLock(path: string, throwOnReadError = false) {
     return null;
   }
   try {
-    const { token, pid, childPid } = (JSON.parse(contents) as Partial<LockRecord> | null) ?? {};
-    return typeof token === 'string' ? { contents, token, pid, childPid } : null;
+    const { token, pid, childPid, namespace } = (JSON.parse(contents) as Partial<LockRecord> | null) ?? {};
+    return typeof token === 'string' ? { contents, token, pid, childPid, namespace } : null;
   } catch {
     return null;
   }
@@ -73,14 +81,14 @@ function isDead(pid: number | undefined): boolean {
 
 function reclaimStaleLock(path: string, token: string): void {
   const stale = readLock(path);
-  if (!stale) throw new Error(CONFLICT);
+  if (stale?.namespace !== PID_NAMESPACE) throw new Error(CONFLICT);
   const { pid, childPid, token: staleToken } = stale;
   const releasedHere = pid === process.pid && releasedTokens.has(staleToken);
   if (!releasedHere && (!isDead(pid) || (childPid != null && !isDead(childPid)))) {
     throw new Error(CONFLICT);
   }
   const directory = `${path}.reclaim`;
-  const claim = `${process.pid}-${token}`;
+  const claim = `${PID_NAMESPACE}-${process.pid}-${token}`;
   const marker = join(directory, claim);
   mkdirSync(directory, { recursive: true });
   try {
@@ -93,7 +101,8 @@ function reclaimStaleLock(path: string, token: string): void {
     // Publish an intent before scanning so stale reclaimers cannot delete a replacement lease.
     for (const other of readdirSync(directory)) {
       if (other === claim) continue;
-      if (!isDead(Number(other.split('-')[0]))) throw new Error(CONFLICT);
+      const [namespace, pid] = other.split('-', 2);
+      if (namespace !== PID_NAMESPACE || !isDead(Number(pid))) throw new Error(CONFLICT);
       rmSync(join(directory, other), { force: true });
     }
     if (readLock(path)?.contents === stale.contents) {
@@ -113,7 +122,7 @@ function reclaimStaleLock(path: string, token: string): void {
 export function acquireConfigLease(configPath: string, owner: Owner): ConfigLease {
   configPath = resolveCanonicalConfigPath(configPath);
   const lockPath = `${configPath}.ludyrudy.lock`;
-  const record: LockRecord = { token: randomUUID(), pid: process.pid, childPid: null, owner };
+  const record: LockRecord = { token: randomUUID(), pid: process.pid, childPid: null, owner, namespace: PID_NAMESPACE };
   const temp = `${lockPath}.${record.token}.tmp`;
   mkdirSync(dirname(configPath), { recursive: true });
   try {
