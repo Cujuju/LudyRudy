@@ -99,7 +99,7 @@ function coreContracts(target: () => ContractTarget) {
       const limit = { rate, bytesPerSecondTx: tx, bytesPerSecondRx: rx };
       await expect(rc.call('core/bwlimit', { rate: request })).resolves.toMatchObject(limit);
       await expect(rc.call('core/bwlimit')).resolves.toMatchObject(limit);
-      await expect(rc.stats()).resolves.toMatchObject({ bwLimit: rate, bwLimitTx: tx, bwLimitRx: rx });
+      await expect(rc.bandwidthLimit()).resolves.toMatchObject({ bwLimit: rate, bwLimitTx: tx, bwLimitRx: rx });
     }
   });
 
