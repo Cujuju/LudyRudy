@@ -76,9 +76,14 @@ export function openJobManager(context: JobContext) {
       if (entry.executeId && status.executeId !== entry.executeId) {
         complete(entry, 'failed', 'The rclone daemon restarted.');
       } else if (status.finished) {
-        const state = status.success ? 'finished' : entry.stopRequested ? 'stopped' : 'failed';
-        const error = state === 'failed' ? fileSystemDiagnostic(status.error) ?? 'rclone reported a job failure.' : null;
-        complete(entry, state, error);
+        if (status.success) {
+          if (entry.stopRequested) complete(entry, 'unknown', 'Stop was requested, but rclone reported success. Check the destination.');
+          else complete(entry, 'finished', null);
+        } else if (entry.stopRequested && /(?:^|: )(?:context canceled|job stopped)$/i.test(status.error ?? '')) {
+          complete(entry, 'stopped', null);
+        } else {
+          complete(entry, 'failed', fileSystemDiagnostic(status.error) ?? 'rclone reported a job failure.');
+        }
       } else if (entry.run.state === 'reconnecting') {
         entry.run = { ...entry.run, state: 'running', error: null };
         context.change();

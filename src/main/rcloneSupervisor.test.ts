@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ipcMain } from 'electron';
 import { INVOKE, type AppSnapshot } from '@shared/ipc';
 import { normalizeSettings } from '@shared/settings';
@@ -31,6 +32,7 @@ vi.mock('electron', () => ({
 vi.mock('./updater', () => ({ updates: { status: vi.fn(), check: vi.fn(), download: vi.fn(), quitAndInstall: vi.fn() } }));
 vi.mock('./window', () => ({ mainWindow: () => ({ webContents: mocks.sender }), isQuitting: () => false }));
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn }));
+vi.mock('node:timers/promises', { spy: true });
 vi.mock('./paths', () => ({
   argument: mocks.argument, profileFile: mocks.profileFile,
   resolveRclone: () => ({ binaryPath: '/bundled/rclone', binarySource: 'bundled' }),
@@ -852,6 +854,7 @@ describe('RcloneSupervisor', () => {
     fixture();
     const daemon = openDaemon();
     await daemon.start();
+    vi.mocked(delay).mockResolvedValueOnce(undefined);
     await daemon.stop();
     expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
   });
