@@ -11,11 +11,14 @@ export type BandwidthLimit = Pick<TransferStats, 'bwLimitTx' | 'bwLimitRx'> & { 
 type NoParams = Record<string, never>;
 export interface RcFile { fs: string; remote: string }
 export interface RcListRequest extends RcFile { _config?: { UseServerModTime?: boolean }; opt?: { showEncrypted?: boolean; recurse?: boolean } }
-// Force a transfer comparison and clear inherited settings that can bypass it or change the destination name.
+// Clear inherited settings to force comparison and preserve destination names.
+// rclone checks Immutable before transfer. A destination created during transfer can be replaced without an atomic create-only write.
 export const NO_CLOBBER = {
   Immutable: true, IgnoreTimes: true, IgnoreExisting: false, UpdateOlder: false, SizeOnly: false, Checksum: false,
   CompareDest: [], CopyDest: [], NameTransform: [],
 } as const;
+// Allow explicit replacement while retaining the settings that force a copy to the requested name.
+export const REPLACE_EXISTING = { ...NO_CLOBBER, Immutable: false } as const;
 export interface RcCopyFile { srcFs: string; srcRemote: string; dstFs: string; dstRemote: string; _config?: typeof NO_CLOBBER }
 export interface RcMountOptions {
   fs: string;
@@ -68,7 +71,7 @@ interface RcRequests {
   'operations/mkdir': RcFile;
   'operations/deletefile': RcFile;
   'operations/purge': RcFile;
-  'operations/copyfile': RcCopyFile;
+  'operations/copyfile': Omit<RcCopyFile, '_config'> & { _config?: typeof NO_CLOBBER | typeof REPLACE_EXISTING };
   'operations/movefile': RcCopyFile;
   'sync/move': { srcFs: string; dstFs: string; createEmptySrcDirs: boolean; deleteEmptySrcDirs: boolean; _config?: typeof NO_CLOBBER };
   'sync/copy': RcSync;

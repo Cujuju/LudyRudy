@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { basename, dirname, resolve } from 'node:path';
 import { nativeFiles } from './nativeFiles';
-import { NO_CLOBBER, RcloneClient } from './rcloneClient';
+import { NO_CLOBBER, REPLACE_EXISTING, RcloneClient } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
-const dialog = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }));
+const dialog = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn(), showMessageBox: vi.fn() }));
 vi.mock('electron', () => ({ dialog, shell: {} }));
 vi.mock('./paths', () => ({}));
 vi.mock('./window', () => ({ mainWindow: () => undefined }));
@@ -41,11 +41,7 @@ it('reports completed and skipped uploads after a destination appears during the
   const second = resolve('second.txt');
   dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [first, second, resolve('third.txt')] });
   const fetch = vi.fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(Response.json({ item: null }))
-    .mockResolvedValueOnce(Response.json({ list: [] }))
-    .mockResolvedValueOnce(Response.json({ item: null }))
-    .mockResolvedValueOnce(Response.json({ list: [] }))
-    .mockResolvedValueOnce(Response.json({ item: null }))
+    .mockResolvedValueOnce(Response.json({ Features: { CaseInsensitive: false } }))
     .mockResolvedValueOnce(Response.json({ list: [] }))
     .mockResolvedValueOnce(Response.json({}))
     .mockResolvedValueOnce(Response.json({ error: 'immutable file modified' }, { status: 500 }));
@@ -55,11 +51,10 @@ it('reports completed and skipped uploads after a destination appears during the
     skipped: ['third.txt'],
     failure: { file: 'second.txt', message: 'The destination already exists.' },
   });
+  expect(dialog.showMessageBox).not.toHaveBeenCalled();
   expect(fetch.mock.calls.map(([url, request]) => [new URL(String(url)).pathname, JSON.parse(String(request?.body))])).toEqual([
-    ...['first', 'second', 'third'].flatMap((name) => [
-      ['/operations/stat', { fs: 'drive:', remote: `docs/${name}.txt` }],
-      ['/operations/list', { fs: 'drive:', remote: `docs/${name}.txt`, _config: { UseServerModTime: true } }],
-    ]),
+    ['/operations/fsinfo', { fs: 'drive:' }],
+    ['/operations/list', { fs: 'drive:', remote: 'docs', _config: { UseServerModTime: true } }],
     ['/operations/copyfile', {
       srcFs: dirname(first), srcRemote: basename(first), dstFs: 'drive:', dstRemote: 'docs/first.txt',
       _config: NO_CLOBBER,
@@ -71,21 +66,45 @@ it('reports completed and skipped uploads after a destination appears during the
   ]);
 });
 
-it('preflights the entire selection before transferring any file', async () => {
-  dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [resolve('first.txt'), resolve('second.txt')] });
+it.each([
+  { choice: 'Cancel', isDir: false, uploaded: [], config: undefined },
+  { choice: 'Keep both', isDir: false, uploaded: ['name (1).txt'], config: NO_CLOBBER },
+  { choice: 'Replace', isDir: false, uploaded: ['name.txt'], config: REPLACE_EXISTING },
+  { choice: 'Replace', isDir: false, uploaded: ['cafe\u0301.txt'], config: REPLACE_EXISTING, name: 'caf\u00e9.txt', names: ['cafe\u0301.txt'], detail: 'caf\u00e9.txt (existing: cafe\u0301.txt)' },
+  { choice: 'Cancel', isDir: false, uploaded: [], config: undefined, name: 'caf\u00e9.txt', names: ['caf\u00e9.txt', 'cafe\u0301.txt'] },
+  { choice: 'Cancel', isDir: true, uploaded: [], config: undefined },
+])('handles $choice for an existing destination (isDir=$isDir, names=$names)', async ({ choice, isDir, uploaded, config, name = 'name.txt', names = [name], detail = name }) => {
+  const buttons = isDir || names.length > 1 ? ['Keep both', 'Cancel'] : ['Keep both', 'Replace', 'Cancel'];
+  dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [resolve(name)] });
+  dialog.showMessageBox.mockResolvedValue({ response: buttons.indexOf(choice) });
   const fetch = vi.fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(Response.json({ item: null }))
-    .mockResolvedValueOnce(Response.json({ list: [] }))
-    .mockResolvedValueOnce(Response.json({ item: { Path: 'docs/second.txt', Name: 'second.txt', Size: 12, IsDir: false } }));
+    .mockResolvedValueOnce(Response.json({ Features: { CaseInsensitive: false } }))
+    .mockResolvedValueOnce(Response.json({ list: names.map((Name) => ({ Path: Name, Name, Size: 12, IsDir: isDir })) }))
+    .mockResolvedValueOnce(Response.json({}));
   vi.stubGlobal('fetch', fetch);
-  await expect(managedFiles().uploadFiles('drive', 'docs')).rejects.toThrow('The destination already exists.');
-  expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/operations/stat', '/operations/list', '/operations/stat']);
+  await expect(managedFiles().uploadFiles('drive', 'docs')).resolves.toEqual({ uploaded });
+  expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    type: 'warning', noLink: true, buttons, defaultId: 0, cancelId: buttons.indexOf('Cancel'), detail,
+  }));
+  const copies = fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/operations/copyfile');
+  expect(copies.map(([, request]) => JSON.parse(String(request?.body)))).toEqual(uploaded.map((destination) =>
+    expect.objectContaining({ srcRemote: name, dstRemote: `docs/${destination}`, _config: config })));
 });
 
-it('rejects repeated basenames before requesting any remote operation', async () => {
+it('keeps both repeated basenames without offering Replace', async () => {
   dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [resolve('one', 'same.txt'), resolve('two', 'same.txt')] });
-  const fetch = vi.fn();
+  dialog.showMessageBox.mockResolvedValue({ response: 0 });
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ Features: { CaseInsensitive: false } }))
+    .mockResolvedValueOnce(Response.json({ list: [] }))
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(Response.json({}));
   vi.stubGlobal('fetch', fetch);
-  await expect(managedFiles().uploadFiles('drive', 'docs')).rejects.toThrow('Choose files with distinct names.');
-  expect(fetch).not.toHaveBeenCalled();
+  const uploaded = ['same.txt', 'same (1).txt'];
+  await expect(managedFiles().uploadFiles('drive', 'docs')).resolves.toEqual({ uploaded });
+  expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    buttons: ['Keep both', 'Cancel'], defaultId: 0, cancelId: 1, detail: 'same.txt',
+  }));
+  expect(fetch.mock.calls.slice(2).map(([, request]) => JSON.parse(String(request?.body)))).toEqual(uploaded.map((name) =>
+    expect.objectContaining({ srcRemote: 'same.txt', dstRemote: `docs/${name}`, _config: NO_CLOBBER })));
 });
