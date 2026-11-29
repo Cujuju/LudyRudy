@@ -7,12 +7,21 @@ const MAX_SYMLINK_HOPS = 40;
 const LEASE_ATTEMPTS = 3;
 const LOCK_MODE = 0o600;
 const PID_NAMESPACE_HEX_LENGTH = 16;
-const linuxPidNamespace = () => {
+function getPidNamespace(): string | null {
   try {
-    return process.platform === 'linux' ? readlinkSync('/proc/self/ns/pid') : '';
-  } catch { return ''; }
-};
-const PID_NAMESPACE = createHash('sha256').update(`${process.platform}\0${hostname()}\0${linuxPidNamespace()}`).digest('hex').slice(0, PID_NAMESPACE_HEX_LENGTH);
+    const host = hostname();
+    if (!host) return null;
+    const identity = [process.platform, host];
+    if (process.platform === 'linux') {
+      const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+      const pidNamespace = readlinkSync('/proc/self/ns/pid');
+      if (!bootId || !pidNamespace) return null;
+      identity.push(bootId, pidNamespace);
+    }
+    return createHash('sha256').update(identity.join('\0')).digest('hex').slice(0, PID_NAMESPACE_HEX_LENGTH);
+  } catch { return null; }
+}
+const PID_NAMESPACE = getPidNamespace();
 const CONFLICT = 'Another LudyRudy process is using this rclone config. Close it or wait and try again.';
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const releasedTokens = new Set<string>();
@@ -24,7 +33,7 @@ export interface ConfigLease {
 }
 
 type Owner = 'daemon' | 'encryption';
-type LockRecord = { token: string; pid: number; childPid: number | null; owner: Owner; namespace: string };
+type LockRecord = { token: string; pid: number; childPid: number | null; owner: Owner; namespace: string | null };
 
 export function resolveCanonicalConfigPath(path: string): string {
   let candidate = resolve(path);
@@ -81,7 +90,7 @@ function isDead(pid: number | undefined): boolean {
 
 function reclaimStaleLock(path: string, token: string): void {
   const stale = readLock(path);
-  if (stale?.namespace !== PID_NAMESPACE) throw new Error(CONFLICT);
+  if (!PID_NAMESPACE || stale?.namespace !== PID_NAMESPACE) throw new Error(CONFLICT);
   const { pid, childPid, token: staleToken } = stale;
   const releasedHere = pid === process.pid && releasedTokens.has(staleToken);
   if (!releasedHere && (!isDead(pid) || (childPid != null && !isDead(childPid)))) {

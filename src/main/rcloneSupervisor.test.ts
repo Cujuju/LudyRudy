@@ -953,6 +953,8 @@ describe('RcloneSupervisor', () => {
     }
     if (entry !== 'local owner') return expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
     acquireConfigLease(configPath, 'encryption').release();
+    await writeFile(lockPath, JSON.stringify({ ...record, childPid: null, namespace: null }));
+    expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
   });
 
   it('preserves the action conflict when a competing lease prevents restart', async () => {
