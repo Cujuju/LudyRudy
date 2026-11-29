@@ -75,7 +75,9 @@ export function nativeFiles(daemon: RcloneSupervisor) {
       if (affected.length) {
         const canReplace = affected.every(({ repeat, matches }) => !repeat && matches?.length === 1 && matches[0]?.isDir === false);
         const buttons = canReplace ? ['Keep both', 'Replace', 'Cancel'] : ['Keep both', 'Cancel'];
-        const affectedNames = [...new Set(affected.map(({ name }) => name))];
+        // Name the existing file when its spelling differs, since Replace writes to that exact entry.
+        const affectedNames = [...new Set(affected.map(({ name, matches }) =>
+          matches?.length === 1 && matches[0]?.name !== name ? `${name} (existing: ${matches[0]?.name})` : name))];
         const detail = affectedNames.slice(0, MAX_LISTED_NAMES);
         if (affectedNames.length > MAX_LISTED_NAMES) detail.push(`and ${affectedNames.length - MAX_LISTED_NAMES} more`);
         const options: Electron.MessageBoxOptions = {

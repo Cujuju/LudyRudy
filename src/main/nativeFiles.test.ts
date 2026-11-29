@@ -70,10 +70,10 @@ it.each([
   { choice: 'Cancel', isDir: false, uploaded: [], config: undefined },
   { choice: 'Keep both', isDir: false, uploaded: ['name (1).txt'], config: NO_CLOBBER },
   { choice: 'Replace', isDir: false, uploaded: ['name.txt'], config: REPLACE_EXISTING },
-  { choice: 'Replace', isDir: false, uploaded: ['cafe\u0301.txt'], config: REPLACE_EXISTING, name: 'caf\u00e9.txt', names: ['cafe\u0301.txt'] },
+  { choice: 'Replace', isDir: false, uploaded: ['cafe\u0301.txt'], config: REPLACE_EXISTING, name: 'caf\u00e9.txt', names: ['cafe\u0301.txt'], detail: 'caf\u00e9.txt (existing: cafe\u0301.txt)' },
   { choice: 'Cancel', isDir: false, uploaded: [], config: undefined, name: 'caf\u00e9.txt', names: ['caf\u00e9.txt', 'cafe\u0301.txt'] },
   { choice: 'Cancel', isDir: true, uploaded: [], config: undefined },
-])('handles $choice for an existing destination (isDir=$isDir, names=$names)', async ({ choice, isDir, uploaded, config, name = 'name.txt', names = [name] }) => {
+])('handles $choice for an existing destination (isDir=$isDir, names=$names)', async ({ choice, isDir, uploaded, config, name = 'name.txt', names = [name], detail = name }) => {
   const buttons = isDir || names.length > 1 ? ['Keep both', 'Cancel'] : ['Keep both', 'Replace', 'Cancel'];
   dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [resolve(name)] });
   dialog.showMessageBox.mockResolvedValue({ response: buttons.indexOf(choice) });
@@ -84,7 +84,7 @@ it.each([
   vi.stubGlobal('fetch', fetch);
   await expect(managedFiles().uploadFiles('drive', 'docs')).resolves.toEqual({ uploaded });
   expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    type: 'warning', noLink: true, buttons, defaultId: 0, cancelId: buttons.indexOf('Cancel'), detail: name,
+    type: 'warning', noLink: true, buttons, defaultId: 0, cancelId: buttons.indexOf('Cancel'), detail,
   }));
   const copies = fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/operations/copyfile');
   expect(copies.map(([, request]) => JSON.parse(String(request?.body)))).toEqual(uploaded.map((destination) =>
