@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { builtinModules, createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { buildManifest } from '@cujuju/electron-updates/node';
+import { build, defaultServerConditions } from 'vite';
 import { expect, it } from 'vitest';
 
 // Electron's Node mode keeps ASAR filesystem behavior without opening a desktop session.
@@ -35,7 +37,23 @@ it.skipIf(process.platform === 'linux')('downloads and stages ASAR bundle bytes 
     const listing = manifest.files[0]!;
     const pack = 'update-darwin-arm64.pack';
     const require = createRequire(import.meta.url);
-    const moduleUrl = import.meta.resolve('@cujuju/electron-updates');
+    const entry = fileURLToPath(import.meta.resolve('@cujuju/electron-updates'));
+    // Bundle from source so the test runs against unbuilt toolkit checkouts via cujuju-source.
+    await build({
+      configFile: false,
+      logLevel: 'silent',
+      resolve: { conditions: ['cujuju-source', ...defaultServerConditions] },
+      build: {
+        outDir: dir,
+        emptyOutDir: false,
+        ssr: entry,
+        rollupOptions: {
+          external: ['original-fs', /^node:/, ...builtinModules],
+          output: { entryFileNames: 'updater.mjs', format: 'es' },
+        },
+      },
+    });
+    const moduleUrl = pathToFileURL(join(dir, 'updater.mjs')).href;
     const script = join(dir, 'main.cjs');
     await writeFile(script, `
 const fs=require('original-fs');

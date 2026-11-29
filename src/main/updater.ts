@@ -3,11 +3,19 @@
  * Same path on every OS; downloads and installs follow the user's update settings.
  */
 import { app, net } from 'electron';
-import { createUpdater } from '@cujuju/electron-updates';
+import { createUpdater, type UpdateChannel as PkgUpdateChannel, type UpdateStatus as PkgUpdateStatus } from '@cujuju/electron-updates';
 import { APP_NAME } from '@shared/app';
-import { UPDATE_REPO, UPDATE_SIGNATURE_CONTEXT } from '@shared/updateFeed';
+import type { UpdateStatus } from '@shared/types';
+import { UPDATE_REPO, UPDATE_SIGNATURE_CONTEXT, type UpdateChannel } from '@shared/updateFeed';
 import { profileFile } from './paths';
 import { getSettings } from './settingsStore';
+
+type AssertEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+type AssertTrue<T extends true> = T;
+export type UpdateContractCheck = [
+  AssertTrue<AssertEqual<UpdateChannel, PkgUpdateChannel>>,
+  AssertTrue<AssertEqual<UpdateStatus, PkgUpdateStatus>>,
+];
 
 export const installsOnQuit = () => getSettings().updates.autoInstall === 'restart';
 
