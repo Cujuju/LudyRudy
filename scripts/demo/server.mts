@@ -189,8 +189,9 @@ export async function startDemoRclone() {
     const name = filesystem.split(':')[0] ?? '';
     const entries = listings.get(name);
     if (!entries) throw new Error('Unknown remote.');
-    const root = filesystem.slice(name.length + 1).replace(/\/$/, '');
-    const key = posix.join(root, asString(path)).replace(/^\.\/?$/, '');
+    const root = filesystem.slice(name.length + 1);
+    const base = root === '/' ? root : root.replace(/\/$/, '');
+    const key = posix.join(base, asString(path)).replace(/^\.\/?$/, '');
     return { name, entries, key };
   }
 
@@ -210,6 +211,10 @@ export async function startDemoRclone() {
   function children(entries: Map<string, RcItem>, path: string): RcItem[] {
     const prefix = path.endsWith('/') ? path : `${path}/`;
     return [...entries.values()].filter(({ Path }) => Path === path || !path || Path.startsWith(prefix));
+  }
+
+  function isRoot(key: string): boolean {
+    return key === '' || key === '/';
   }
 
   function makeDir(entries: Map<string, RcItem>, path: string): void {
@@ -246,7 +251,7 @@ export async function startDemoRclone() {
   }
 
   function writeEntry(path: DemoPath, entry: RcItem): void {
-    if (!path.key) return;
+    if (isRoot(path.key)) return;
     for (const { entries, key } of entryPaths(path, entry.IsDir)) {
       makeDir(entries, posix.dirname(key));
       entries.set(key, { ...entry, Path: key, Name: posix.basename(key) });
@@ -435,7 +440,7 @@ export async function startDemoRclone() {
     },
     '/operations/stat': ({ fs, remote }) => {
       const { entries, key } = fsPath(fs, remote);
-      return { item: key ? entries.get(key) ?? null : item('') };
+      return { item: isRoot(key) ? item('') : entries.get(key) ?? null };
     },
     '/operations/mkdir': ({ fs, remote }) => {
       const path = fsPath(fs, remote);

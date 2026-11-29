@@ -424,10 +424,10 @@ for (const [name, start] of [['real', startRealTarget], ['fake', startFakeTarget
     });
     if (real) managedContracts(target);
     else {
-      it('handles POSIX absolute local paths without looping at root', async () => {
+      it('copies POSIX absolute local paths from root and excludes relative paths', async () => {
         const { rc, seedFile } = target();
         const localRemote = 'contract-local';
-        const fs = remoteFs(localRemote, '/tmp/ludyrudy-posix');
+        const fs = remoteFs(localRemote, '/tmp/demo/');
         await createConfig(rc, MEMORY_REMOTE, 'memory');
         await createConfig(rc, localRemote, 'local');
         await seedFile(MEMORY_REMOTE, 'occupied/keep.txt', 'replacement');
@@ -436,6 +436,24 @@ for (const [name, start] of [['real', startRealTarget], ['fake', startFakeTarget
         await expect(rc.call('operations/list', { fs, remote: 'occupied' })).resolves.toMatchObject({
           list: [expect.objectContaining({ Name: 'keep.txt', Size: SEEDS.replacement.bytes, IsDir: false })],
         });
+
+        const absoluteFromRoot = 'tmp/demo/absolute.txt';
+        const relativePath = 'relative.txt';
+        await seedFile(localRemote, `/${absoluteFromRoot}`);
+        await seedFile(localRemote, relativePath);
+        const root = { fs: remoteFs(localRemote, '/'), remote: '' };
+        await expect(rc.call('operations/stat', root)).resolves.toMatchObject({ item: { IsDir: true } });
+        await rc.call('operations/mkdir', root);
+        await expect(rc.call('operations/list', root)).resolves.toMatchObject({
+          list: [expect.objectContaining({ Name: 'tmp', IsDir: true })],
+        });
+
+        const { jobid } = await rc.call('sync/copy', {
+          srcFs: root.fs, dstFs: MEMORY_FS, _async: true, _config: { DryRun: false }, _filter: { ExcludeRule: [] },
+        });
+        await expect.poll(() => rc.call('job/status', { jobid })).toMatchObject({ finished: true, success: true });
+        await expect.soft(rc.stat(MEMORY_REMOTE, absoluteFromRoot)).resolves.toMatchObject({ isDir: false, size: SEEDS.original.bytes });
+        await expect(rc.stat(MEMORY_REMOTE, relativePath)).resolves.toBeNull();
       });
     }
   });
