@@ -491,7 +491,10 @@ export async function startDemoRclone() {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Demo server did not bind a port.');
   function close(): Promise<void> {
-    closing ??= new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    closing ??= new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeAllConnections();
+    });
     return closing;
   }
   return {
