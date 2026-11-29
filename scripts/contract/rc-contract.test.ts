@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setConfigPassword } from '../../src/main/configPassword';
+import { moveDirectory, moveFile } from '../../src/main/fileMoves';
 import { NO_CLOBBER, remoteFs } from '../../src/main/rcloneClient';
-import { configEncrypted } from '../../src/main/rcloneSupervisor';
+import { configEncrypted, type RcloneSupervisor } from '../../src/main/rcloneSupervisor';
 import {
   BUCKET, CRYPT_REMOTE, MEMORY_FS, MEMORY_REMOTE, PINNED_VERSION, SEEDS, WRITE_OPTIONS,
   copyRequest, createConfig, createCrypt, electronFixture, expectProcessExit, hasPinnedBinary, remoteService,
@@ -32,6 +33,14 @@ const RELEASE_MOUNTS: Partial<Record<string, string[]>> = {
   'darwin-arm64': ['cmount', 'nfsmount'],
 };
 const resetStats = { bytes: 0, totalBytes: 0, speed: 0, eta: null, transfers: 0, totalTransfers: 0, checks: 0, errors: 0 };
+
+async function moveDaemon({ rc, daemon }: ContractTarget): Promise<RcloneSupervisor> {
+  if (daemon) {
+    await daemon.refreshInventory();
+    return daemon;
+  }
+  return { current: () => ({ daemon: { hostPlatform: process.platform } }), forRemote: () => rc } as unknown as RcloneSupervisor;
+}
 
 function coreContracts(target: () => ContractTarget) {
   it('core/version and core/pid identify the pinned daemon', async () => {
@@ -302,7 +311,8 @@ function fileContracts(target: () => ContractTarget) {
   });
 
   it('operations/copyfile, movefile, deletefile, and purge mutate the requested paths', async () => {
-    const { rc, seedFile } = target();
+    const active = target();
+    const { rc, seedFile } = active;
     const source = `${BUCKET}/source.txt`;
     const copy = `${BUCKET}/copy.txt`;
     const moved = `${BUCKET}/moved.txt`;
@@ -311,7 +321,7 @@ function fileContracts(target: () => ContractTarget) {
     await rc.call('operations/copyfile', copyRequest(MEMORY_FS, source, MEMORY_FS, copy));
     await expect(rc.stat(MEMORY_REMOTE, source)).resolves.toMatchObject(entry);
     await expect(rc.stat(MEMORY_REMOTE, copy)).resolves.toMatchObject(entry);
-    await rc.call('operations/movefile', { ...copyRequest(MEMORY_FS, copy, MEMORY_FS, moved), _config: NO_CLOBBER });
+    await moveFile(await moveDaemon(active), MEMORY_REMOTE, copy, MEMORY_REMOTE, moved);
     await expect(rc.stat(MEMORY_REMOTE, copy)).resolves.toBeNull();
     await expect(rc.stat(MEMORY_REMOTE, moved)).resolves.toMatchObject(entry);
     await rc.call('operations/deletefile', { fs: MEMORY_FS, remote: moved });
@@ -342,6 +352,72 @@ function fileContracts(target: () => ContractTarget) {
     await expect.soft(rc.requireMissingDestination(MEMORY_REMOTE, destination)).rejects.toThrow('The destination already exists.');
     await expect.soft(rc.stat(MEMORY_REMOTE, source)).resolves.toMatchObject({ size: SEEDS.original.bytes, isDir: false });
     await expect.soft(rc.stat(MEMORY_REMOTE, destination)).resolves.toMatchObject({ isDir: true });
+  });
+
+  it('operations/fsinfo returns backend features through the move client', async () => {
+    const { rc } = target();
+    const { Features } = await rc.call('operations/fsinfo', { fs: MEMORY_FS });
+    expect(Features).toMatchObject({ CaseInsensitive: false });
+    await expect(rc.fsFeatures(MEMORY_REMOTE)).resolves.toEqual({ caseInsensitive: false });
+  });
+
+  it.each(['file', 'directory'] as const)('preserves a %s collision introduced after move preflight', async (kind) => {
+    const active = target();
+    const { rc, seedFile } = active;
+    const daemon = await moveDaemon(active);
+    const directory = kind === 'directory';
+    const source = `${BUCKET}/source`;
+    const destination = `${BUCKET}/destination`;
+    const suffix = directory ? '/nested/report.txt' : '.txt';
+    await seedFile(MEMORY_REMOTE, source + suffix);
+    const preflight = rc.requireMissingDestination.bind(rc);
+    vi.spyOn(rc, 'requireMissingDestination').mockImplementationOnce(async (remote, path) => {
+      await preflight(remote, path);
+      await seedFile(MEMORY_REMOTE, destination + suffix, 'replacement');
+    });
+    const move = directory ? moveDirectory(daemon, MEMORY_REMOTE, source, destination)
+      : moveFile(daemon, MEMORY_REMOTE, source + suffix, MEMORY_REMOTE, destination + suffix);
+    await expect.soft(move).rejects.toThrow(directory
+      ? /(?:The destination already exists\.|The destination contains paths that are still present in the source folder\.) No files were moved\./
+      : 'The destination already exists.');
+    await expect.soft(rc.stat(MEMORY_REMOTE, source + suffix)).resolves.toMatchObject({ size: SEEDS.original.bytes });
+    await expect(rc.stat(MEMORY_REMOTE, destination + suffix)).resolves.toMatchObject({ size: SEEDS.replacement.bytes });
+  });
+
+  it('exposes a directory merge when an unrelated entry appears after preflight', async () => {
+    const active = target();
+    const { rc, seedFile } = active;
+    const daemon = await moveDaemon(active);
+    await seedFile(MEMORY_REMOTE, `${BUCKET}/source/nested/report.txt`);
+    const preflight = rc.requireMissingDestination.bind(rc);
+    vi.spyOn(rc, 'requireMissingDestination').mockImplementationOnce(async (remote, path) => {
+      await preflight(remote, path);
+      await seedFile(remote, `${path}/keep.txt`, 'replacement');
+    });
+    const destination = `${BUCKET}/destination`;
+    await expect(moveDirectory(daemon, MEMORY_REMOTE, `${BUCKET}/source`, destination))
+      .rejects.toThrow('The destination contains entries that were not in the source folder when the move started. Check both folders.');
+    await expect(rc.stat(MEMORY_REMOTE, `${destination}/nested/report.txt`)).resolves.toMatchObject({ size: SEEDS.original.bytes });
+    await expect(rc.stat(MEMORY_REMOTE, `${destination}/keep.txt`)).resolves.toMatchObject({ size: SEEDS.replacement.bytes });
+  });
+
+  it('rejects case aliases and directory overlap on a case-insensitive backend', async (context) => {
+    const active = target();
+    const { rc, seedFile, localDir } = active;
+    const remote = 'contract-local';
+    await createConfig(rc, remote, 'local');
+    if (!(await rc.fsFeatures(remote)).caseInsensitive) return context.skip();
+    const fs = remoteFs(remote, localDir);
+    await seedFile(MEMORY_REMOTE, 'Report.txt');
+    await rc.call('operations/copyfile', copyRequest(MEMORY_FS, 'Report.txt', fs, 'Docs/Report.txt'));
+    await expect(rc.call('operations/stat', { fs, remote: 'docs/report.txt' })).resolves.toMatchObject({ item: { IsDir: false } });
+    const daemon = await moveDaemon(active);
+    await expect(moveFile(daemon, remote, 'Docs/Report.txt', remote, 'docs/report.txt'))
+      .rejects.toThrow('The destination is an equivalent spelling of the source path on this remote.');
+    await expect(moveDirectory(daemon, remote, 'Docs', 'docs'))
+      .rejects.toThrow('The destination is an equivalent spelling of the source path on this remote.');
+    await expect(moveDirectory(daemon, remote, 'Docs', 'docs/sub'))
+      .rejects.toThrow('Choose a destination outside the source tree.');
   });
 
   it('operations/movefile with NO_CLOBBER preserves an occupied local directory and its contents', async () => {
@@ -377,6 +453,82 @@ function fileContracts(target: () => ContractTarget) {
 }
 
 function managedContracts(target: () => ContractTarget) {
+  it('moves a local file to a free name', async () => {
+    const active = target();
+    const { rc, localDir } = active;
+    const remote = 'contract-local';
+    await createConfig(rc, remote, 'alias', { remote: localDir });
+    const { path: source, bytes } = SEEDS.original;
+    const destination = 'renamed.pdf';
+    await expect(moveFile(await moveDaemon(active), remote, source, remote, destination)).resolves.toBeUndefined();
+    await expect(rc.stat(remote, source)).resolves.toBeNull();
+    await expect(rc.stat(remote, destination)).resolves.toMatchObject({ size: bytes, isDir: false });
+  });
+
+  it('moves to the requested name with inherited --name-transform', async () => {
+    const { daemon, localDir } = target();
+    if (!daemon) throw new Error('Expected a managed daemon.');
+    vi.stubEnv('RCLONE_NAME_TRANSFORM', 'replace=destination:occupied');
+    await daemon.restart();
+    const rc = daemon.client();
+    const source = `${BUCKET}/source.txt`;
+    const destination = `${BUCKET}/destination.txt`;
+    const occupied = `${BUCKET}/occupied.txt`;
+    await createConfig(rc, MEMORY_REMOTE, 'memory');
+    await rc.call('operations/copyfile', copyRequest(localDir, SEEDS.original.path, MEMORY_FS, source));
+    await rc.call('operations/copyfile', copyRequest(localDir, SEEDS.replacement.path, MEMORY_FS, occupied));
+    await daemon.refreshInventory();
+    await moveFile(daemon, MEMORY_REMOTE, source, MEMORY_REMOTE, destination);
+    await expect(rc.stat(MEMORY_REMOTE, destination)).resolves.toMatchObject({ size: SEEDS.original.bytes });
+    await expect(rc.stat(MEMORY_REMOTE, occupied)).resolves.toMatchObject({ size: SEEDS.replacement.bytes });
+  }, FIXTURE_TIMEOUT_MS);
+
+  it('rejects a late file collision with inherited --compare-dest', async () => {
+    const { daemon } = target();
+    if (!daemon) throw new Error('Expected a managed daemon.');
+    vi.stubEnv('RCLONE_COMPARE_DEST', remoteFs(MEMORY_REMOTE, 'reference'));
+    await daemon.restart();
+    const rc = daemon.client();
+    const source = `${BUCKET}/source.txt`;
+    const destination = `${BUCKET}/destination.txt`;
+    const seed = (path: string, fixture = SEEDS.original) =>
+      rc.call('operations/copyfile', copyRequest(target().localDir, fixture.path, MEMORY_FS, path));
+    await createConfig(rc, MEMORY_REMOTE, 'memory');
+    await seed(source);
+    await daemon.refreshInventory();
+    const preflight = rc.requireMissingDestination.bind(rc);
+    vi.spyOn(rc, 'requireMissingDestination').mockImplementationOnce(async (remote, path) => {
+      await preflight(remote, path);
+      await seed(destination, SEEDS.replacement);
+      await seed(`reference/${destination}`);
+    });
+    await expect.soft(moveFile(daemon, MEMORY_REMOTE, source, MEMORY_REMOTE, destination))
+      .rejects.toThrow('The destination already exists.');
+    await expect.soft(rc.stat(MEMORY_REMOTE, source)).resolves.toMatchObject({ size: SEEDS.original.bytes });
+    await expect(rc.stat(MEMORY_REMOTE, destination)).resolves.toMatchObject({ size: SEEDS.replacement.bytes });
+  });
+
+  it('reports a late memory prefix collision alongside the moved file', async () => {
+    const active = target();
+    const { rc, seedFile } = active;
+    const source = `${BUCKET}/source.txt`;
+    const destination = `${BUCKET}/destination`;
+    const child = `${destination}/keep.txt`;
+    await createConfig(rc, MEMORY_REMOTE, 'memory');
+    await seedFile(MEMORY_REMOTE, source);
+    const daemon = await moveDaemon(active);
+    const preflight = rc.requireMissingDestination.bind(rc);
+    vi.spyOn(rc, 'requireMissingDestination').mockImplementationOnce(async (remote, path) => {
+      await preflight(remote, path);
+      await seedFile(remote, child, 'replacement');
+    });
+    await expect.soft(moveFile(daemon, MEMORY_REMOTE, source, MEMORY_REMOTE, destination))
+      .rejects.toThrow('both the moved file and folder now exist at the destination');
+    await expect.soft(rc.stat(MEMORY_REMOTE, source)).resolves.toBeNull();
+    await expect.soft(rc.stat(MEMORY_REMOTE, destination)).resolves.toMatchObject({ isDir: false, size: SEEDS.original.bytes });
+    await expect(rc.stat(MEMORY_REMOTE, child)).resolves.toMatchObject({ size: SEEDS.replacement.bytes });
+  });
+
   it('openDaemon starts the pinned binary with disposable paths and stops it through core/quit', async () => {
     const { rc, daemon, cacheDir, configPath } = target();
     if (!daemon) throw new Error('Expected a managed daemon.');

@@ -5,6 +5,7 @@ import type { startNotices } from './notifier';
 import { INVOKE, SEND, type DesktopApi } from '@shared/ipc';
 import { parseBuildInfo } from '@shared/buildInfo';
 import { setConfigPassword } from './configPassword';
+import { moveDirectory, moveFile } from './fileMoves';
 import type { openJobManager } from './jobManager';
 import { supportsLaunchAtLogin } from './loginItem';
 import type { openMountManager } from './mountManager';
@@ -12,7 +13,7 @@ import { nativeFiles } from './nativeFiles';
 import { remotePath } from '@shared/remotePath';
 import { resolveRclone } from './paths';
 import { localVersion } from './prereqs';
-import { describeFs, NO_CLOBBER, RcloneClient, remoteFs } from './rcloneClient';
+import { describeFs, RcloneClient, remoteFs } from './rcloneClient';
 import { managedPaths, type RcloneSupervisor } from './rcloneSupervisor';
 import type { RcloneAuth } from './rcloneAuth';
 import { generateSecret, type openRemotes } from './remoteService';
@@ -186,41 +187,15 @@ export function registerIpc({ daemon, mounts, jobs, auth, remotes, current, refr
   for (const [method, command] of [['mkdir', 'operations/mkdir'], ['deleteFile', 'operations/deletefile'], ['purge', 'operations/purge']] as const) {
     invoke(method, async (remote, path) => { await daemon.forRemote(remote).call(command, { fs: remoteFs(remote), remote: browserPath(path) }); });
   }
-  for (const [method, command] of [['copyFile', 'operations/copyfile'], ['moveFile', 'operations/movefile']] as const) {
-    invoke(method, async (src, srcPath, dst, dstPath) => {
-      const rc = daemon.forRemote(src);
-      daemon.forRemote(dst);
-      const from = browserPath(srcPath);
-      const to = browserPath(dstPath);
-      if (method === 'moveFile') {
-        if (src === dst && from === to) return;
-        await rc.requireMissingDestination(dst, to);
-        if (daemon.forRemote(src) !== rc || daemon.forRemote(dst) !== rc) {
-          throw new Error('The rclone daemon changed during move setup.');
-        }
-      }
-      await rc.call(command, {
-        srcFs: remoteFs(src), srcRemote: from, dstFs: remoteFs(dst), dstRemote: to,
-        ...(method === 'moveFile' ? { _config: NO_CLOBBER } : {}),
-      });
-    });
-  }
-  invoke('moveDirectory', async (remote, source, destination) => {
-    const rc = daemon.forRemote(remote);
-    const from = browserPath(source);
-    const to = browserPath(destination);
-    if (from === to) return;
-    if (to.startsWith(from + '/') || from.startsWith(to + '/')) throw new Error('Choose a destination outside the source tree.');
-    await rc.requireMissingDestination(remote, to);
-    if (daemon.forRemote(remote) !== rc) throw new Error('The rclone daemon changed during move setup.');
-    await rc.call('sync/move', {
-      srcFs: remoteFs(remote, from), dstFs: remoteFs(remote, to),
-      createEmptySrcDirs: true, deleteEmptySrcDirs: true, _config: NO_CLOBBER,
-    }).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : 'The move failed.';
-      throw new Error(`${message} Some files may have moved. Check both folders before retrying.`);
+  invoke('copyFile', async (src, srcPath, dst, dstPath) => {
+    const rc = daemon.forRemote(src);
+    daemon.forRemote(dst);
+    await rc.call('operations/copyfile', {
+      srcFs: remoteFs(src), srcRemote: browserPath(srcPath), dstFs: remoteFs(dst), dstRemote: browserPath(dstPath),
     });
   });
+  invoke('moveFile', (src, srcPath, dst, dstPath) => moveFile(daemon, src, srcPath, dst, dstPath));
+  invoke('moveDirectory', (remote, source, destination) => moveDirectory(daemon, remote, source, destination));
   const native = nativeFiles(daemon);
   for (const method of ['pickDirectory', 'pickRcloneBinary', 'uploadFiles', 'downloadFile', 'openExternal', 'openPath'] as const) {
     invoke(method, native[method]);

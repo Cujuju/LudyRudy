@@ -10,9 +10,12 @@ export interface ObservedMount { source: string; view: ActiveMount }
 export type BandwidthLimit = Pick<TransferStats, 'bwLimitTx' | 'bwLimitRx'> & { bwLimit: string };
 type NoParams = Record<string, never>;
 export interface RcFile { fs: string; remote: string }
-export interface RcListRequest extends RcFile { _config?: { UseServerModTime?: boolean }; opt?: { showEncrypted: boolean } }
-// Force a transfer comparison so equal existing files also count as conflicts.
-export const NO_CLOBBER = { Immutable: true, IgnoreTimes: true } as const;
+export interface RcListRequest extends RcFile { _config?: { UseServerModTime?: boolean }; opt?: { showEncrypted?: boolean; recurse?: boolean } }
+// Force a transfer comparison and clear inherited settings that can bypass it or change the destination name.
+export const NO_CLOBBER = {
+  Immutable: true, IgnoreTimes: true, IgnoreExisting: false, UpdateOlder: false, SizeOnly: false, Checksum: false,
+  CompareDest: [], CopyDest: [], NameTransform: [],
+} as const;
 export interface RcCopyFile { srcFs: string; srcRemote: string; dstFs: string; dstRemote: string; _config?: typeof NO_CLOBBER }
 export interface RcMountOptions {
   fs: string;
@@ -59,6 +62,7 @@ interface RcRequests {
   'vfs/refresh': VfsPaths;
   'vfs/forget': VfsPaths;
   'operations/list': RcListRequest;
+  'operations/fsinfo': { fs: string };
   'operations/about': { fs: string };
   'operations/stat': RcFile;
   'operations/mkdir': RcFile;
@@ -77,7 +81,7 @@ interface RcRequests {
 const REQUEST_TIMEOUT_MS = 5_000;
 const REMOTE_OPERATION_TIMEOUT_MS = 30_000;
 const REMOTE_OPERATIONS = new Set<keyof RcRequests>([
-  'operations/stat', 'operations/list', 'operations/about', 'operations/mkdir', 'operations/deletefile', 'vfs/refresh',
+  'operations/stat', 'operations/list', 'operations/fsinfo', 'operations/about', 'operations/mkdir', 'operations/deletefile', 'vfs/refresh',
 ]);
 const FILE_MUTATION_TIMEOUT_MS = 30 * 60_000;
 const FILE_MUTATIONS = new Set<keyof RcRequests>(['sync/move', 'operations/copyfile', 'operations/movefile', 'operations/purge']);
@@ -108,6 +112,13 @@ export class RcloneHttpError extends Error {
 }
 
 export class RcloneUnavailableError extends Error {}
+
+const missingPathDiagnostics = ['object not found', 'file does not exist', 'directory not found'].map(fileSystemDiagnostic);
+
+export function emptyIfPathMissing(error: unknown): [] {
+  if (error instanceof RcloneHttpError && (error.status === 404 || missingPathDiagnostics.includes(error.message))) return [];
+  throw error;
+}
 
 export class RcloneClient {
   static readonly #failedRequests = new WeakMap<Error, { client: RcloneClient; method: keyof RcRequests }>();
@@ -164,7 +175,13 @@ export class RcloneClient {
         const noClobber = !!params && '_config' in params && params._config === NO_CLOBBER;
         throw new RcloneHttpError(method, response.status, await rcFailureDiagnostic(method, response, noClobber));
       }
-      const result = decodeRcResponse(method, await response.json().catch(() => null));
+      const result = decodeRcResponse(method, await response.json().catch(() => {
+        if (FILE_MUTATIONS.has(method)) {
+          if (signal.aborted) throw new Error(`rclone ${method} timed out.`);
+          throw new RcloneUnavailableError(`Could not read the reply from rclone for ${method}.`);
+        }
+        return null;
+      }));
       this.#successCount += 1;
       return result;
     } catch (error) {
@@ -255,13 +272,25 @@ export class RcloneClient {
     return (list ?? []).map(toRemoteEntry);
   }
 
+  async listRecursive(remote: string, path: string): Promise<RemoteEntry[]> {
+    const { list } = await this.call('operations/list', { fs: remoteFs(remote), remote: path, opt: { recurse: true } });
+    return (list ?? []).map(toRemoteEntry);
+  }
+
+  async fsFeatures(remote: string): Promise<{ caseInsensitive: boolean }> {
+    const { Features } = await this.call('operations/fsinfo', { fs: remoteFs(remote) });
+    return { caseInsensitive: Features?.CaseInsensitive ?? false };
+  }
+
   async stat(remote: string, path: string): Promise<RemoteEntry | null> {
     const { item } = await this.call('operations/stat', { fs: remoteFs(remote), remote: path });
     return item ? toRemoteEntry(item) : null;
   }
 
   async requireMissingDestination(remote: string, path: string): Promise<void> {
-    if (await this.stat(remote, path)) throw new Error('The destination already exists.');
+    if (await this.stat(remote, path) || (await this.list(remote, path).catch(emptyIfPathMissing)).length) {
+      throw new Error('The destination already exists.');
+    }
   }
 
   async transferred(): Promise<CompletedTransfer[]> {
