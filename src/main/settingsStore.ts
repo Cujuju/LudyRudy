@@ -1,16 +1,18 @@
 import { safeStorage } from 'electron';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { normalizeSettings, type AppSettings } from '@shared/settings';
+import { resolveCanonicalConfigPath } from './configLock';
 import { profileFile } from './paths';
 import { createSerialQueue } from './serialQueue';
 
-export function writeFileAtomic(file: string, value: Buffer | string): void {
+export function writeFileAtomic(file: string, value: Buffer | string, beforeRename?: () => void): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
     writeFileSync(tmp, value, { mode: 0o600, flag: 'wx' });
+    beforeRename?.();
     renameSync(tmp, file);
   } finally {
     rmSync(tmp, { force: true });
@@ -70,8 +72,24 @@ async function requireEncryption(): Promise<void> {
   }
 }
 
-const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-const secretFile = (path: string) => profileFile(`rclone-secret-${digest(existsSync(path) ? realpathSync(path) : resolve(path))}`);
+export const CONFIG_CONFLICT_ERROR = 'The rclone config changed during encryption setup. Try again.';
+const POSIX_PERMISSION_BITS = 0o777;
+const UNSUPPORTED_HARD_LINK = ['EPERM', 'ENOTSUP', 'ENOSYS', 'EXDEV'];
+
+export class InterruptedConfigPasswordError extends Error {
+  constructor() {
+    super('The rclone config changed after an interrupted encryption update. Unlock or set the config password again.');
+  }
+}
+
+export const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+const secretFile = (path: string) => profileFile(`rclone-secret-${digest(path)}`);
+
+function configSecretFiles(path: string) {
+  const configPath = resolveCanonicalConfigPath(path);
+  const file = secretFile(configPath);
+  return { configPath, file, pendingFile: file + '.pending' };
+}
 
 const withSecrets = createSerialQueue();
 
@@ -85,20 +103,50 @@ async function encrypt(value: string): Promise<Buffer> {
   return safeStorage.encryptStringAsync(value);
 }
 
-async function storeSecret(file: string, password: string | null): Promise<void> {
-  if (password === null) rmSync(file, { force: true });
-  else writeFileAtomic(file, await encrypt(password));
+function storeSecret(file: string, encryptedPassword: Buffer | null, assertUnchanged?: () => void): void {
+  if (encryptedPassword === null) {
+    assertUnchanged?.();
+    rmSync(file, { force: true });
+  } else writeFileAtomic(file, encryptedPassword, assertUnchanged);
 }
+
+function migrateLegacySecret(path: string, configPath: string, file: string, pending: Buffer | null): Buffer | null {
+  if (!pending && existsSync(file)) return null;
+  if (path === configPath) path = getSettings().daemon.configPath || profileFile('rclone.conf');
+  const legacyPath = existsSync(path) ? realpathSync(path) : resolve(path);
+  if (legacyPath === configPath || resolveCanonicalConfigPath(legacyPath) !== configPath) return pending;
+  const legacy = secretFile(legacyPath);
+  const journal = readOptional(legacy + '.pending');
+  // Matching journals identify a migration interrupted before its legacy files were retired.
+  if (pending && !journal?.equals(pending)) return pending;
+  if (!pending && journal) writeFileAtomic(file + '.pending', journal);
+  if (!existsSync(file) && existsSync(legacy)) renameSync(legacy, file);
+  if (journal) rmSync(legacy + '.pending', { force: true });
+  return pending ?? journal;
+}
+
+type PendingConfigPassword = { password: string | null; configDigest: string; originalDigest?: string | null; prior?: string };
 
 export function readConfigPassword(path: string): Promise<string | null> {
   return withSecrets(async () => {
-    const file = secretFile(path);
-    const pendingFile = file + '.pending';
-    const pending = readOptional(pendingFile);
+    const { configPath, file, pendingFile } = configSecretFiles(path);
+    const pending = migrateLegacySecret(path, configPath, file, readOptional(pendingFile));
     if (pending) {
-      const { password, configDigest } = JSON.parse(await decrypt(pending)) as { password: string | null; configDigest: string };
-      const config = readOptional(path);
-      if (config && digest(config) === configDigest) await storeSecret(file, password);
+      const { password, configDigest, originalDigest, prior } = JSON.parse(await decrypt(pending)) as PendingConfigPassword;
+      const readDigest = () => {
+        const config = readOptional(configPath);
+        return config ? digest(config) : null;
+      };
+      const currentDigest = readDigest();
+      const assertDigest = () => {
+        if (readDigest() !== currentDigest) throw new InterruptedConfigPasswordError();
+      };
+      if (currentDigest !== null && currentDigest === configDigest) {
+        storeSecret(file, password === null ? null : await encrypt(password), assertDigest);
+      } else if (currentDigest === originalDigest && prior !== undefined) {
+        writeFileAtomic(pendingFile, Buffer.from(prior, 'base64'), assertDigest);
+        throw new InterruptedConfigPasswordError();
+      } else if (currentDigest !== originalDigest) throw new InterruptedConfigPasswordError();
       rmSync(pendingFile, { force: true });
     }
     const data = readOptional(file);
@@ -107,33 +155,56 @@ export function readConfigPassword(path: string): Promise<string | null> {
     const legacy = readOptional(legacyFile);
     if (!legacy) return null;
     const password = await decrypt(legacy);
-    await storeSecret(file, password);
+    storeSecret(file, await encrypt(password));
     rmSync(legacyFile, { force: true });
     return password;
   });
 }
 
-export function saveConfigPassword(path: string, password: string | null): Promise<void> {
-  return withSecrets(() => storeSecret(secretFile(path), password));
+export async function saveConfigPassword(path: string, password: string | null, assertUnchanged?: () => void): Promise<void> {
+  const encryptedPassword = password === null ? null : await encrypt(password);
+  return withSecrets(async () => {
+    const { file, pendingFile } = configSecretFiles(path);
+    storeSecret(file, encryptedPassword, assertUnchanged);
+    rmSync(pendingFile, { force: true });
+  });
 }
 
-export function replaceConfigWithPassword(path: string, stage: string, password: string | null, assertUnchanged: () => void): Promise<void> {
+function publishNewConfig(stage: string, path: string): void {
+  try {
+    linkSync(stage, path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!(code && UNSUPPORTED_HARD_LINK.includes(code)) && !(process.platform === 'win32' && code === 'EINVAL')) throw error;
+    throw new Error('Cannot safely create a new rclone config on a filesystem without atomic link support.');
+  }
+}
+
+export function replaceConfigWithPassword(path: string, stage: string, password: string | null, options: {
+  assertUnchanged: () => void;
+  originalDigest: string | null;
+  existed: boolean;
+  mode?: number;
+}): Promise<void> {
   return withSecrets(async () => {
-    const file = secretFile(path);
-    const pendingFile = file + '.pending';
+    const { file, pendingFile } = configSecretFiles(path);
+    const { assertUnchanged, originalDigest, existed, mode } = options;
     const configDigest = digest(readFileSync(stage));
     const encryptedPassword = password === null ? null : await encrypt(password);
-    // A staged credential survives interruption between the config and key-store writes.
-    writeFileAtomic(pendingFile, await encrypt(JSON.stringify({ password, configDigest })));
+    const previousPending = readOptional(pendingFile);
+    const journal = await encrypt(JSON.stringify({ password, configDigest, originalDigest, prior: previousPending?.toString('base64') }));
+    writeFileAtomic(pendingFile, journal, assertUnchanged);
     try {
+      if (existed && process.platform !== 'win32' && mode !== undefined) chmodSync(stage, mode & POSIX_PERMISSION_BITS);
       assertUnchanged();
-      renameSync(stage, path);
+      if (existed) renameSync(stage, path);
+      else publishNewConfig(stage, path);
     } catch (error) {
-      rmSync(pendingFile, { force: true });
+      storeSecret(pendingFile, previousPending);
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(CONFIG_CONFLICT_ERROR);
       throw error;
     }
-    if (encryptedPassword === null) rmSync(file, { force: true });
-    else writeFileAtomic(file, encryptedPassword);
+    storeSecret(file, encryptedPassword);
     rmSync(pendingFile, { force: true });
   });
 }
