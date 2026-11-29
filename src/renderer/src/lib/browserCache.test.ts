@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createRoot } from 'solid-js';
 import type { RemoteEntry, RemoteQuota } from '@shared/types';
 import { editedRemotePath, parentRemotePath, remotePath } from '@shared/remotePath';
-import { createBrowserCache, createBrowserRequest } from './browserCache';
+import { createBrowserCache, createBrowserRequest, directoryKey } from './browserCache';
 
 const entry = (name: string): RemoteEntry => ({
   path: name, name, size: 128, mimeType: 'text/plain', modTime: '2026-01-01T00:00:00Z', isDir: false,
@@ -220,6 +220,67 @@ describe('browserCache', () => {
     cache.invalidatePrefix('drive', 'a');
     expect(cache.peekDirectory('drive', 'a')).toBeUndefined();
     expect(cache.peekDirectory('drive', 'b')).toBeDefined();
+  });
+
+  it('evicts by total entries and releases their weight on replacement, invalidation and clear', async () => {
+    const cache = createBrowserCache({ maxEntries: 3 });
+    const load = (path: string, names: string[], force = false) =>
+      cache.loadDirectory('drive', path, async () => names.map(entry), { force });
+    await load('a', ['one', 'two']);
+    await load('b', ['one']);
+    await load('a', ['one'], true);
+    await load('c', ['one']);
+    expect(cache.peekDirectory('drive', 'b')).toBeDefined();
+    await load('d', ['one']);
+    expect(cache.peekDirectory('drive', 'a')).toBeUndefined();
+    expect(cache.peekDirectory('drive', 'b')).toBeDefined();
+
+    cache.invalidateDirectory('drive', 'd');
+    await load('e', ['one']);
+    expect(cache.peekDirectory('drive', 'c')).toBeDefined();
+    cache.clear();
+    await load('f', ['one']);
+    await load('g', ['one', 'two']);
+    expect(cache.peekDirectory('drive', 'f')).toBeDefined();
+  });
+
+  it('evicts by estimated bytes including optional entry metadata', async () => {
+    const cache = createBrowserCache({ maxBytes: 2048 });
+    const listing = (id: string) => async () => [{ ...entry('file'), id: id.repeat(350) }];
+    await cache.loadDirectory('drive', 'a', listing('a'));
+    await cache.loadDirectory('drive', 'b', listing('b'));
+    expect(cache.peekDirectory('drive', 'a')).toBeDefined();
+    await cache.loadDirectory('drive', 'c', listing('c'));
+    expect(cache.peekDirectory('drive', 'b')).toBeUndefined();
+    expect(cache.peekDirectory('drive', 'a')).toBeDefined();
+    expect(cache.peekDirectory('drive', 'c')).toBeDefined();
+  });
+
+  it.each([
+    { options: { maxEntries: 1 }, oversized: [entry('a'), entry('b')] },
+    { options: { maxBytes: 1024 }, oversized: [entry('a'.repeat(1024))] },
+  ])('returns oversized listings without retaining them or evicting other directories', async ({ options, oversized }) => {
+    const cache = createBrowserCache(options);
+    await cache.loadDirectory('drive', 'small', async () => [entry('saved')]);
+    await expect(cache.loadDirectory('drive', 'large', async () => oversized)).resolves.toEqual(oversized);
+    expect(cache.peekDirectory('drive', 'large')).toBeUndefined();
+    expect(cache.peekDirectory('drive', 'small')).toBeDefined();
+    await cache.loadDirectory('drive', 'small', async () => oversized, { force: true });
+    expect(cache.peekDirectory('drive', 'small')).toBeUndefined();
+  });
+
+  it('keeps scroll positions independently of listing refreshes and clears them with the session', () => {
+    const cache = createBrowserCache();
+    const key = directoryKey('drive', 'parent//./child/');
+    expect(cache.restoreScroll(key)).toBe(0);
+    cache.saveScroll(key, 530);
+    cache.invalidatePrefix('drive', 'parent');
+    expect(cache.restoreScroll(directoryKey('drive', 'parent/child'))).toBe(530);
+    expect(cache.restoreScroll(key, 1500)).toBe(530);
+    expect(cache.restoreScroll(directoryKey('other', 'parent/child'))).toBe(0);
+    cache.clear();
+    expect(cache.restoreScroll(key, 1500)).toBe(1500);
+    expect(cache.restoreScroll(key)).toBe(0);
   });
 
   it('caches and invalidates remote quota independently and clears everything on reset', async () => {

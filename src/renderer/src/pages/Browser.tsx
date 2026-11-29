@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js';
+import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import AnchoredPopover from '@cujuju/solidjs-anchored-popover';
 import { GlassMenu } from '@cujuju/solidjs-glass-menu';
 import {
@@ -7,37 +8,227 @@ import {
   Pencil, Presentation, RefreshCw, Settings, Trash2, Upload,
 } from 'lucide-solid';
 import type { RemoteEntry } from '@shared/types';
-import { editedRemotePath, parentRemotePath } from '@shared/remotePath';
+import { editedRemotePath, parentRemotePath, remotePath } from '@shared/remotePath';
 import { ProviderIcon } from '../components/ProviderIcon';
 import { Quota } from '../components/Quota';
-import { Confirm, Drawer, Empty, Feedback, FormActions, PageHeader, SearchField, Select } from '../components/ui';
+import { Drawer, Empty, Feedback, FormActions, PageHeader, SearchField, Select } from '../components/ui';
 import { useAction } from '../lib/actions';
-import { createBrowserRequest } from '../lib/browserCache';
+import { createBrowserRequest, directoryKey, type BrowserCache } from '../lib/browserCache';
 import {
-  BROWSER_COLUMNS, classifyEntry, DEFAULT_BROWSER_COLUMNS, isBrowserColumnList, nextSort, sortEntries,
-  type BrowserColumnKey, type FileKind, type SortKey, type SortState,
+  BROWSER_COLUMNS, DEFAULT_BROWSER_COLUMNS, indexEntries, isBrowserColumnList, nextSort, sortIndexedEntries,
+  type BrowserColumnDef, type BrowserColumnKey, type FileKind, type IndexedEntry, type SortKey, type SortState,
 } from '../lib/fileTypes';
 import { formatBytes, formatTime } from '../lib/format';
 import { readView, writeView } from '../lib/persisted';
+import { rowScrollTop, virtualRanges } from '../lib/virtualRange';
 import type { PageProps } from '../store';
 
-type Edit = { label: string; initial: string; submit: (path: string) => Promise<void> };
+type Edit = { label: string; initial: string; entry?: RemoteEntry; submit: (path: string) => Promise<void> };
 
-function EntryIcon(props: { kind: FileKind }) {
+const entryIcons: Record<FileKind, typeof File> = {
+  folder: Folder, image: FileImage, video: FileVideoCamera, audio: FileMusic, spreadsheet: FileSpreadsheet,
+  presentation: Presentation, code: FileCode, archive: FileArchive, pdf: FileText, document: FileText, text: FileText,
+  file: File,
+};
+
+const FILE_ROW_HEIGHT = 53;
+const FIRST_ENTRY_ROW_INDEX = 2;
+const BROWSER_VIEW_KEY = 'browser.viewport';
+type Spacer = 'before' | 'between' | 'after';
+type BrowserView = { remote: string; path: string; top: number };
+
+function isBrowserView(value: unknown): value is BrowserView {
+  if (!value || typeof value !== 'object' || !('remote' in value) || typeof value.remote !== 'string' ||
+    !value.remote || value.remote.includes('\0') || !('path' in value) || typeof value.path !== 'string' ||
+    !('top' in value) || typeof value.top !== 'number' || !Number.isFinite(value.top) || value.top < 0) return false;
+  try {
+    return remotePath(value.path, true) === value.path;
+  } catch {
+    return false;
+  }
+}
+
+function rowEdgeButton(row: Element | null, last: boolean) {
+  const buttons = row?.querySelectorAll<HTMLButtonElement>('button:enabled');
+  return buttons?.[last ? buttons.length - 1 : 0];
+}
+
+function FileTable(props: {
+  entries: readonly IndexedEntry[]; columns: readonly BrowserColumnDef[]; sort: SortState; onSort: (key: SortKey) => void;
+  directory: string; query: string; ready: boolean; cache: BrowserCache; dialogEntry?: RemoteEntry;
+  ref: (focusRow: (index: number) => void) => void;
+  savedScroll: (key: string) => number;
+  onSaveScroll: (top: number) => void;
+  renderCells: (row: IndexedEntry) => JSX.Element;
+}) {
+  const [scrollTop, setScrollTop] = createSignal(0);
+  const [viewportHeight, setViewportHeight] = createSignal(0);
+  const [headerHeight, setHeaderHeight] = createSignal(0);
+  const [focused, setFocused] = createSignal<RemoteEntry>();
+  let viewport!: HTMLDivElement;
+  let header!: HTMLTableSectionElement;
+  let restoreDirectoryScroll = true;
+  let clippedScroll: { target: number; applied: number } | undefined;
+  let updatingRows = false;
+
+  function saveScroll(top: number): void {
+    untrack(() => {
+      if (!props.ready || props.query) return;
+      props.cache.saveScroll(props.directory, top);
+      props.onSaveScroll(top);
+    });
+  }
+
+  function applyRestoredScroll(top: number): void {
+    viewport.scrollTop = top;
+    const applied = viewport.scrollTop;
+    clippedScroll = applied < top ? { target: top, applied } : undefined;
+    setScrollTop(applied);
+    saveScroll(applied);
+  }
+
+  function preserveFocus(update: () => void) {
+    const active = document.activeElement;
+    updatingRows = true;
+    try {
+      update();
+    } finally {
+      updatingRows = false;
+    }
+    if (active instanceof HTMLElement && viewport.contains(active) && document.activeElement === document.body) {
+      active.focus({ preventScroll: true });
+    }
+  }
+
+  onMount(() => {
+    props.ref(focusRow);
+    const measure = () => preserveFocus(() => batch(() => {
+      const height = header.getBoundingClientRect().height;
+      setHeaderHeight(height);
+      setViewportHeight(viewport.clientHeight - height);
+      if (clippedScroll && viewport.scrollTop === clippedScroll.applied) {
+        applyRestoredScroll(clippedScroll.target);
+      } else {
+        setScrollTop(viewport.scrollTop);
+      }
+    }));
+    const resize = new ResizeObserver(measure);
+    resize.observe(viewport);
+    resize.observe(header);
+    measure();
+    onCleanup(() => resize.disconnect());
+  });
+
+  createEffect(on([() => props.directory, () => props.query, () => props.ready], ([key, query, ready], previous) => {
+    if (key !== previous?.[0]) {
+      setFocused(undefined);
+      restoreDirectoryScroll = true;
+    } else if (query !== previous[1]) {
+      restoreDirectoryScroll = false;
+    } else if (previous[2] || !ready) return;
+    const top = ready && !query && restoreDirectoryScroll
+      ? props.cache.restoreScroll(key, props.savedScroll(key)) : 0;
+    applyRestoredScroll(top);
+  }));
+
+  const pinnedIndex = createMemo(() => {
+    const pin = props.dialogEntry ?? focused();
+    return pin ? props.entries.findIndex(({ entry }) => entry === pin) : -1;
+  });
+  const visible = createMemo(() => {
+    const entries = props.entries;
+    const ranges = virtualRanges(entries.length, scrollTop(), viewportHeight(), FILE_ROW_HEIGHT, pinnedIndex());
+    const rows: (IndexedEntry | Spacer)[] = [];
+    const offsets = new Map<IndexedEntry | Spacer, number>();
+    let previousEnd = 0;
+    for (const { start, end } of ranges) {
+      if (start > previousEnd) {
+        const spacer = previousEnd ? 'between' : 'before';
+        rows.push(spacer);
+        offsets.set(spacer, (start - previousEnd) * FILE_ROW_HEIGHT);
+      }
+      for (let index = start; index < end; index++) {
+        const row = entries[index]!;
+        rows.push(row);
+        offsets.set(row, index + FIRST_ENTRY_ROW_INDEX);
+      }
+      previousEnd = end;
+    }
+    if (previousEnd < entries.length) {
+      rows.push('after');
+      offsets.set('after', (entries.length - previousEnd) * FILE_ROW_HEIGHT);
+    }
+    return { rows, offsets };
+  });
+
+  function revealRow(index: number) {
+    viewport.scrollTop = rowScrollTop(index, viewport.scrollTop, viewportHeight(), FILE_ROW_HEIGHT);
+    preserveFocus(() => setScrollTop(viewport.scrollTop));
+    return viewport.querySelector(`tr[aria-rowindex="${index + FIRST_ENTRY_ROW_INDEX}"]`);
+  }
+
+  function focusRow(index: number) {
+    const row = index < 0 ? null : revealRow(index);
+    (rowEdgeButton(row, false) ?? viewport).focus({ preventScroll: true });
+  }
+
+  function tabAcrossGap(event: KeyboardEvent & { currentTarget: HTMLTableRowElement }, rowIndex: number) {
+    if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+    const row = event.currentTarget;
+    const backwards = event.shiftKey;
+    const sibling = backwards ? row.previousElementSibling : row.nextElementSibling;
+    if (!sibling?.classList.contains('virtual-spacer') || event.target !== rowEdgeButton(row, !backwards)) return;
+
+    const adjacent = rowIndex - FIRST_ENTRY_ROW_INDEX + (backwards ? -1 : 1);
+    const target = rowEdgeButton(revealRow(adjacent), backwards);
+    if (!target) return;
+    event.preventDefault();
+    target.focus();
+  }
+
   return (
-    <Switch fallback={<File size={16} class="entry-icon" data-kind={props.kind} aria-hidden="true" />}>
-      <Match when={props.kind === 'folder'}><Folder size={16} class="entry-icon" data-kind="folder" aria-hidden="true" /></Match>
-      <Match when={props.kind === 'image'}><FileImage size={16} class="entry-icon" data-kind="image" aria-hidden="true" /></Match>
-      <Match when={props.kind === 'video'}><FileVideoCamera size={16} class="entry-icon" data-kind="video" aria-hidden="true" /></Match>
-      <Match when={props.kind === 'audio'}><FileMusic size={16} class="entry-icon" data-kind="audio" aria-hidden="true" /></Match>
-      <Match when={props.kind === 'spreadsheet'}><FileSpreadsheet size={16} class="entry-icon" data-kind="spreadsheet" aria-hidden="true" /></Match>
-      <Match when={props.kind === 'presentation'}><Presentation size={16} class="entry-icon" data-kind="presentation" aria-hidden="true" /></Match>
-      <Match when={props.kind === 'code'}><FileCode size={16} class="entry-icon" data-kind="code" aria-hidden="true" /></Match>
-      <Match when={props.kind === 'archive'}><FileArchive size={16} class="entry-icon" data-kind="archive" aria-hidden="true" /></Match>
-      <Match when={props.kind === 'pdf' || props.kind === 'document' || props.kind === 'text'}>
-        <FileText size={16} class="entry-icon" data-kind={props.kind} aria-hidden="true" />
-      </Match>
-    </Switch>
+    <div class="table-scroll" ref={viewport} tabIndex={0} role="region" aria-label="File list"
+      style={{ '--file-row-height': `${FILE_ROW_HEIGHT}px`, 'scroll-padding-top': `${headerHeight()}px` }}
+      onScroll={() => {
+        const top = viewport.scrollTop;
+        if (clippedScroll && top !== clippedScroll.applied) clippedScroll = undefined;
+        preserveFocus(() => setScrollTop(top));
+        saveScroll(top);
+      }}>
+      <table class="file-table" aria-label="Remote files" aria-rowcount={props.entries.length + 1}
+        style={{ '--file-metadata-count': props.columns.length }}>
+        <colgroup>
+          <col />
+          <For each={props.columns}>{(col) => <col class="file-metadata-column" data-column={col.key} />}</For>
+          <col class="file-actions-column" />
+        </colgroup>
+        <thead ref={header}>
+          <tr aria-rowindex={1}>
+            <SortHeader label="Name" sortKey="name" sort={props.sort} onSort={props.onSort} />
+            <For each={props.columns}>{(col) => <SortHeader label={col.label} sortKey={col.key} sort={props.sort} onSort={props.onSort} />}</For>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <For each={visible().rows}>{(row) => typeof row === 'string' ? (
+            <tr aria-hidden="true" class="virtual-spacer">
+              <td colSpan={props.columns.length + 2} style={{ height: `${visible().offsets.get(row)}px` }} />
+            </tr>
+          ) : (
+            <tr data-entry={row.entry.path} aria-rowindex={visible().offsets.get(row)}
+              onKeyDown={(event) => tabAcrossGap(event, visible().offsets.get(row)!)}
+              onFocusIn={() => setFocused(row.entry)} onFocusOut={(event) => {
+                if (updatingRows || props.dialogEntry === row.entry) return;
+                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+                  setFocused((entry) => entry === row.entry ? undefined : entry);
+                }
+              }}>
+              {props.renderCells(row)}
+            </tr>
+          )}</For>
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -46,8 +237,8 @@ function SortHeader(props: { label: string; sortKey: SortKey; sort: SortState; o
   const ariaSort = () => (active() ? (props.sort.direction === 'asc' ? 'ascending' : 'descending') : 'none');
   return (
     <th aria-sort={ariaSort()}>
-      <button type="button" class="sort-button" data-active={active()} onClick={() => props.onSort(props.sortKey)}>
-        {props.label}
+      <button type="button" class="sort-button" title={props.label} data-active={active()} onClick={() => props.onSort(props.sortKey)}>
+        <span>{props.label}</span>
         <Show when={active()} fallback={<ArrowUpDown size={13} class="sort-icon" aria-hidden="true" />}>
           <Show when={props.sort.direction === 'asc'} fallback={<ArrowDown size={13} class="sort-icon" aria-hidden="true" />}>
             <ArrowUp size={13} class="sort-icon" aria-hidden="true" />
@@ -83,16 +274,36 @@ function PathDialog(props: { edit: Edit; platform: string | null; close: () => v
   );
 }
 
+function DeleteDialog(props: { entry: RemoteEntry; remove: () => Promise<void>; close: () => void }) {
+  const action = useAction();
+  const question = () => props.entry.isDir ? `Delete ${props.entry.name} and everything inside it?` : `Delete ${props.entry.name}?`;
+  return (
+    <Drawer title="Delete" busy={action.pending()} close={props.close}>
+      <form class="form-stack" onSubmit={(event) => {
+        event.preventDefault();
+        void action.run(props.remove);
+      }}>
+        <p class="file-delete-question">{question()}</p>
+        <Feedback action={action} />
+        <footer class="form-actions">
+          <button type="button" class="button" disabled={action.pending()} onClick={() => props.close()}>Cancel</button>
+          <button type="submit" class="button danger" disabled={action.pending()}>{action.pending() ? 'Working…' : 'Delete'}</button>
+        </footer>
+      </form>
+    </Drawer>
+  );
+}
+
 function EntryCell(props: { col: BrowserColumnKey; entry: RemoteEntry; typeLabel: string }) {
   return (
     <Switch>
-      <Match when={props.col === 'type'}><td class="secondary nowrap">{props.typeLabel}</td></Match>
+      <Match when={props.col === 'type'}><td class="secondary nowrap" title={props.typeLabel}>{props.typeLabel}</td></Match>
       <Match when={props.col === 'size'}><td class="secondary numeric nowrap">{props.entry.isDir ? '—' : formatBytes(props.entry.size)}</td></Match>
       <Match when={props.col === 'modTime'}><td class="secondary numeric nowrap">{formatTime(props.entry.modTime)}</td></Match>
-      <Match when={props.col === 'mimeType'}><td class="secondary path nowrap">{props.entry.mimeType || '—'}</td></Match>
-      <Match when={props.col === 'id'}><td class="secondary path nowrap">{props.entry.id || '—'}</td></Match>
-      <Match when={props.col === 'tier'}><td class="secondary nowrap">{props.entry.tier || '—'}</td></Match>
-      <Match when={props.col === 'encrypted'}><td class="secondary path nowrap">{props.entry.encrypted || '—'}</td></Match>
+      <Match when={props.col === 'mimeType'}><td class="secondary path nowrap" title={props.entry.mimeType}>{props.entry.mimeType || '—'}</td></Match>
+      <Match when={props.col === 'id'}><td class="secondary path nowrap" title={props.entry.id}>{props.entry.id || '—'}</td></Match>
+      <Match when={props.col === 'tier'}><td class="secondary nowrap" title={props.entry.tier}>{props.entry.tier || '—'}</td></Match>
+      <Match when={props.col === 'encrypted'}><td class="secondary path nowrap" title={props.entry.encrypted}>{props.entry.encrypted || '—'}</td></Match>
     </Switch>
   );
 }
@@ -130,31 +341,36 @@ export function Browser(props: PageProps) {
 }
 
 function BrowserSession(props: PageProps) {
+  const initialView = readView<BrowserView | undefined>(BROWSER_VIEW_KEY, undefined, isBrowserView);
   const [filter, setFilter] = createSignal('');
   const [sort, setSort] = createSignal<SortState>({ key: 'name', direction: 'asc' });
   const [columns, setColumns] = createSignal<BrowserColumnKey[]>(
     readView('browser.columns', [...DEFAULT_BROWSER_COLUMNS], isBrowserColumnList),
   );
   const [edit, setEdit] = createSignal<Edit>();
+  const [deleting, setDeleting] = createSignal<RemoteEntry>();
   const action = useAction();
   const remotes = () => props.store.snapshot()?.remotes ?? [];
   const connected = createMemo(() => props.store.snapshot()?.daemon.state === 'running');
   const nativeTransfers = () => props.store.snapshot()?.daemon.mode === 'managed';
+  const target = () => props.store.browserTarget() ?? initialView;
   const selection = createMemo(() => {
-    const target = props.store.browserTarget();
-    return remotes().some(({ name }) => name === target?.remote) ? target?.remote ?? '' : remotes()[0]?.name ?? '';
+    const name = target()?.remote;
+    return name && remotes().some((remote) => remote.name === name) ? name : remotes()[0]?.name ?? '';
   });
-  const path = createMemo(() => props.store.browserTarget()?.remote === selection() ? props.store.browserTarget()?.path ?? '' : '');
+  const path = createMemo(() => target()?.remote === selection() ? target()?.path ?? '' : '');
   const remote = () => remotes().find(({ name }) => name === selection());
-  const request = createMemo(() => connected() && selection() ? { remote: selection(), path: path() } : false);
+  const key = createMemo(() => directoryKey(selection(), path()));
+  const request = createMemo(() => connected() && selection() ? { remote: selection(), path: path(), key: key() } : false);
   const cache = untrack(() => props.store.browserCache);
+  let savedView = initialView;
+  let focusFileRow: ((index: number) => void) | undefined;
   const session = untrack(() => props.store.browserSession());
   const sameSession = () => untrack(() => props.store.browserSession()) === session;
   let disposed = false;
   onCleanup(() => { disposed = true; });
-  type DirectoryTarget = { remote: string; path: string };
   const listing = createBrowserRequest({
-    key: ({ remote, path }: DirectoryTarget) => JSON.stringify([remote, path]),
+    key: (target: { key: string; remote: string; path: string }) => target.key,
     peek: ({ remote, path }) => {
       const cached = cache.peekDirectory(remote, path);
       return cached && { value: cached.items, fresh: cached.fresh };
@@ -175,11 +391,12 @@ function BrowserSession(props: PageProps) {
   const current = () => listing.current(request());
   const listingLoading = () => current()?.loading ?? false;
   const items = createMemo(() => current()?.value);
-  const sorted = createMemo(() => sortEntries(items() ?? [], sort()));
-  const filtered = createMemo(() => {
+  const indexed = createMemo(() => indexEntries(items() ?? []));
+  const matches = createMemo(() => {
     const query = filter().toLowerCase();
-    return query ? sorted().filter((entry) => entry.name.toLowerCase().includes(query)) : sorted();
+    return query ? indexed().filter(({ searchName }) => searchName.includes(query)) : indexed();
   });
+  const filtered = createMemo(() => sortIndexedEntries(matches(), sort()));
   const activeColumns = createMemo(() => BROWSER_COLUMNS.filter((col) => columns().includes(col.key)));
   const toggleSort = (key: SortKey) => setSort((prev) => nextSort(prev, key));
   const toggleColumn = (key: BrowserColumnKey) => {
@@ -195,10 +412,21 @@ function BrowserSession(props: PageProps) {
     if (sort().key !== 'name' && !next.includes(sort().key as BrowserColumnKey)) setSort({ key: 'name', direction: 'asc' });
   };
   const parts = createMemo(() => path().split('/').filter(Boolean));
+  const savedScroll = (directory: string) =>
+    savedView && directoryKey(savedView.remote, savedView.path) === directory ? savedView.top : 0;
+  const persistScroll = (top: number) => {
+    const remote = selection();
+    const directory = path();
+    if (savedView?.remote === remote && savedView.path === directory && savedView.top === top) return;
+    savedView = { remote, path: directory, top };
+    writeView(BROWSER_VIEW_KEY, savedView);
+  };
   const go = (name: string, next: string) => {
     action.clear();
-    setFilter('');
-    props.store.setBrowserTarget({ remote: name, path: next });
+    batch(() => {
+      setFilter('');
+      props.store.setBrowserTarget({ remote: name, path: next });
+    });
   };
   const refresh = async (withQuota = true) => {
     if (disposed || !sameSession()) return;
@@ -223,7 +451,7 @@ function BrowserSession(props: PageProps) {
   function rename(entry: RemoteEntry) {
     const name = selection();
     const from = entry.path;
-    setEdit({ label: 'Rename or move', initial: from, submit: async (target) => {
+    setEdit({ label: 'Rename or move', initial: from, entry, submit: async (target) => {
       if (from === target) return;
       try {
         if (entry.isDir) await window.api.moveDirectory(name, from, target);
@@ -244,13 +472,18 @@ function BrowserSession(props: PageProps) {
 
   async function remove(entry: RemoteEntry) {
     const name = selection();
+    const directory = key();
     const target = entry.path;
+    const index = filtered().findIndex(({ entry }) => entry.path === target);
     await (entry.isDir ? window.api.purge(name, target) : window.api.deleteFile(name, target));
     if (!sameSession()) return;
     if (entry.isDir) cache.invalidatePrefix(name, target);
     cache.invalidateDirectory(name, parentRemotePath(target));
     cache.invalidateQuota(name);
     await refresh(true);
+    if (disposed || !sameSession()) return;
+    setDeleting(undefined);
+    if (key() === directory) focusFileRow?.(Math.min(index, filtered().length - 1));
   }
 
   return (
@@ -299,54 +532,41 @@ function BrowserSession(props: PageProps) {
             )}</For>
             <ColumnPicker visible={columns()} onToggle={toggleColumn} onReset={resetColumns} />
           </nav>
-          <div class="table-scroll">
-            <table class="file-table" aria-label="Remote files">
-              <thead>
-                <tr>
-                  <SortHeader label="Name" sortKey="name" sort={sort()} onSort={toggleSort} />
-                  <For each={activeColumns()}>{(col) => (
-                    <SortHeader label={col.label} sortKey={col.key} sort={sort()} onSort={toggleSort} />
-                  )}</For>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                <For each={filtered()}>{(entry) => {
-                  const info = classifyEntry(entry);
-                  return (
-                    <tr data-entry={entry.path}>
-                      <td>
-                        <Show when={entry.isDir} fallback={<span class="row"><EntryIcon kind={info.kind} />{entry.name}</span>}>
-                          <button type="button" class="text-button row" onClick={() => go(selection(), entry.path)}>
-                            <EntryIcon kind={info.kind} />{entry.name}
-                          </button>
-                        </Show>
-                      </td>
-                      <For each={activeColumns()}>{(col) => (
-                        <EntryCell col={col.key} entry={entry} typeLabel={info.label} />
-                      )}</For>
-                      <td><div class="actions">
-                        <Show when={!entry.isDir}>
-                          <button type="button" class="icon-button" aria-label="Download"
-                            disabled={!nativeTransfers() || action.pending()}
-                            title={nativeTransfers() ? 'Download' : 'File downloads require the managed daemon.'}
-                            onClick={() => void action.run(() => untrack(() => window.api.downloadFile(selection(), entry.path, entry.name)))}>
-                            <Download size={15} aria-hidden="true" />
-                          </button>
-                        </Show>
-                        <button type="button" class="icon-button" aria-label="Rename or move" title="Rename or move" onClick={() => rename(entry)}>
-                          <Pencil size={15} aria-hidden="true" />
-                        </button>
-                        <Confirm label="Delete" icon={<Trash2 size={15} aria-hidden="true" />}
-                          question={entry.isDir ? `Delete ${entry.name} and everything inside it?` : `Delete ${entry.name}?`}
-                          action={() => remove(entry)} />
-                      </div></td>
-                    </tr>
-                  );
-                }}</For>
-              </tbody>
-            </table>
-          </div>
+          <FileTable entries={filtered()} columns={activeColumns()} sort={sort()} onSort={toggleSort}
+            directory={key()} query={filter()} ready={items() !== undefined} cache={cache}
+            dialogEntry={edit()?.entry ?? deleting()} savedScroll={savedScroll} onSaveScroll={persistScroll}
+            ref={(focus) => { focusFileRow = focus; }}
+            renderCells={({ entry, type }) => {
+              const name = () => <><Dynamic component={entryIcons[type.kind]} size={16} class="entry-icon"
+                data-kind={type.kind} aria-hidden="true" /><span class="entry-name" title={entry.name}>{entry.name}</span></>;
+              return (
+                <>
+                  <td>
+                    <Show when={entry.isDir} fallback={<span class="row">{name()}</span>}>
+                      <button type="button" class="text-button row" onClick={() => go(selection(), entry.path)}>{name()}</button>
+                    </Show>
+                  </td>
+                  <For each={activeColumns()}>{(col) => <EntryCell col={col.key} entry={entry} typeLabel={type.label} />}</For>
+                  <td><div class="actions">
+                    <Show when={!entry.isDir}>
+                      <button type="button" class="icon-button" aria-label="Download"
+                        disabled={!nativeTransfers() || action.pending()}
+                        title={nativeTransfers() ? 'Download' : 'File downloads require the managed daemon.'}
+                        onClick={() => void action.run(() => untrack(() => window.api.downloadFile(selection(), entry.path, entry.name)))}>
+                        <Download size={15} aria-hidden="true" />
+                      </button>
+                    </Show>
+                    <button type="button" class="icon-button" aria-label="Rename or move" title="Rename or move" onClick={() => rename(entry)}>
+                      <Pencil size={15} aria-hidden="true" />
+                    </button>
+                    <button type="button" class="icon-button danger-text" aria-label="Delete" title="Delete" onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      setDeleting(entry);
+                    }}><Trash2 size={15} aria-hidden="true" /></button>
+                  </div></td>
+                </>
+              );
+            }} />
           <Show when={listingLoading() && !items()?.length}><p class="empty" role="status">Loading files…</p></Show>
           <Show when={current()?.error}>{(error) => <p class="banner error" role="alert">{error()}</p>}</Show>
           <Show when={current() && !current()?.error && !listingLoading() && !filtered().length}><Empty>{filter() ? 'No matching files.' : 'This folder is empty.'}</Empty></Show>
@@ -362,6 +582,8 @@ function BrowserSession(props: PageProps) {
       </Show>
       <Show when={edit()} keyed>{(item) => <PathDialog edit={item} platform={props.store.snapshot()?.daemon.hostPlatform ?? null}
         close={() => setEdit(undefined)} />}</Show>
+      <Show when={deleting()} keyed>{(entry) => <DeleteDialog entry={entry} remove={() => remove(entry)}
+        close={() => setDeleting(undefined)} />}</Show>
     </>
   );
 }

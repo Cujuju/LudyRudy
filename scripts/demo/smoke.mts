@@ -134,7 +134,8 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: {
   const keyCodes = { Escape: 27, Tab: 9, Enter: 13 };
   const key = async (name: keyof typeof keyCodes, modifiers = 0) => {
     for (const type of ['keyDown', 'keyUp']) {
-      await page.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: keyCodes[name], modifiers });
+      const text = name === 'Enter' && type === 'keyDown' ? '\r' : undefined;
+      await page.send('Input.dispatchKeyEvent', { type, key: name, code: name, text, windowsVirtualKeyCode: keyCodes[name], modifiers });
     }
   };
   const escape = () => key('Escape');
@@ -327,9 +328,19 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: {
   await key('Enter');
   await contains('Renamed folder');
   await click('Delete', 'tr[data-entry="Documents/Renamed folder"]');
-  await contains('and everything inside it?', 'tr[data-entry="Documents/Renamed folder"]');
-  await click('Delete', 'tr[data-entry="Documents/Renamed folder"]');
-  await until('folder deletion', async () => (await page.eval<boolean>(`!document.querySelector('tr[data-entry="Documents/Renamed folder"]')`)) || null, abort);
+  await contains('and everything inside it?', 'dialog[open]');
+  await escape();
+  await until('Delete focus restored after Escape', async () => (await page.eval<boolean>(`
+    document.activeElement?.matches('tr[data-entry="Documents/Renamed folder"] button[aria-label="Delete"]')
+  `)) || null, abort);
+  await key('Enter');
+  await contains('and everything inside it?', 'dialog[open]');
+  await page.eval("document.querySelector('dialog[open] button[type=submit]').focus()");
+  await key('Enter');
+  await until('folder deletion restores file-row focus', async () => (await page.eval<boolean>(`
+    !document.querySelector('dialog[open], tr[data-entry="Documents/Renamed folder"]') &&
+    document.activeElement?.matches('tr[data-entry="Documents/field-notes.txt"] button')
+  `)) || null, abort);
 
   await click('Rename or move', 'tr[data-entry="Documents/field-notes.txt"]');
   daemon.replaceBrowserListing();
