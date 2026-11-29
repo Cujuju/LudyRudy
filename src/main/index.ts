@@ -5,31 +5,17 @@ import { appNotice } from '@shared/notice';
 import { installAppMenu } from './appMenu';
 import { registerIpc } from './ipc';
 import { openJobManager } from './jobManager';
+import { applyLoginSettings, LOGIN_MINIMIZED_ARG } from './loginItem';
 import { openMountManager, type Notify } from './mountManager';
 import { startNotices } from './notifier';
-import { supportsLaunchAtLogin } from './paths';
 import { openAuth } from './rcloneAuth';
 import { errorMessage, openDaemon } from './rcloneSupervisor';
 import { openRemotes } from './remoteService';
-import { getSettings, getSettingsProblem, onSettingsChange, updateSettings } from './settingsStore';
+import { getSettings, onSettingsChange, updateSettings } from './settingsStore';
 import { createTray } from './tray';
 import { createMainWindow, isQuitting, mainWindow, markQuitting, showMainWindow, syncWindowBackground } from './window';
 
 const POLL_INTERVAL_MS = 2_000;
-let lastLoginSettings: string | undefined;
-const LOGIN_MINIMIZED_ARG = '--login-minimized';
-
-function applyLoginSettings(): void {
-  if (!supportsLaunchAtLogin() || getSettingsProblem()) return;
-  const { launchAtLogin, startMinimized } = getSettings().general;
-  const signature = JSON.stringify([launchAtLogin, startMinimized]);
-  if (lastLoginSettings === signature) return;
-  app.setLoginItemSettings({
-    openAtLogin: launchAtLogin,
-    ...(process.platform === 'win32' ? { args: startMinimized ? [LOGIN_MINIMIZED_ARG] : [] } : {}),
-  });
-  lastLoginSettings = signature;
-}
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
