@@ -190,7 +190,7 @@ export async function startDemoRclone() {
     const entries = listings.get(name);
     if (!entries) throw new Error('Unknown remote.');
     const root = filesystem.slice(name.length + 1);
-    const base = root === '/' ? root : root.replace(/\/$/, '');
+    const base = remotes[name]?.type === 'local' && root === '/' ? root : root.replace(/\/$/, '');
     const key = posix.join(base, asString(path)).replace(/^\.\/?$/, '');
     return { name, entries, key };
   }

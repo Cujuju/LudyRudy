@@ -265,6 +265,19 @@ function fileContracts(target: () => ContractTarget) {
       expect.objectContaining({ name, path: `${BUCKET}/${name}`, isDir: false }))));
   });
 
+  it('memory root aliases with and without a trailing slash share the same entries', async () => {
+    const { rc, seedFile } = target();
+    const slashRoot = remoteFs(MEMORY_REMOTE, '/');
+    const seed = `${BUCKET}/seed.txt`;
+    const copy = `${BUCKET}/via-slash.txt`;
+    await seedFile(MEMORY_REMOTE, seed);
+    await expect(rc.call('operations/list', { fs: slashRoot, remote: '' })).resolves.toMatchObject({
+      list: [expect.objectContaining({ Name: BUCKET, IsDir: true })],
+    });
+    await rc.call('operations/copyfile', copyRequest(MEMORY_FS, seed, slashRoot, copy));
+    await expect(rc.stat(MEMORY_REMOTE, copy)).resolves.toMatchObject({ name: 'via-slash.txt', isDir: false, size: SEEDS.original.bytes });
+  });
+
   it.each(['crypt', 'backing'] as const)('crypt shows backing names and deleting through the %s view removes both entries', async (view) => {
     const { rc, seedFile } = target();
     await createCrypt(rc);
