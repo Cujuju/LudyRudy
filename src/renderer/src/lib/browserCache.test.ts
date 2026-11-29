@@ -74,6 +74,53 @@ describe('Browser requests', () => {
     await disposed;
     expect(request.current('fourth')?.value).toBeUndefined();
   });
+
+  it('retains a confirmed deletion across a failed refresh until a fresh listing arrives', async () => {
+    const deleted = entry('deleted');
+    const kept = entry('kept');
+    const fresh = entry('fresh');
+    const fetch = vi.fn<() => Promise<RemoteEntry[]>>().mockResolvedValueOnce([deleted, kept])
+      .mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValueOnce([kept, fresh]);
+    const { request, dispose } = createRoot((dispose) => ({
+      dispose, request: createBrowserRequest({ key: (path: string) => path, peek: () => undefined, fetch }, () => true),
+    }));
+    try {
+      await request.load('docs');
+      request.updatePreview('docs', (items) => items.filter((item) => item !== deleted));
+      const refresh = request.load('docs', true);
+      expect(request.current('docs')).toMatchObject({ value: [kept], loading: true });
+      await refresh;
+      expect(request.current('docs')).toMatchObject({ value: [kept], loading: false, error: 'HTTP 500' });
+      await request.load('docs', true);
+      expect(request.current('docs')).toMatchObject({ value: [kept, fresh], loading: false, error: '' });
+    } finally {
+      dispose();
+    }
+  });
+
+  it('ignores preview updates for a different directory or an inactive session', async () => {
+    let active = true;
+    const { request, dispose } = createRoot((dispose) => ({
+      dispose, request: createBrowserRequest({
+        key: (path: string) => path, peek: () => undefined, fetch: async (path) => [entry(path)],
+      }, () => active),
+    }));
+    const clear = vi.fn(() => []);
+    try {
+      await request.load('old');
+      await request.load('shown');
+      request.updatePreview('old', clear);
+      active = false;
+      request.updatePreview('shown', clear);
+      expect(clear).not.toHaveBeenCalled();
+      expect(request.current('shown')?.value).toEqual([entry('shown')]);
+    } finally {
+      dispose();
+    }
+    active = true;
+    request.updatePreview('shown', clear);
+    expect(clear).not.toHaveBeenCalled();
+  });
 });
 
 describe('browserCache', () => {

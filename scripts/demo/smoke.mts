@@ -1,5 +1,6 @@
 import { Cdp, freePort, until } from './cdp.mts';
 import { launchDemo } from './launch.mts';
+import { MAX_VIRTUAL_HEIGHT_PX } from '../../src/renderer/src/lib/virtualRange.ts';
 
 import { VAULT_MOUNT } from './fixtures.mts';
 import { openPage, PAGES } from './pages.mts';
@@ -109,10 +110,7 @@ export async function smoke(): Promise<string[]> {
   }
 }
 
-async function verifyUi(page: Cdp, abort: () => string | null, daemon: {
-  replaceTransferHistory: (name: string) => void;
-  replaceBrowserListing: () => void;
-}) {
+async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<ReturnType<typeof launchDemo>>['daemon']) {
   const click = async (label: string, scope = 'main') => {
     const clicked = await page.eval<boolean>(`(() => {
       const element = [...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find((button) =>
@@ -348,6 +346,56 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: {
   if (await page.eval("!!document.querySelector('dialog[open]')")) {
     throw new Error('A path dialog survived the remote config change.');
   }
+
+  const fileList = '[role="region"][aria-label="File list"]';
+  const deleteWithFailedRefresh = async (path: string, focused: string) => {
+    const row = `tr[data-entry=${JSON.stringify(path)}]`;
+    await page.eval(`document.querySelector(${JSON.stringify(`${row} button[aria-label="Delete"]`)}).focus()`);
+    await key('Enter');
+    await contains(`Delete ${path.split('/').at(-1)}?`, 'dialog[open]');
+    daemon.failNextBrowserListing('Documents');
+    await page.eval("document.querySelector('dialog[open] button[type=submit]').focus()");
+    await key('Enter');
+    await contains('rclone operations/list returned HTTP 500.', '.file-panel [role="alert"]');
+    await until(`focus after deleting ${path} and receiving HTTP 500`, async () => (await page.eval<boolean>(`
+      !document.querySelector(${JSON.stringify(`dialog[open], ${row}`)}) &&
+      document.activeElement?.matches(${JSON.stringify(focused)})
+    `)) || null, abort);
+  };
+  await deleteWithFailedRefresh('Documents/new-root-file.txt', 'tr[data-entry="Documents/field-notes.txt"] button');
+  await deleteWithFailedRefresh('Documents/field-notes.txt', fileList);
+  console.log('smoke: keyboard Delete + listing HTTP 500 focused the surviving row and the empty file list');
+
+  const largeCount = 650_000;
+  daemon.setLargeBrowserListing('Documents/Large listing', largeCount);
+  await click('Refresh');
+  await contains('Large listing');
+  await click('Large listing');
+  const firstDelete = 'tr[aria-rowindex="2"] button[aria-label="Delete"]';
+  const lastRow = `tr[aria-rowindex="${largeCount + 1}"]`;
+  await until('first row of 650,000 files', async () => (await page.eval<boolean>(`
+    !!document.querySelector(${JSON.stringify(`table[aria-rowcount="${largeCount + 1}"] ${firstDelete}`)})
+  `)) || null, abort);
+  await page.eval(`(() => {
+    document.querySelector(${JSON.stringify(firstDelete)}).focus();
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    viewport.scrollTop = viewport.scrollHeight;
+  })()`);
+  await until('visible final row 650001 with first row pinned', async () => (await page.eval<boolean>(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const row = viewport.querySelector(${JSON.stringify(lastRow)});
+    return row && document.activeElement?.matches(${JSON.stringify(firstDelete)}) &&
+      row.getBoundingClientRect().bottom <= viewport.getBoundingClientRect().top + viewport.clientHeight &&
+      row.getBoundingClientRect().top >= viewport.querySelector('thead th').getBoundingClientRect().bottom &&
+      viewport.querySelector('tbody').getBoundingClientRect().height <= ${MAX_VIRTUAL_HEIGHT_PX};
+  })()`)) || null, abort);
+  await key('Tab');
+  await until('Tab crosses the spacer after the pinned first row', async () => (await page.eval<boolean>(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const row = document.activeElement?.closest('tr[aria-rowindex="3"]');
+    return row && viewport.scrollTop === row.getBoundingClientRect().height;
+  })()`)) || null, abort);
+  console.log('smoke: 650,000 files reached visible aria-rowindex="650001" with a pinned row and keyboard Tab across the gap');
 
   await openPage(page, 'Transfers', abort);
   daemon.replaceTransferHistory('replacement-history.zip');

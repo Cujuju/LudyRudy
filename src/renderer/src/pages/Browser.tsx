@@ -20,7 +20,7 @@ import {
 } from '../lib/fileTypes';
 import { formatBytes, formatTime } from '../lib/format';
 import { readView, writeView } from '../lib/persisted';
-import { rowScrollTop, virtualRanges } from '../lib/virtualRange';
+import { createVirtualScroll } from '../lib/virtualRange';
 import type { PageProps } from '../store';
 
 type Edit = { label: string; initial: string; entry?: RemoteEntry; submit: (path: string) => Promise<void> };
@@ -65,10 +65,12 @@ function FileTable(props: {
   const [viewportHeight, setViewportHeight] = createSignal(0);
   const [headerHeight, setHeaderHeight] = createSignal(0);
   const [focused, setFocused] = createSignal<RemoteEntry>();
+  const rowCount = createMemo(() => props.entries.length);
+  const virtualScroll = createMemo(() => createVirtualScroll(rowCount(), viewportHeight(), FILE_ROW_HEIGHT));
   let viewport!: HTMLDivElement;
   let header!: HTMLTableSectionElement;
   let restoreDirectoryScroll = true;
-  let clippedScroll: { target: number; applied: number } | undefined;
+  let restoredScroll: { logical: number; physical: number } | undefined;
   let updatingRows = false;
 
   function saveScroll(top: number): void {
@@ -80,11 +82,20 @@ function FileTable(props: {
   }
 
   function applyRestoredScroll(top: number): void {
-    viewport.scrollTop = top;
-    const applied = viewport.scrollTop;
-    clippedScroll = applied < top ? { target: top, applied } : undefined;
-    setScrollTop(applied);
-    saveScroll(applied);
+    const scroll = virtualScroll();
+    const physical = scroll.toPhysical(top);
+    viewport.scrollTop = physical;
+    restoredScroll = { logical: top, physical: viewport.scrollTop };
+    preserveFocus(() => setScrollTop(viewport.scrollTop));
+    saveScroll(scroll.toLogical(physical));
+  }
+
+  function trackScroll(): void {
+    const top = viewport.scrollTop;
+    if (top === restoredScroll?.physical) return;
+    restoredScroll = undefined;
+    preserveFocus(() => setScrollTop(top));
+    saveScroll(virtualScroll().toLogical(top));
   }
 
   function preserveFocus(update: () => void) {
@@ -106,11 +117,6 @@ function FileTable(props: {
       const height = header.getBoundingClientRect().height;
       setHeaderHeight(height);
       setViewportHeight(viewport.clientHeight - height);
-      if (clippedScroll && viewport.scrollTop === clippedScroll.applied) {
-        applyRestoredScroll(clippedScroll.target);
-      } else {
-        setScrollTop(viewport.scrollTop);
-      }
     }));
     const resize = new ResizeObserver(measure);
     resize.observe(viewport);
@@ -119,13 +125,18 @@ function FileTable(props: {
     onCleanup(() => resize.disconnect());
   });
 
-  createEffect(on([() => props.directory, () => props.query, () => props.ready], ([key, query, ready], previous) => {
+  createEffect(on([() => props.directory, () => props.query, () => props.ready, virtualScroll], ([key, query, ready, scroll], previous) => {
     if (key !== previous?.[0]) {
       setFocused(undefined);
       restoreDirectoryScroll = true;
     } else if (query !== previous[1]) {
       restoreDirectoryScroll = false;
-    } else if (previous[2] || !ready) return;
+    } else if (previous[2] || !ready) {
+      if (previous[3] !== scroll) {
+        applyRestoredScroll(restoredScroll?.logical ?? previous[3].toLogical(scrollTop()));
+      }
+      return;
+    }
     const top = ready && !query && restoreDirectoryScroll
       ? props.cache.restoreScroll(key, props.savedScroll(key)) : 0;
     applyRestoredScroll(top);
@@ -137,15 +148,15 @@ function FileTable(props: {
   });
   const visible = createMemo(() => {
     const entries = props.entries;
-    const ranges = virtualRanges(entries.length, scrollTop(), viewportHeight(), FILE_ROW_HEIGHT, pinnedIndex());
+    const { ranges, after } = virtualScroll().layout(scrollTop(), pinnedIndex());
     const rows: (IndexedEntry | Spacer)[] = [];
     const offsets = new Map<IndexedEntry | Spacer, number>();
     let previousEnd = 0;
-    for (const { start, end } of ranges) {
+    for (const { start, end, before } of ranges) {
       if (start > previousEnd) {
         const spacer = previousEnd ? 'between' : 'before';
         rows.push(spacer);
-        offsets.set(spacer, (start - previousEnd) * FILE_ROW_HEIGHT);
+        offsets.set(spacer, before);
       }
       for (let index = start; index < end; index++) {
         const row = entries[index]!;
@@ -156,14 +167,14 @@ function FileTable(props: {
     }
     if (previousEnd < entries.length) {
       rows.push('after');
-      offsets.set('after', (entries.length - previousEnd) * FILE_ROW_HEIGHT);
+      offsets.set('after', after);
     }
     return { rows, offsets };
   });
 
   function revealRow(index: number) {
-    viewport.scrollTop = rowScrollTop(index, viewport.scrollTop, viewportHeight(), FILE_ROW_HEIGHT);
-    preserveFocus(() => setScrollTop(viewport.scrollTop));
+    viewport.scrollTop = virtualScroll().rowScrollTop(index, viewport.scrollTop);
+    trackScroll();
     return viewport.querySelector(`tr[aria-rowindex="${index + FIRST_ENTRY_ROW_INDEX}"]`);
   }
 
@@ -183,18 +194,13 @@ function FileTable(props: {
     const target = rowEdgeButton(revealRow(adjacent), backwards);
     if (!target) return;
     event.preventDefault();
-    target.focus();
+    target.focus({ preventScroll: true });
   }
 
   return (
     <div class="table-scroll" ref={viewport} tabIndex={0} role="region" aria-label="File list"
       style={{ '--file-row-height': `${FILE_ROW_HEIGHT}px`, 'scroll-padding-top': `${headerHeight()}px` }}
-      onScroll={() => {
-        const top = viewport.scrollTop;
-        if (clippedScroll && top !== clippedScroll.applied) clippedScroll = undefined;
-        preserveFocus(() => setScrollTop(top));
-        saveScroll(top);
-      }}>
+      onScroll={trackScroll}>
       <table class="file-table" aria-label="Remote files" aria-rowcount={props.entries.length + 1}
         style={{ '--file-metadata-count': props.columns.length }}>
         <colgroup>
@@ -471,19 +477,24 @@ function BrowserSession(props: PageProps) {
   }
 
   async function remove(entry: RemoteEntry) {
-    const name = selection();
-    const directory = key();
-    const target = entry.path;
-    const index = filtered().findIndex(({ entry }) => entry.path === target);
-    await (entry.isDir ? window.api.purge(name, target) : window.api.deleteFile(name, target));
+    const directory = request();
+    if (!directory) return;
+    const { remote: name } = directory;
+    const { path: target, isDir } = entry;
+    const matchesDeleted = (item: RemoteEntry) => item.path === target && item.isDir === isDir;
+    const index = filtered().findIndex(({ entry }) => matchesDeleted(entry));
+    await (isDir ? window.api.purge(name, target) : window.api.deleteFile(name, target));
     if (!sameSession()) return;
     if (entry.isDir) cache.invalidatePrefix(name, target);
     cache.invalidateDirectory(name, parentRemotePath(target));
     cache.invalidateQuota(name);
-    await refresh(true);
+    if (!disposed && key() === directory.key) {
+      listing.updatePreview(directory, (items) => items.filter((item) => !matchesDeleted(item)));
+      await refresh(true);
+    }
     if (disposed || !sameSession()) return;
     setDeleting(undefined);
-    if (key() === directory) focusFileRow?.(Math.min(index, filtered().length - 1));
+    if (key() === directory.key) focusFileRow?.(Math.min(index, filtered().length - 1));
   }
 
   return (
