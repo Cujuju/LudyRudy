@@ -4,12 +4,13 @@ import { mkdir, open } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import type { AppSnapshot } from '@shared/ipc';
 import { LOG_CAPACITY, type LogLine } from '@shared/types';
 import { streamDaemonLogs } from './daemonLog';
 import { argument, profileFile, resolveRclone } from './paths';
 import { localVersion, mountBackend } from './prereqs';
-import { RcloneClient, validRemoteName } from './rcloneClient';
+import { RcloneClient, RcloneUnavailableError, validRemoteName, type BandwidthLimit } from './rcloneClient';
 import { associateMounts } from './mountIdentity';
 import { getSettings, readConfigPassword } from './settingsStore';
 import { createSerialQueue } from './serialQueue';
@@ -25,6 +26,8 @@ const START_RETRY_MS = 100;
 const EXIT_TIMEOUT_MS = 1_500;
 const ENCRYPTED_CONFIG_MARKER = 'RCLONE_ENCRYPT_V0:';
 const CONFIG_HEADER_BYTES = 256;
+export const TELEMETRY_POLL_INTERVAL_MS = 2_000;
+export const INVENTORY_REFRESH_INTERVAL_MS = 30_000;
 
 export function availablePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -103,8 +106,18 @@ export function openDaemon(hooks: Hooks = {}) {
   let remoteFingerprint: string | undefined;
   let inventoryEpoch = 0;
   let inventoryInvalidated = false;
-  let refreshRequest: Promise<AppSnapshot> | undefined;
+  let inventoryRequest: Promise<boolean> | undefined;
+  let telemetryRequest: Promise<void> | undefined;
+  let inventoryError: string | null = null;
+  let mountsError: string | null = null;
+  let telemetryError: string | null = null;
+  let bandwidthError: string | null = null;
+  let bandwidth: BandwidthLimit | undefined;
+  let bandwidthEpoch = 0;
+  let mountsEpoch = 0;
+  let oldestValidMountsEpoch = 0;
   const serialize = createSerialQueue();
+  const serializeBandwidth = createSerialQueue();
   const probe = (path: string | null) => {
     void localVersion(path).then((version) => {
       if (snapshot.prereqs.rclonePath === path) snapshot = { ...snapshot, prereqs: { ...snapshot.prereqs, rcloneVersion: version } };
@@ -122,67 +135,159 @@ export function openDaemon(hooks: Hooks = {}) {
     hooks.change?.();
   }
 
-  function disconnected(state: 'stopped' | 'error', error: string | null): void {
-    snapshot = { ...snapshot, remotes: [], mounts: [], stats: null, dataError: null };
-    status({ state, attached: false, pid: null, error, mountTypes: null, hostPlatform: snapshot.daemon.mode === 'managed' ? process.platform : null });
+  function disconnected(state: 'stopped' | 'error', error: string | null, announce = true): void {
+    invalidateInventory();
+    bandwidthEpoch += 1;
+    oldestValidMountsEpoch = ++mountsEpoch;
+    telemetryRequest = undefined;
+    inventoryError = mountsError = telemetryError = bandwidthError = null;
+    bandwidth = undefined;
+    snapshot = {
+      ...snapshot, remotes: [], mounts: [], stats: null, dataError: null,
+      daemon: {
+        ...snapshot.daemon, state, error, attached: false, pid: null, mountTypes: null,
+        hostPlatform: snapshot.daemon.mode === 'managed' ? process.platform : null,
+      },
+    };
     if (error) append({ ts: new Date().toISOString(), level: 'error', message: error, source: 'app' });
+    if (announce) hooks.change?.();
   }
 
-  async function collect(client: RcloneClient): Promise<AppSnapshot> {
+  function updateData(patch: Partial<AppSnapshot>): void {
+    const dataError = [inventoryError, mountsError, telemetryError, bandwidthError].filter(Boolean).join(' ') || null;
+    snapshot = { ...snapshot, ...patch, dataError };
+  }
+
+  function refreshTelemetry(): Promise<void> {
+    const client = rc;
+    if (!client || snapshot.daemon.state !== 'running') return Promise.resolve();
+    if (telemetryRequest) return telemetryRequest;
+    const request = client.stats(snapshot.daemon.hostPlatform === 'win32').then(
+      (stats) => {
+        if (client !== rc || request !== telemetryRequest) return;
+        telemetryError = null;
+        updateData({ stats: { ...stats, bwLimit: null, ...bandwidth } });
+      },
+      async (error: unknown) => {
+        if (client !== rc || request !== telemetryRequest) return;
+        if (error instanceof RcloneUnavailableError) {
+          const seen = client.successCount;
+          const reachable = await client.call('core/version').then(() => true, () => false);
+          if (client !== rc || request !== telemetryRequest) return;
+          if (!reachable) {
+            if (client.successCount === seen) disconnected('error', errorMessage(error), false);
+            return;
+          }
+        }
+        telemetryError = errorMessage(error);
+        updateData({});
+      },
+    ).finally(() => { if (telemetryRequest === request) telemetryRequest = undefined; });
+    return telemetryRequest = request;
+  }
+
+  function readMounts(client: RcloneClient, platform: string | null, local: boolean) {
+    return client.observeMounts(platform === 'win32')
+      .then((items) => associateMounts(items, getSettings().mounts, { platform, local }))
+      .then((mounts) => ({ mounts, error: null }), (error: unknown) => ({ error: errorMessage(error) }));
+  }
+
+  function mountPatch(epoch: number, result: Awaited<ReturnType<typeof readMounts>>): { mounts?: AppSnapshot['mounts'] } | undefined {
+    if (epoch < oldestValidMountsEpoch) return undefined;
+    oldestValidMountsEpoch = epoch;
+    mountsError = result.error;
+    return 'mounts' in result ? { mounts: result.mounts } : {};
+  }
+
+  async function collectInventory(client: RcloneClient): Promise<boolean> {
     const epoch = inventoryEpoch;
-    try {
-      const { version, os } = await client.call('core/version');
-      const reportedVersion = /^v[\w.+-]+$/.test(version) ? version : null;
-      const hostPlatform = snapshot.daemon.mode === 'managed' ? process.platform
-        : os === 'windows' ? 'win32' : typeof os === 'string' && /^[a-z][a-z0-9]*$/.test(os) ? os : null;
-      const [remotes, mounts, stats, pid, paths] = await Promise.allSettled([
-        client.remoteInventory(hostPlatform === 'win32'),
-        client.observeMounts(hostPlatform === 'win32').then((items) => associateMounts(items, getSettings().mounts, {
-          platform: hostPlatform, local: snapshot.daemon.mode === 'managed',
-        })),
-        client.stats(hostPlatform === 'win32'),
-        client.call('core/pid'), client.call('config/paths'),
-      ]);
-      const daemonPid = pid.status === 'fulfilled' ? pid.value.pid : managed?.child.pid ?? null;
-      const mountTypes = snapshot.daemon.mountTypes === null || daemonPid !== snapshot.daemon.pid ||
-        hostPlatform !== snapshot.daemon.hostPlatform || reportedVersion !== snapshot.daemon.version
-        ? await client.mountTypes().catch(() => null) : snapshot.daemon.mountTypes;
-      if (client !== rc) return snapshot;
-      if (epoch !== inventoryEpoch) return refreshRequest ?? snapshot;
-      const errors = [remotes, mounts, stats].flatMap((result) => result.status === 'rejected' ? [errorMessage(result.reason)] : []);
-      const wasRunning = snapshot.daemon.state === 'running';
-      const attached = snapshot.daemon.mode === 'attached';
-      const child = managed;
-      const firstReady = child !== undefined && !child.ready;
-      if (!wasRunning) append({
-        ts: new Date().toISOString(), level: 'info', source: 'app',
-        message: attached ? 'Attached to rclone.' : firstReady ? 'Started managed rclone.' : 'Reconnected to managed rclone.',
-      });
-      const invalidated = inventoryInvalidated;
-      inventoryInvalidated = false;
-      const inventoryChanged = remotes.status === 'fulfilled' && remotes.value.fingerprint !== remoteFingerprint;
-      if (remotes.status === 'fulfilled') remoteFingerprint = remotes.value.fingerprint;
-      snapshot = {
-        ...snapshot, dataError: errors.length ? errors.join(' ') : null,
-        remoteRevision: snapshot.remoteRevision + Number(invalidated || inventoryChanged),
-        remotes: remotes.status === 'fulfilled' ? remotes.value.remotes : invalidated ? [] : snapshot.remotes,
-        mounts: mounts.status === 'fulfilled' ? mounts.value : snapshot.mounts,
-        stats: stats.status === 'fulfilled' ? stats.value : snapshot.stats,
-      };
-      status({
-        state: 'running', version: reportedVersion, attached, hostPlatform, error: null,
-        pid: daemonPid, mountTypes,
-        configPath: paths.status === 'fulfilled' ? paths.value.config : snapshot.daemon.configPath,
-      });
-      if (firstReady) {
-        child.ready = true;
-        hooks.ready?.();
-      }
-    } catch (error) {
-      if (client === rc && epoch !== inventoryEpoch) return refreshRequest ?? snapshot;
-      if (client === rc && snapshot.daemon.error !== errorMessage(error)) disconnected('error', errorMessage(error));
+    const versionResult = await client.call('core/version').catch((error: unknown) => ({ error: errorMessage(error) }));
+    if (client !== rc) return false;
+    if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
+    if ('error' in versionResult) {
+      if (snapshot.daemon.error === versionResult.error) return false;
+      disconnected('error', versionResult.error, false);
+      return true;
     }
-    return snapshot;
+    const { version, os } = versionResult;
+    const reportedVersion = /^v[\w.+-]+$/.test(version) ? version : null;
+    const attached = snapshot.daemon.mode === 'attached';
+    const hostPlatform = !attached ? process.platform
+      : os === 'windows' ? 'win32' : typeof os === 'string' && /^[a-z][a-z0-9]*$/.test(os) ? os : null;
+    const limitEpoch = bandwidthEpoch;
+    const mountEpoch = ++mountsEpoch;
+    const [remotes, mounts, pid, paths, limit] = await Promise.allSettled([
+      client.remoteInventory(hostPlatform === 'win32'),
+      readMounts(client, hostPlatform, !attached),
+      client.call('core/pid'), client.call('config/paths'), client.bandwidthLimit(),
+    ]);
+    if (client !== rc) return false;
+    if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
+    const daemonPid = pid.status === 'fulfilled' ? pid.value.pid : managed?.child.pid ?? null;
+    let mountTypes = snapshot.daemon.mountTypes;
+    if (mountTypes === null || daemonPid !== snapshot.daemon.pid ||
+      hostPlatform !== snapshot.daemon.hostPlatform || reportedVersion !== snapshot.daemon.version) {
+      mountTypes = await client.mountTypes().catch(() => null);
+      if (client !== rc) return false;
+      if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
+    }
+
+    const wasRunning = snapshot.daemon.state === 'running';
+    const child = managed;
+    if (!wasRunning) append({
+      ts: new Date().toISOString(), level: 'info', source: 'app',
+      message: attached ? 'Attached to rclone.' : child?.ready ? 'Reconnected to managed rclone.' : 'Started managed rclone.',
+    });
+    const invalidated = inventoryInvalidated;
+    inventoryInvalidated = false;
+    const inventoryChanged = remotes.status === 'fulfilled' && remotes.value.fingerprint !== remoteFingerprint;
+    if (remotes.status === 'fulfilled') remoteFingerprint = remotes.value.fingerprint;
+    inventoryError = remotes.status === 'rejected' ? errorMessage(remotes.reason) : null;
+    if (limitEpoch === bandwidthEpoch) {
+      bandwidthError = limit.status === 'rejected' ? errorMessage(limit.reason) : null;
+      if (limit.status === 'fulfilled') bandwidth = limit.value;
+    }
+    const previous = snapshot;
+    updateData({
+      ...(mounts.status === 'fulfilled' ? mountPatch(mountEpoch, mounts.value) : undefined),
+      remoteRevision: snapshot.remoteRevision + Number(invalidated || inventoryChanged),
+      remotes: remotes.status === 'fulfilled' ? remotes.value.remotes : invalidated ? [] : snapshot.remotes,
+      stats: snapshot.stats && { ...snapshot.stats, ...bandwidth },
+      daemon: {
+        ...snapshot.daemon, state: 'running', version: reportedVersion, attached, hostPlatform, error: null,
+        pid: daemonPid, mountTypes, configPath: paths.status === 'fulfilled' ? paths.value.config : snapshot.daemon.configPath,
+      },
+    });
+    const changed = snapshotChanged(previous, snapshot);
+    if (!wasRunning) await refreshTelemetry();
+    if (client === rc && snapshot.daemon.state === 'running' && child && !child.ready) {
+      child.ready = true;
+      hooks.ready?.();
+    }
+    return changed;
+  }
+
+  function refreshInventory(): Promise<boolean> {
+    if (!rc) return Promise.resolve(false);
+    if (inventoryRequest) return inventoryRequest;
+    const request = collectInventory(rc).finally(() => { if (inventoryRequest === request) inventoryRequest = undefined; });
+    return inventoryRequest = request;
+  }
+
+  async function connect(client: RcloneClient): Promise<void> {
+    rc = client;
+    await refreshInventory();
+    if (client === rc) hooks.change?.();
+  }
+
+  function invalidateInventory(): void {
+    inventoryEpoch += 1;
+    inventoryRequest = undefined;
+  }
+
+  function requireClient(): RcloneClient {
+    if (!rc || snapshot.daemon.state !== 'running') throw new Error('Connect to rclone first.');
+    return rc;
   }
 
   function launch(path: string, args: string[], env: NodeJS.ProcessEnv, secrets: readonly string[] = []): ManagedProcess {
@@ -198,7 +303,6 @@ export function openDaemon(hooks: Hooks = {}) {
         if (managed !== process) return;
         managed = undefined;
         rc = undefined;
-        refreshRequest = undefined;
         const started = snapshot.daemon.state !== 'starting';
         disconnected('error', started ? 'The managed rclone process exited unexpectedly.' : 'The managed rclone process exited during startup.');
         if (started) hooks.crashed?.();
@@ -214,7 +318,6 @@ export function openDaemon(hooks: Hooks = {}) {
     const process = managed;
     rc = undefined;
     managed = undefined;
-    refreshRequest = undefined;
     disconnected('stopped', null);
     status({ endpoint: null, version: null });
     if (!process || process.finished) return;
@@ -258,9 +361,9 @@ export function openDaemon(hooks: Hooks = {}) {
         if (auth !== undefined && argument('--rclone-endpoint') === undefined) {
           throw new Error('Attached rclone credentials require an explicit --rclone-endpoint.');
         }
-        rc = new RcloneClient(endpoint, auth);
-        status({ endpoint: rc.endpoint });
-        await collect(rc);
+        const client = new RcloneClient(endpoint, auth);
+        status({ endpoint: client.endpoint });
+        await connect(client);
         return;
       }
       if (!binary.binaryPath) {
@@ -292,8 +395,7 @@ export function openDaemon(hooks: Hooks = {}) {
           if (child.finished) break;
           if (config.bwLimit !== 'off') await client.call('core/bwlimit', { rate: config.bwLimit });
           if (child.finished) break;
-          rc = client;
-          await collect(client);
+          await connect(client);
           return;
         }
         await delay(START_RETRY_MS);
@@ -320,31 +422,61 @@ export function openDaemon(hooks: Hooks = {}) {
       snapshot = { ...snapshot, prereqs: {
         ...snapshot.prereqs, rcloneInstalled: !!local.binaryPath, rclonePath: local.binaryPath, rcloneVersion: version, mountBackend: backend,
       } };
-      if (!rc && !managed && snapshot.daemon.state !== 'starting') status({ ...local, configPath: encrypted === null ? null : path, configEncrypted: encrypted });
+      if (!rc && !managed && snapshot.daemon.state !== 'starting') {
+        snapshot = { ...snapshot, daemon: { ...snapshot.daemon, ...local, configPath: encrypted === null ? null : path, configEncrypted: encrypted } };
+      }
     },
     isCurrentClient: (client: RcloneClient) => rc === client,
-    client(): RcloneClient {
-      if (!rc || snapshot.daemon.state !== 'running') throw new Error('Connect to rclone first.');
-      return rc;
-    },
+    client: requireClient,
     forRemote(name: unknown): RcloneClient {
       if (!validRemoteName(name, snapshot.daemon.hostPlatform === 'win32')
         || !snapshot.remotes.some((remote) => remote.name === name)) throw new Error('Unknown rclone remote.');
-      return this.client();
+      return requireClient();
     },
-    refresh() {
-      if (!rc || snapshot.daemon.state === 'starting') return Promise.resolve(snapshot);
-      if (!refreshRequest) {
-        const request = collect(rc).finally(() => { if (refreshRequest === request) refreshRequest = undefined; });
-        refreshRequest = request;
-      }
-      return refreshRequest;
+    async refresh(): Promise<AppSnapshot> {
+      await Promise.all([refreshInventory(), refreshTelemetry()]);
+      return snapshot;
+    },
+    refreshInventory,
+    refreshTelemetry,
+    async refreshMounts(): Promise<void> {
+      const { state, hostPlatform, mode } = snapshot.daemon;
+      const client = rc;
+      if (!client || state !== 'running') return;
+      const epoch = ++mountsEpoch;
+      // A mount action supersedes observations already in flight.
+      oldestValidMountsEpoch = epoch;
+      const mounts = await readMounts(client, hostPlatform, mode === 'managed');
+      if (client !== rc) return;
+      const patch = mountPatch(epoch, mounts);
+      if (patch) updateData(patch);
     },
     invalidateRemoteInventory(): void {
       if (!rc || snapshot.daemon.state === 'starting') return;
-      inventoryEpoch += 1;
-      refreshRequest = undefined;
+      invalidateInventory();
       inventoryInvalidated = true;
+    },
+    async resetStats(): Promise<void> {
+      const client = requireClient();
+      await client.call('core/stats-reset');
+      if (client !== rc) return;
+      telemetryRequest = undefined;
+      await refreshTelemetry();
+    },
+    bandwidthLimit(rate?: string): Promise<string> {
+      const client = requireClient();
+      if (rate === undefined) return client.bandwidthLimit().then(({ bwLimit }) => bwLimit);
+      return serializeBandwidth(async () => {
+        if (client !== requireClient()) throw new Error('The rclone daemon changed.');
+        const epoch = bandwidthEpoch;
+        const limit = await client.bandwidthLimit(rate);
+        if (client !== rc || epoch !== bandwidthEpoch) throw new Error('The rclone daemon changed.');
+        bandwidthEpoch += 1;
+        bandwidth = limit;
+        bandwidthError = null;
+        updateData({ stats: snapshot.stats && { ...snapshot.stats, ...limit } });
+        return limit.bwLimit;
+      });
     },
     start: () => serialize(start),
     stop: () => serialize(stop),
@@ -365,3 +497,64 @@ export function openDaemon(hooks: Hooks = {}) {
 }
 
 export type RcloneSupervisor = ReturnType<typeof openDaemon>;
+
+function snapshotChanged(previous: AppSnapshot, current: AppSnapshot): boolean {
+  return previous !== current && !isDeepStrictEqual(previous, { ...current, logs: previous.logs });
+}
+
+export function createSnapshotPublisher(current: () => AppSnapshot, send: (snapshot: AppSnapshot) => void) {
+  let lastPublished: AppSnapshot | undefined;
+  function publish(snapshot: AppSnapshot): AppSnapshot {
+    send(snapshot);
+    lastPublished = snapshot;
+    return snapshot;
+  }
+  return {
+    publish: () => publish(current()),
+    publishIfChanged(includeActiveTransfers = false): AppSnapshot {
+      const snapshot = current();
+      if (!lastPublished || (includeActiveTransfers && snapshot.stats?.transferring.length) || snapshotChanged(lastPublished, snapshot)) {
+        publish(snapshot);
+      }
+      return snapshot;
+    },
+  };
+}
+
+export function startPolling(
+  daemon: RcloneSupervisor,
+  pollJobs: () => Promise<void>,
+  publisher: Pick<ReturnType<typeof createSnapshotPublisher>, 'publishIfChanged'>,
+  report: (error: unknown) => void,
+): () => void {
+  let stopped = false;
+  let refreshingTelemetry = false;
+  let pollingJobs = false;
+  const inventoryTimer = setInterval(() => {
+    void daemon.refreshInventory().then((changed) => {
+      if (!stopped && changed) publisher.publishIfChanged();
+    }).catch(report);
+  }, INVENTORY_REFRESH_INTERVAL_MS);
+  const telemetryTimer = setInterval(() => {
+    const { state } = daemon.current().daemon;
+    if (state === 'stopped' || state === 'starting') return;
+    if (!refreshingTelemetry) {
+      refreshingTelemetry = true;
+      const refresh = state === 'error' ? daemon.refreshInventory() : daemon.refreshTelemetry();
+      void refresh.then(() => {
+        if (!stopped) publisher.publishIfChanged(true);
+      }).catch(report).finally(() => { refreshingTelemetry = false; });
+    }
+    if (!pollingJobs) {
+      pollingJobs = true;
+      void Promise.resolve().then(pollJobs).then(() => {
+        if (!stopped) publisher.publishIfChanged();
+      }).catch(report).finally(() => { pollingJobs = false; });
+    }
+  }, TELEMETRY_POLL_INTERVAL_MS);
+  return () => {
+    stopped = true;
+    clearInterval(telemetryTimer);
+    clearInterval(inventoryTimer);
+  };
+}

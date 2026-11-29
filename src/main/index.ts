@@ -12,15 +12,13 @@ import { applyLoginSettings, LOGIN_MINIMIZED_ARG } from './loginItem';
 import { openMountManager, type Notify } from './mountManager';
 import { startNotices } from './notifier';
 import { openAuth } from './rcloneAuth';
-import { errorMessage, openDaemon } from './rcloneSupervisor';
+import { createSnapshotPublisher, errorMessage, openDaemon, startPolling } from './rcloneSupervisor';
 import { openRemotes } from './remoteService';
 import { getSettings, onSettingsChange, updateSettings } from './settingsStore';
 import { createTray } from './tray';
 import { startUpdateInstaller } from './updateInstaller';
 import { updates } from './updater';
 import { createMainWindow, isQuitting, mainWindow, markQuitting, showMainWindow, syncWindowBackground } from './window';
-
-const POLL_INTERVAL_MS = 2_000;
 
 // Dev loads package.json, which has no real version; packaged builds carry it (electron-builder.ts).
 if (!app.isPackaged) app.setVersion(__APP_VERSION__);
@@ -39,12 +37,15 @@ else {
     const sendNotice = notices.notify;
     const notify: Notify = (kind, title, body) => sendNotice(appNotice(kind, { title, body }));
     const daemon = openDaemon({
-      log: (entry) => send(EVENTS.onLog, entry), change: () => publish(),
+      log: (entry) => send(EVENTS.onLog, entry),
+      change: () => { publish(); settleDisconnectedJobs(); },
       crashed: () => {
         if (getSettings().notifications.daemonErrors) notify('daemonCrashed', 'rclone stopped unexpectedly', 'Restart the daemon to reconnect.');
       },
       ready: () => {
-        void mounts.autoMount().then(() => refresh()).catch(report);
+        if (getSettings().mounts.some((profile) => profile.autoMount)) {
+          void mounts.autoMount().then(refreshMounts).catch(report);
+        }
       },
     });
     const auth = openAuth((session) => send(EVENTS.onAuth, session));
@@ -57,23 +58,34 @@ else {
       platform,
       reveal: (path) => shell.openPath(path), notify,
     });
+    let jobsPoll: Promise<void> | undefined;
     const jobs = openJobManager({
       client: daemon.client, isCurrentClient: daemon.isCurrentClient, jobs: () => getSettings().jobs, save: (jobs) => { updateSettings({ jobs }); },
       platform,
       hasRemote: (name) => daemon.current().remotes.some((remote) => remote.name === name),
-      notify, change: () => publish(),
+      notify, change: () => { publishIfChanged(); settleDisconnectedJobs(); },
     });
+    const pollJobs = () => jobsPoll ??= Promise.resolve().then(jobs.poll).finally(() => { jobsPoll = undefined; });
+    function settleDisconnectedJobs() {
+      if (daemon.current().daemon.state !== 'stopped' || !jobs.runs().some(({ state }) => state === 'running' || state === 'reconnecting')) return;
+      // Stopped daemons skip periodic polling. Reconcile stale job runs on state changes.
+      void Promise.resolve(jobsPoll).catch(report).then(jobs.poll).catch(report);
+    }
     const current = () => ({ ...daemon.current(), jobRuns: jobs.runs() });
     const refresh = async () => {
-      await Promise.all([daemon.refresh(), jobs.poll()]);
-      return publish();
+      await daemon.refreshLocal();
+      await Promise.all([daemon.refresh().then(() => publishIfChanged()), pollJobs()]);
+      return current();
+    };
+    const refreshMounts = async () => {
+      await daemon.refreshMounts();
+      return publishIfChanged();
     };
 
     const report = (error: unknown) => console.error('[rclone]', errorMessage(error));
-    const updateTray = createTray(daemon, mounts, () => { void refresh().catch(report); }, report);
+    const updateTray = createTray(daemon, mounts, () => { void refreshMounts().catch(report); }, report);
     let announcedError: string | null = null;
-    function publish() {
-      const snapshot = current();
+    const publisher = createSnapshotPublisher(current, (snapshot) => {
       send(EVENTS.onSnapshot, snapshot);
       updateTray?.(snapshot, getSettings().mounts);
       const { error, mode } = snapshot.daemon;
@@ -81,11 +93,11 @@ else {
         notify('daemonError', 'rclone connection failed', error);
       }
       announcedError = error;
-      return snapshot;
-    }
+    });
+    const { publish, publishIfChanged } = publisher;
 
     installAppMenu();
-    registerIpc({ daemon, mounts, jobs, auth, remotes, current, refresh, sendNotice });
+    registerIpc({ daemon, mounts, jobs, auth, remotes, current, refresh, publish, publishIfChanged, sendNotice });
     updates.on('status', (status) => send(EVENTS.onUpdateStatus, status));
     updates.on('found', (version) => {
       const { autoInstall, installMinute } = getSettings().updates;
@@ -104,7 +116,7 @@ else {
       if (next.updates.autoCheck !== prev.updates.autoCheck) updates.setAutoCheck(next.updates.autoCheck);
       if (next.updates.channel !== prev.updates.channel) void updates.check();
       send(EVENTS.onSettings, next);
-      publish();
+      updateTray?.(current(), next.mounts);
     });
     nativeTheme.on('updated', syncWindowBackground);
     applyLoginSettings();
@@ -115,13 +127,13 @@ else {
     updates.setAutoCheck(getSettings().updates.autoCheck);
     publish();
     if (daemon.current().daemon.mode === 'attached' || getSettings().daemon.autoStart) void daemon.start().catch(report);
-    else void daemon.refreshLocal().catch(report);
-    const timer = setInterval(() => { void refresh().catch(report); }, POLL_INTERVAL_MS);
+    else void daemon.refreshLocal().then(publish).catch(report);
+    const stopPolling = startPolling(daemon, pollJobs, publisher, report);
     app.on('before-quit', (event) => {
       if (isQuitting()) return;
       event.preventDefault();
       markQuitting();
-      clearInterval(timer);
+      stopPolling();
       void Promise.allSettled([auth.stop(), daemon.stop()]).then((results) => {
         for (const result of results) {
           if (result.status === 'rejected') {

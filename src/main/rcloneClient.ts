@@ -7,6 +7,7 @@ import { decodeRcResponse, type RcItem, type RcResponse } from './rcloneResponse
 
 export type { RcItem } from './rcloneResponses';
 export interface ObservedMount { source: string; view: ActiveMount }
+export type BandwidthLimit = Pick<TransferStats, 'bwLimitTx' | 'bwLimitRx'> & { bwLimit: string };
 type NoParams = Record<string, never>;
 export interface RcFile { fs: string; remote: string }
 export interface RcListRequest extends RcFile { _config?: { UseServerModTime?: boolean }; opt?: { showEncrypted: boolean } }
@@ -106,10 +107,18 @@ export class RcloneHttpError extends Error {
   }
 }
 
+export class RcloneUnavailableError extends Error {}
+
 export class RcloneClient {
+  static readonly #failedRequests = new WeakMap<Error, { client: RcloneClient; method: keyof RcRequests }>();
   readonly endpoint: string;
   private readonly headers: Headers;
   private readonly mountKey = randomBytes(32);
+  #successCount = 0;
+
+  static failedRequest(error: unknown) {
+    return error instanceof Error ? RcloneClient.#failedRequests.get(error) : undefined;
+  }
 
   constructor(endpoint: string, auth?: string) {
     const url = URL.parse(endpoint);
@@ -128,6 +137,10 @@ export class RcloneClient {
     if (auth) this.headers.set('Authorization', `Basic ${Buffer.from(auth).toString('base64')}`);
   }
 
+  get successCount(): number {
+    return this.#successCount;
+  }
+
   async call<K extends keyof RcRequests>(method: K, ...args: {} extends RcRequests[K] ? [RcRequests[K]?] : [RcRequests[K]]): Promise<RcResponse<K>> {
     const timeout = FILE_MUTATIONS.has(method)
       ? FILE_MUTATION_TIMEOUT_MS
@@ -137,17 +150,27 @@ export class RcloneClient {
           ? REMOTE_OPERATION_TIMEOUT_MS
           : REQUEST_TIMEOUT_MS;
     const signal = AbortSignal.timeout(timeout);
-    const response = await fetch(new URL(method, this.endpoint), {
-      method: 'POST', headers: this.headers, signal, redirect: 'error', body: JSON.stringify(args[0] ?? {}),
-    }).catch(() => {
-      throw new Error(signal.aborted ? `rclone ${method} timed out.` : `Could not reach rclone for ${method}.`);
-    });
-    if (!response.ok) {
-      const params = args[0];
-      const noClobber = !!params && '_config' in params && params._config === NO_CLOBBER;
-      throw new RcloneHttpError(method, response.status, await rcFailureDiagnostic(method, response, noClobber));
+    const url = new URL(method, this.endpoint);
+    const body = JSON.stringify(args[0] ?? {});
+    try {
+      const response = await fetch(url, {
+        method: 'POST', headers: this.headers, signal, redirect: 'error', body,
+      }).catch(() => {
+        if (signal.aborted) throw new Error(`rclone ${method} timed out.`);
+        throw new RcloneUnavailableError(`Could not reach rclone for ${method}.`);
+      });
+      if (!response.ok) {
+        const params = args[0];
+        const noClobber = !!params && '_config' in params && params._config === NO_CLOBBER;
+        throw new RcloneHttpError(method, response.status, await rcFailureDiagnostic(method, response, noClobber));
+      }
+      const result = decodeRcResponse(method, await response.json().catch(() => null));
+      this.#successCount += 1;
+      return result;
+    } catch (error) {
+      if (error instanceof Error) RcloneClient.#failedRequests.set(error, { client: this, method });
+      throw error;
     }
-    return decodeRcResponse(method, await response.json().catch(() => null));
   }
 
   async listRemotes(windows = false): Promise<RemoteSummary[]> {
@@ -181,15 +204,19 @@ export class RcloneClient {
     return { remotes: summaries, fingerprint };
   }
 
-  async stats(windows = false): Promise<TransferStats> {
-    const [stats, limit] = await Promise.all([this.call('core/stats'), this.call('core/bwlimit')]);
+  async bandwidthLimit(rate?: string): Promise<BandwidthLimit> {
+    const limit = await this.call('core/bwlimit', rate === undefined ? {} : { rate });
+    return { bwLimit: limit.rate, bwLimitTx: limit.bytesPerSecondTx, bwLimitRx: limit.bytesPerSecondRx };
+  }
+
+  async stats(windows = false): Promise<Omit<TransferStats, keyof BandwidthLimit>> {
+    const stats = await this.call('core/stats');
     const { bytes, totalBytes, speed, eta, transfers, totalTransfers, checks, errors } = stats;
     const fsDisplay = (value: string | null | undefined) => value ? describeFs(value, windows).display : null;
     return { bytes, totalBytes, speed, eta, transfers, totalTransfers, checks, errors,
       transferring: (stats.transferring ?? []).map(({ name, bytes, size, speed, eta, srcFs, dstFs }) => ({
         name, size, bytes: bytes ?? 0, speed: speed ?? 0, eta: eta ?? null, srcFs: fsDisplay(srcFs), dstFs: fsDisplay(dstFs),
-      })),
-      bwLimit: limit.rate, bwLimitTx: limit.bytesPerSecondTx, bwLimitRx: limit.bytesPerSecondRx };
+      })) };
   }
 
   async observeMounts(windows: boolean): Promise<ObservedMount[]> {
