@@ -81,6 +81,7 @@ const responses = {
   'config/create': isRecord,
   'config/update': isRecord,
   'config/delete': isRecord,
+  'fscache/clear': isRecord,
   'mount/listmounts': shape({ mountPoints: nullable(arrayOf(mount)) }),
   'mount/types': shape({ mountTypes: nullable(arrayOf(nonEmptyString)) }),
   // rclone before v1.74 returns an empty object after mounting.

@@ -55,6 +55,7 @@ interface RcRequests {
   'config/create': RcConfig & { type: string };
   'config/update': RcConfig;
   'config/delete': { name: string };
+  'fscache/clear': NoParams;
   'mount/listmounts': NoParams;
   'mount/types': NoParams;
   'mount/mount': RcMountOptions;
@@ -107,6 +108,17 @@ export function describeFs(fs: string, windows: boolean): { remote: string | nul
   return { remote: null, path: fs || null, display: fs };
 }
 export const remoteFs = (remote: string, path = '') => `${remote}:${path}`;
+
+function inventoryToken(value: string): string | Record<string, unknown> {
+  try {
+    const token: unknown = JSON.parse(value);
+    if (!token || typeof token !== 'object' || Array.isArray(token)) return value;
+    return Object.fromEntries(Object.entries(token).filter(([key]) =>
+      key !== 'access_token' && key !== 'expiry' && key !== 'expires_in'));
+  } catch {
+    return value;
+  }
+}
 
 export class RcloneHttpError extends Error {
   constructor(method: string, readonly status: number, diagnostic?: string) {
@@ -203,7 +215,8 @@ export class RcloneClient {
     const rawConfig = (name: string) => Object.hasOwn(dump, name) ? dump[name] ?? {} : {};
     const inventory = [...names].sort().map((name) => {
       const raw = rawConfig(name);
-      return [name, Object.keys(raw).sort().map((key) => [key, raw[key]])];
+      const token = raw.token === undefined ? undefined : inventoryToken(raw.token);
+      return [name, Object.keys(raw).sort().map((key) => [key, key === 'token' ? token : raw[key]])];
     });
     // Keep the config fingerprint in main; the renderer receives only a revision counter.
     const fingerprint = createHash('sha256').update(JSON.stringify(inventory)).digest('hex');

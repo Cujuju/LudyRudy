@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { homedir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { nativeFiles } from './nativeFiles';
 import { NO_CLOBBER, REPLACE_EXISTING, RcloneClient } from './rcloneClient';
@@ -24,6 +25,32 @@ function managedFiles() {
     forRemote: () => client,
   } as unknown as RcloneSupervisor);
 }
+
+it('starts the directory picker at the nearest existing directory', async () => {
+  dialog.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] });
+  const folder = import.meta.dirname;
+  await managedFiles().pickDirectory(resolve(folder, 'nativeFiles.test.ts', 'missing', 'nested'));
+  expect(dialog.showOpenDialog).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: folder }));
+});
+
+it.each([undefined, 'relative', null as unknown as string, '\\\\cloud\\remote'])('starts the directory picker at home for %s', async (path) => {
+  dialog.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] });
+  await managedFiles().pickDirectory(path);
+  expect(dialog.showOpenDialog).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: homedir() }));
+});
+
+it.skipIf(process.platform !== 'win32')('keeps native open selections out of Windows Recent Items', async () => {
+  dialog.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] });
+  const files = managedFiles();
+  await files.pickDirectory();
+  await files.pickRcloneBinary();
+  await files.uploadFiles('drive', 'docs');
+  expect(dialog.showOpenDialog.mock.calls.map(([options]) => options.properties)).toEqual([
+    ['openDirectory', 'createDirectory', 'dontAddToRecent'],
+    ['openFile', 'dontAddToRecent'],
+    ['openFile', 'multiSelections', 'dontAddToRecent'],
+  ]);
+});
 
 it.skipIf(process.platform === 'win32')('downloads a literal POSIX filename and preserves its suggested name', async () => {
   const name = 'part\\name\r\n.txt';

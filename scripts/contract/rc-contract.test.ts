@@ -546,6 +546,10 @@ function managedContracts(target: () => ContractTarget) {
     await expect(rc.stat(MEMORY_REMOTE, child)).resolves.toMatchObject({ size: SEEDS.replacement.bytes });
   });
 
+  it('fscache/clear succeeds on the managed daemon', async () => {
+    await expect(target().rc.call('fscache/clear')).resolves.toEqual({});
+  });
+
   it('openDaemon starts the pinned binary with disposable paths and stops it through core/quit', async () => {
     const { rc, daemon, cacheDir, configPath } = target();
     if (!daemon) throw new Error('Expected a managed daemon.');

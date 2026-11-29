@@ -28,6 +28,8 @@ const QUIT_TIMEOUT_MS = 3_500;
 const EXIT_TIMEOUT_MS = 1_500;
 const ENCRYPTED_CONFIG_MARKER = 'RCLONE_ENCRYPT_V0:';
 const CONFIG_HEADER_BYTES = 256;
+// Keep backend dircaches across idle periods. The rclone default is 5m.
+const MANAGED_FS_CACHE_EXPIRE_DURATION = '2h';
 export const TELEMETRY_POLL_INTERVAL_MS = 2_000;
 export const INVENTORY_REFRESH_INTERVAL_MS = 30_000;
 
@@ -234,6 +236,14 @@ export function openDaemon(hooks: Hooks = {}) {
       if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
     }
 
+    const fingerprint = remotes.status === 'fulfilled' ? remotes.value.fingerprint : undefined;
+    let inventoryChanged = fingerprint !== undefined && fingerprint !== remoteFingerprint;
+    if (!attached && inventoryChanged && remoteFingerprint !== undefined) {
+      inventoryChanged = await client.call('fscache/clear').then(() => true, () => false);
+      if (client !== rc) return false;
+      if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
+    }
+
     const wasRunning = snapshot.daemon.state === 'running';
     const child = managed;
     if (!wasRunning) append({
@@ -242,8 +252,7 @@ export function openDaemon(hooks: Hooks = {}) {
     });
     const invalidated = inventoryInvalidated;
     inventoryInvalidated = false;
-    const inventoryChanged = remotes.status === 'fulfilled' && remotes.value.fingerprint !== remoteFingerprint;
-    if (remotes.status === 'fulfilled') remoteFingerprint = remotes.value.fingerprint;
+    if (inventoryChanged) remoteFingerprint = fingerprint;
     inventoryError = remotes.status === 'rejected' ? errorMessage(remotes.reason) : null;
     if (limitEpoch === bandwidthEpoch) {
       bandwidthError = limit.status === 'rejected' ? errorMessage(limit.reason) : null;
@@ -396,7 +405,8 @@ export function openDaemon(hooks: Hooks = {}) {
       const client = new RcloneClient(`http://${address}`, `${user}:${pass}`);
       const secrets = [user, pass, ...(password ? [password] : [])];
       const child = launch(binary.binaryPath, ['rcd', '--rc-addr', address, '--config', configPath,
-        '--cache-dir', cacheDir, '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false'], env, lease, secrets);
+        '--cache-dir', cacheDir, '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false',
+        '--fs-cache-expire-duration', MANAGED_FS_CACHE_EXPIRE_DURATION], env, lease, secrets);
       managed = child;
       pendingLease = undefined;
       lease.setChildPid(child.child.pid ?? null);

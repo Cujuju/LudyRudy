@@ -8,7 +8,7 @@ import { Confirm, Feedback, SectionHeader, SecretInput, Segmented, sentenceCase,
 
 function LocationSetting(props: {
   label: string; value: string; placeholder?: string; save: (value: string) => Promise<unknown>;
-  chooseLabel?: string; choose?: () => Promise<string | null>;
+  chooseLabel?: string; choose?: (current: string) => Promise<string | null>;
 }) {
   const id = createUniqueId();
   const [draft, setDraft] = createSignal<string>();
@@ -29,7 +29,7 @@ function LocationSetting(props: {
         </Show>
         <Show when={dirty()}><button type="submit" class="button primary input-addon" disabled={action.pending()}>Save</button></Show>
         <Show when={props.choose}>{(choose) => (
-          <button type="button" class="button input-addon" aria-label={props.chooseLabel} disabled={action.pending()} onClick={() => void action.choose(untrack(choose), async (location) => {
+          <button type="button" class="button input-addon" aria-label={props.chooseLabel} disabled={action.pending()} onClick={() => void action.choose(() => untrack(choose)(untrack(value)), async (location) => {
             setDraft(location);
             await untrack(() => props.save(location));
             setDraft(undefined);

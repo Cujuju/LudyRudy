@@ -184,7 +184,7 @@ export function MountDrawer(props: {
               <input id={mountPointId} class="path" placeholder={mountPointHint()} required value={draft.mountPoint}
                 onInput={(event) => setDraft('mountPoint', event.currentTarget.value)} />
               <Show when={props.daemon?.mode === 'managed'}>
-                <button type="button" class="button input-addon" aria-label="Choose folder" onClick={() => void action.choose(window.api.pickDirectory, (path) => {
+                <button type="button" class="button input-addon" aria-label="Choose folder" onClick={() => void action.choose(() => window.api.pickDirectory(untrack(() => draft.mountPoint)), (path) => {
                   if (untrack(() => props.daemon?.mode) === 'managed') setDraft('mountPoint', path);
                 })}><FolderOpen size={14} aria-hidden="true" /> Browse</button>
               </Show>
