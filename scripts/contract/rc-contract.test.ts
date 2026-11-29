@@ -1,10 +1,11 @@
 import { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setConfigPassword } from '../../src/main/configPassword';
 import { moveDirectory, moveFile } from '../../src/main/fileMoves';
-import { NO_CLOBBER, remoteFs } from '../../src/main/rcloneClient';
+import { NO_CLOBBER, REPLACE_EXISTING, remoteFs } from '../../src/main/rcloneClient';
 import { configEncrypted, type RcloneSupervisor } from '../../src/main/rcloneSupervisor';
 import {
   BUCKET, CRYPT_REMOTE, MEMORY_FS, MEMORY_REMOTE, PINNED_VERSION, SEEDS, WRITE_OPTIONS,
@@ -453,6 +454,22 @@ function fileContracts(target: () => ContractTarget) {
 }
 
 function managedContracts(target: () => ContractTarget) {
+  it('operations/copyfile only replaces an occupied file with explicit replacement', async () => {
+    const { rc, localDir } = target();
+    const destination = 'occupied.txt';
+    const destinationPath = join(localDir, destination);
+    const original = await readFile(join(localDir, SEEDS.original.path));
+    const replacement = await readFile(join(localDir, SEEDS.replacement.path));
+    await rc.call('operations/copyfile', copyRequest(localDir, SEEDS.original.path, localDir, destination));
+    const request = copyRequest(localDir, SEEDS.replacement.path, localDir, destination);
+
+    await expect(rc.call('operations/copyfile', { ...request, _config: NO_CLOBBER }))
+      .rejects.toMatchObject({ message: 'The destination already exists.' });
+    expect((await readFile(destinationPath)).equals(original)).toBe(true);
+    await rc.call('operations/copyfile', { ...request, _config: REPLACE_EXISTING });
+    expect((await readFile(destinationPath)).equals(replacement)).toBe(true);
+  });
+
   it('moves a local file to a free name', async () => {
     const active = target();
     const { rc, localDir } = active;

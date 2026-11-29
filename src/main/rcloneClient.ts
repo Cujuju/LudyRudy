@@ -16,7 +16,9 @@ export const NO_CLOBBER = {
   Immutable: true, IgnoreTimes: true, IgnoreExisting: false, UpdateOlder: false, SizeOnly: false, Checksum: false,
   CompareDest: [], CopyDest: [], NameTransform: [],
 } as const;
-export interface RcCopyFile { srcFs: string; srcRemote: string; dstFs: string; dstRemote: string; _config?: typeof NO_CLOBBER }
+// Allow explicit replacement while retaining the settings that force a copy to the requested name.
+export const REPLACE_EXISTING = { ...NO_CLOBBER, Immutable: false } as const;
+export interface RcCopyFile { srcFs: string; srcRemote: string; dstFs: string; dstRemote: string; _config?: typeof NO_CLOBBER | typeof REPLACE_EXISTING }
 export interface RcMountOptions {
   fs: string;
   mountPoint: string;

@@ -4,9 +4,12 @@ import { mkdir } from 'node:fs/promises';
 import type { UploadResult } from '@shared/ipc';
 import { remotePath } from '@shared/remotePath';
 import { errorMessage, managedPaths, type RcloneSupervisor } from './rcloneSupervisor';
-import { NO_CLOBBER, remoteFs } from './rcloneClient';
+import { emptyIfPathMissing, NO_CLOBBER, REPLACE_EXISTING, remoteFs } from './rcloneClient';
+import { pathKey } from './fileMoves';
 import { profileFile } from './paths';
 import { mainWindow } from './window';
+
+const MAX_LISTED_NAMES = 10;
 
 async function withDialogFocus<T>(open: (parent: ReturnType<typeof mainWindow>) => Promise<T>): Promise<T> {
   const parent = mainWindow();
@@ -48,22 +51,60 @@ export function nativeFiles(daemon: RcloneSupervisor) {
       const uploaded: string[] = [];
       if (canceled) return { uploaded };
       if (rc !== localTransfer(remote)) throw new Error('The rclone daemon changed while choosing files.');
-      const names = filePaths.map((file) => basename(file));
-      if (new Set(names).size !== names.length) throw new Error('Choose files with distinct names.');
-      for (const name of names) {
-        await rc.requireMissingDestination(remote, posix.join(path, name));
-      }
-      for (const [index, file] of filePaths.entries()) {
+      const { caseInsensitive } = await rc.fsFeatures(remote);
+      const entries = await rc.list(remote, path).catch(emptyIfPathMissing);
+      const nameKey = (name: string) => pathKey(name, caseInsensitive);
+      const listedKeys = new Set(entries.map(({ name }) => nameKey(name)));
+      const selectedKeys = new Set<string>();
+      const selection = filePaths.map((file) => {
         const name = basename(file);
+        const key = nameKey(name);
+        const repeat = selectedKeys.has(key);
+        selectedKeys.add(key);
+        return { file, name, repeat, conflict: listedKeys.has(key) };
+      });
+      const affected = selection.filter(({ repeat, conflict }) => repeat || conflict);
+      let replace = false;
+      if (affected.length) {
+        const canReplace = !affected.some(({ repeat }) => repeat)
+          && !entries.some(({ name, isDir }) => isDir && selectedKeys.has(nameKey(name)));
+        const buttons = canReplace ? ['Keep both', 'Replace', 'Cancel'] : ['Keep both', 'Cancel'];
+        const affectedNames = [...new Set(affected.map(({ name }) => name))];
+        const detail = affectedNames.slice(0, MAX_LISTED_NAMES);
+        if (affectedNames.length > MAX_LISTED_NAMES) detail.push(`and ${affectedNames.length - MAX_LISTED_NAMES} more`);
+        const options: Electron.MessageBoxOptions = {
+          type: 'warning', noLink: true, buttons,
+          defaultId: buttons.indexOf('Keep both'), cancelId: buttons.indexOf('Cancel'),
+          message: 'Some selected files have conflicting names.', detail: detail.join('\n'),
+        };
+        const { response } = await withDialogFocus((parent) =>
+          parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+        if (buttons[response] === 'Cancel') return { uploaded };
+        if (rc !== localTransfer(remote)) throw new Error('The rclone daemon changed while resolving upload conflicts.');
+        replace = buttons[response] === 'Replace';
+      }
+      // Reserve the names kept by first occurrences before choosing any suffixes.
+      const occupied = new Set([...listedKeys, ...selectedKeys]);
+      for (const [index, { file, name, repeat, conflict }] of selection.entries()) {
+        let destination = name;
+        if (!replace && (repeat || conflict)) {
+          const extension = posix.extname(name);
+          const stem = posix.basename(name, extension);
+          for (let suffix = 1; occupied.has(nameKey(destination)); suffix++) {
+            destination = `${stem} (${suffix})${extension}`;
+          }
+          occupied.add(nameKey(destination));
+        }
         try {
           if (rc !== localTransfer(remote)) throw new Error('The rclone daemon changed during upload.');
           await rc.call('operations/copyfile', {
-            srcFs: dirname(file), srcRemote: name, dstFs: remoteFs(remote), dstRemote: posix.join(path, name), _config: NO_CLOBBER,
+            srcFs: dirname(file), srcRemote: name, dstFs: remoteFs(remote), dstRemote: posix.join(path, destination),
+            _config: replace && conflict ? REPLACE_EXISTING : NO_CLOBBER,
           });
-          uploaded.push(name);
+          uploaded.push(destination);
         } catch (error) {
           return {
-            uploaded, skipped: names.slice(index + 1),
+            uploaded, skipped: selection.slice(index + 1).map(({ name }) => name),
             failure: { file: name, message: errorMessage(error) },
           };
         }

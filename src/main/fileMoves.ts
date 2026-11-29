@@ -10,7 +10,7 @@ const FOLDER_UNCONFIRMED = `Could not confirm whether the folder move completed.
 const PROGRESS_UNCONFIRMED = `Some files may have moved. ${CHECK_FOLDERS}`;
 const GATEWAY_UNCONFIRMED_STATUSES = new Set([502, 504]);
 
-function pathKey(path: string, caseInsensitive: boolean): string {
+export function pathKey(path: string, caseInsensitive: boolean): string {
   const normalized = path.normalize('NFC');
   return caseInsensitive ? normalized.toLowerCase() : normalized;
 }
