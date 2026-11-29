@@ -126,12 +126,15 @@ describe('expanded RC transport', () => {
     ]);
   });
 
-  it('preserves independent upload and download limits from rclone', async () => {
-    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
+  it('reads transfer stats independently of upload and download limits', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json(IDLE_STATS))
-      .mockResolvedValueOnce(Response.json({ rate: '5Mi:off', bytesPerSecondTx: 5 * 1024 ** 2, bytesPerSecondRx: -1 })));
+      .mockResolvedValueOnce(Response.json({ rate: '5Mi:off', bytesPerSecondTx: 5 * 1024 ** 2, bytesPerSecondRx: -1 }));
+    vi.stubGlobal('fetch', fetch);
     const client = new RcloneClient('http://localhost:5572');
-    await expect(client.stats()).resolves.toMatchObject({ bwLimit: '5Mi:off', bwLimitTx: 5 * 1024 ** 2, bwLimitRx: -1 });
+    await expect(client.stats()).resolves.toMatchObject(IDLE_STATS);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await expect(client.bandwidthLimit()).resolves.toEqual({ bwLimit: '5Mi:off', bwLimitTx: 5 * 1024 ** 2, bwLimitRx: -1 });
   });
 
   it('omits transfer engine errors and inline FS parameters from projections', async () => {
@@ -145,8 +148,7 @@ describe('expanded RC transport', () => {
       .mockResolvedValueOnce(Response.json({
         bytes: 10, totalBytes: 10, speed: 5, eta: 1, transfers: 0, totalTransfers: 1, checks: 0, errors: 0,
         transferring: [{ name: 'clip.bin', bytes: 5, size: 10, speed: 5, eta: 1, srcFs: `:s3,token=${secret}:dir`, dstFs: 'vault:media' }],
-      }))
-      .mockResolvedValueOnce(Response.json({ rate: 'off' })));
+      })));
     const client = new RcloneClient('http://localhost:5572');
     const data = [await client.transferred(), await client.mounts(), await client.stats()];
     expect(data).toMatchObject([[{ name: 'file.txt', failed: true }], [{ fs: ':s3' }], {
@@ -196,8 +198,7 @@ describe('RC response schemas', () => {
 
   it('accepts transfers whose byte progress is not available yet', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(Response.json({ ...IDLE_STATS, transferring: [{ name: 'file', size: 23 }] }))
-      .mockResolvedValueOnce(Response.json({ rate: 'off' })));
+      .mockResolvedValueOnce(Response.json({ ...IDLE_STATS, transferring: [{ name: 'file', size: 23 }] })));
     await expect(client.stats()).resolves.toMatchObject({
       transferring: [{ name: 'file', size: 23, bytes: 0, speed: 0, eta: null }],
     });
