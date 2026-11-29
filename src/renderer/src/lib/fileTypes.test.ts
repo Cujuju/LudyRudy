@@ -55,6 +55,11 @@ describe('nextSort', () => {
   });
 });
 
+it('reuses the index for the same listing array', () => {
+  const listing = [entry({ name: 'notes.txt' })];
+  expect(indexEntries(listing)).toBe(indexEntries(listing));
+});
+
 describe('sortIndexedEntries', () => {
   const items = indexEntries([
     entry({ name: 'zebra.txt', size: 100, modTime: '2026-01-02T00:00:00Z' }),

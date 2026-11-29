@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createRoot } from 'solid-js';
 import type { RemoteEntry, RemoteQuota } from '@shared/types';
 import { editedRemotePath, parentRemotePath, remotePath } from '@shared/remotePath';
-import { createBrowserCache, createBrowserRequest, directoryKey } from './browserCache';
+import { browserLocation, createBrowserCache, createBrowserRequest, directoryKey } from './browserCache';
 
 const entry = (name: string): RemoteEntry => ({
   path: name, name, size: 128, mimeType: 'text/plain', modTime: '2026-01-01T00:00:00Z', isDir: false,
@@ -10,6 +10,27 @@ const entry = (name: string): RemoteEntry => ({
 
 const quota = (used: number): RemoteQuota => ({
   total: 1000, used, free: 1000 - used, trashed: 0, other: 0,
+});
+
+describe('browserLocation', () => {
+  const remotes = [{ name: 'backup' }, { name: 'drive' }];
+  const target = { remote: 'drive', path: 'docs' };
+
+  it('keeps the folder when its remote exists', () => {
+    expect(browserLocation(target, remotes)).toEqual(target);
+  });
+
+  it('falls back to the first remote root when the target remote is missing', () => {
+    expect(browserLocation(target, [remotes[0]!])).toEqual({ remote: 'backup', path: '' });
+  });
+
+  it('returns no location when there are no remotes', () => {
+    expect(browserLocation(target, [])).toBeUndefined();
+  });
+
+  it('uses the first remote root when no target is set', () => {
+    expect(browserLocation(undefined, remotes)).toEqual({ remote: 'backup', path: '' });
+  });
 });
 
 describe('Browser requests', () => {
@@ -179,6 +200,40 @@ describe('browserCache', () => {
 
     resolveFetch([entry('docs/spec.md')]);
     await expect(Promise.all([first, second])).resolves.toEqual([[entry('docs/spec.md')], [entry('docs/spec.md')]]);
+  });
+
+  it('skips fresh and pending directories without taking a prefetch slot', async () => {
+    const cache = createBrowserCache();
+    const fetchDir = vi.fn(async () => []);
+    await cache.loadDirectory('drive', 'fresh', async () => []);
+    const pending = cache.loadDirectory('drive', 'pending', async () => []);
+
+    cache.prefetchDirectory('drive', 'fresh', fetchDir);
+    cache.prefetchDirectory('drive', 'pending', fetchDir);
+    expect(fetchDir).not.toHaveBeenCalled();
+
+    cache.prefetchDirectory('drive', 'uncached', fetchDir);
+    expect(fetchDir).toHaveBeenCalledOnce();
+    await Promise.all([pending, cache.loadDirectory('drive', 'uncached', fetchDir)]);
+  });
+
+  it.each(['success', 'failure'])('drops prefetches when full and frees the slot after %s', async (outcome) => {
+    const cache = createBrowserCache();
+    const fetchFirst = vi.fn(async () => {
+      if (outcome === 'failure') throw new Error('Prefetch failed');
+      return [entry('first.txt')];
+    });
+    const fetchNext = vi.fn(async () => []);
+    cache.prefetchDirectory('drive', 'first', fetchFirst);
+    expect(fetchFirst).toHaveBeenCalledOnce();
+    cache.prefetchDirectory('drive', 'next', fetchNext);
+    expect(fetchNext).not.toHaveBeenCalled();
+
+    await new Promise<void>((resolve) => { setTimeout(resolve); });
+    expect(fetchNext).not.toHaveBeenCalled();
+    cache.prefetchDirectory('drive', 'next', fetchNext);
+    expect(fetchNext).toHaveBeenCalledOnce();
+    await cache.loadDirectory('drive', 'next', fetchNext);
   });
 
   it('keeps a forced refresh result when superseded requests complete later', async () => {

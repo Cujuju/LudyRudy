@@ -8,9 +8,34 @@ export const QUOTA_FRESH_MS = 5 * 60_000;
 export const MAX_CACHED_DIRECTORIES = 200;
 export const MAX_CACHED_ENTRIES = 20_000;
 export const MAX_CACHED_BYTES = 8 * 1024 * 1024;
+export const MAX_CONCURRENT_PREFETCH = 1;
+export const HOVER_PREFETCH_DELAY_MS = 180;
+export const BROWSER_VIEW_KEY = 'browser.viewport';
 const MAX_SCROLL_POSITIONS = 200;
 const ENTRY_OVERHEAD_BYTES = 128;
 const UTF16_CODE_UNIT_BYTES = 2;
+
+export type BrowserView = { remote: string; path: string; top: number };
+
+export function isBrowserView(value: unknown): value is BrowserView {
+  if (!value || typeof value !== 'object' || !('remote' in value) || typeof value.remote !== 'string' ||
+    !value.remote || value.remote.includes('\0') || !('path' in value) || typeof value.path !== 'string' ||
+    !('top' in value) || typeof value.top !== 'number' || !Number.isFinite(value.top) || value.top < 0) return false;
+  try {
+    return remotePath(value.path, true) === value.path;
+  } catch {
+    return false;
+  }
+}
+
+export function browserLocation(
+  target: { remote: string; path: string } | undefined,
+  remotes: readonly { name: string }[],
+): { remote: string; path: string } | undefined {
+  const remote = target && remotes.some(({ name }) => name === target.remote) ? target.remote : remotes[0]?.name;
+  if (remote === undefined) return undefined;
+  return { remote, path: remote === target?.remote ? target.path : '' };
+}
 
 interface CacheWeight {
   entries: number;
@@ -167,6 +192,7 @@ function createResourceCache<T>(now: () => number, freshMs: number, maxRecords =
 
   return {
     peek, load, invalidate,
+    hasPending: (key: string) => pending.has(key),
     invalidateMatching(matches: (key: string) => boolean): void {
       for (const key of [...records.keys(), ...pending.keys()]) {
         if (matches(key)) invalidate(key);
@@ -200,6 +226,11 @@ export function createBrowserCache(options: BrowserCacheOptions = {}) {
     });
   const quotas = createResourceCache<RemoteQuota>(now, options.quotaFreshMs ?? QUOTA_FRESH_MS);
   const scrollPositions = new Map<string, number>();
+  let prefetches = 0;
+
+  function loadDirectory(remote: string, path: string, fetcher: () => Promise<RemoteEntry[]>, opts?: { force?: boolean }) {
+    return directories.load(directoryKey(remote, path), fetcher, opts);
+  }
 
   function saveScroll(key: string, top: number): void {
     scrollPositions.delete(key);
@@ -222,8 +253,14 @@ export function createBrowserCache(options: BrowserCacheOptions = {}) {
       const record = directories.peek(directoryKey(remote, path));
       return record && { items: record.value, fresh: record.fresh };
     },
-    loadDirectory(remote: string, path: string, fetcher: () => Promise<RemoteEntry[]>, opts?: { force?: boolean }) {
-      return directories.load(directoryKey(remote, path), fetcher, opts);
+    loadDirectory,
+    prefetchDirectory(remote: string, path: string, fetcher: () => Promise<RemoteEntry[]>): void {
+      const key = directoryKey(remote, path);
+      if (prefetches >= MAX_CONCURRENT_PREFETCH || directories.hasPending(key) || directories.peek(key)?.fresh) return;
+      prefetches++;
+      const releaseSlot = () => { prefetches--; };
+      // A foreground load can retry a failed prefetch.
+      void loadDirectory(remote, path, fetcher).then(releaseSlot, releaseSlot);
     },
     invalidateDirectory(remote: string, path: string): void {
       directories.invalidate(directoryKey(remote, path));

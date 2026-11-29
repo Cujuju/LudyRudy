@@ -8,12 +8,15 @@ import {
   Pencil, Presentation, RefreshCw, Settings, Trash2, Upload,
 } from 'lucide-solid';
 import type { RemoteEntry } from '@shared/types';
-import { editedRemotePath, parentRemotePath, remotePath } from '@shared/remotePath';
+import { editedRemotePath, parentRemotePath } from '@shared/remotePath';
 import { ProviderIcon } from '../components/ProviderIcon';
 import { Quota } from '../components/Quota';
 import { Drawer, Empty, Feedback, FormActions, PageHeader, SearchField, Select } from '../components/ui';
 import { useAction } from '../lib/actions';
-import { createBrowserRequest, directoryKey, type BrowserCache } from '../lib/browserCache';
+import {
+  BROWSER_VIEW_KEY, HOVER_PREFETCH_DELAY_MS, browserLocation, createBrowserRequest, directoryKey, isBrowserView,
+  type BrowserCache, type BrowserView,
+} from '../lib/browserCache';
 import {
   BROWSER_COLUMNS, DEFAULT_BROWSER_COLUMNS, indexEntries, isBrowserColumnList, nextSort, sortIndexedEntries,
   type BrowserColumnDef, type BrowserColumnKey, type FileKind, type IndexedEntry, type SortKey, type SortState,
@@ -33,20 +36,8 @@ const entryIcons: Record<FileKind, typeof File> = {
 
 const FILE_ROW_HEIGHT = 53;
 const FIRST_ENTRY_ROW_INDEX = 2;
-const BROWSER_VIEW_KEY = 'browser.viewport';
+const SCROLL_PERSIST_DEBOUNCE_MS = 250;
 type Spacer = 'before' | 'between' | 'after';
-type BrowserView = { remote: string; path: string; top: number };
-
-function isBrowserView(value: unknown): value is BrowserView {
-  if (!value || typeof value !== 'object' || !('remote' in value) || typeof value.remote !== 'string' ||
-    !value.remote || value.remote.includes('\0') || !('path' in value) || typeof value.path !== 'string' ||
-    !('top' in value) || typeof value.top !== 'number' || !Number.isFinite(value.top) || value.top < 0) return false;
-  try {
-    return remotePath(value.path, true) === value.path;
-  } catch {
-    return false;
-  }
-}
 
 function rowButtons(row: Element | null) {
   return row ? [...row.querySelectorAll<HTMLButtonElement>('button:enabled')] : [];
@@ -410,21 +401,25 @@ function BrowserSession(props: PageProps) {
   const connected = createMemo(() => props.store.snapshot()?.daemon.state === 'running');
   const nativeTransfers = () => props.store.snapshot()?.daemon.mode === 'managed';
   const target = () => props.store.browserTarget() ?? initialView;
-  const selection = createMemo(() => {
-    const name = target()?.remote;
-    return name && remotes().some((remote) => remote.name === name) ? name : remotes()[0]?.name ?? '';
-  });
-  const path = createMemo(() => target()?.remote === selection() ? target()?.path ?? '' : '');
+  const location = createMemo(() => browserLocation(target(), remotes()));
+  const selection = createMemo(() => location()?.remote ?? '');
+  const path = createMemo(() => location()?.path ?? '');
   const remote = () => remotes().find(({ name }) => name === selection());
   const key = createMemo(() => directoryKey(selection(), path()));
   const request = createMemo(() => connected() && selection() ? { remote: selection(), path: path(), key: key() } : false);
   const cache = untrack(() => props.store.browserCache);
   let savedView = initialView;
+  let scrollTimer: number | undefined;
+  let prefetchTimer: number | undefined;
   let focusFileRow: ((index: number) => void) | undefined;
   const session = untrack(() => props.store.browserSession());
   const sameSession = () => untrack(() => props.store.browserSession()) === session;
   let disposed = false;
-  onCleanup(() => { disposed = true; });
+  onCleanup(() => {
+    disposed = true;
+    cancelPrefetch();
+    flushScroll();
+  });
   const listing = createBrowserRequest({
     key: (target: { key: string; remote: string; path: string }) => target.key,
     peek: ({ remote, path }) => {
@@ -441,11 +436,17 @@ function BrowserSession(props: PageProps) {
 
   const quotaSource = createMemo(() => connected() && selection() || false);
   createEffect(() => { void listing.load(request()); });
-  createEffect(() => { void quota.load(quotaSource()); });
 
   const currentQuota = () => quota.current(quotaSource());
   const current = () => listing.current(request());
   const listingLoading = () => current()?.loading ?? false;
+  const quotaReady = createMemo<string | false>((ready) => {
+    const name = quotaSource();
+    if (!name) return false;
+    return ready === name || current()?.loading === false || untrack(() => cache.peekQuota(name)) ? name : false;
+  }, false);
+  createEffect(() => { void quota.load(quotaReady()); });
+
   const items = createMemo(() => current()?.value);
   const indexed = createMemo(() => indexEntries(items() ?? []));
   const matches = createMemo(() => {
@@ -470,13 +471,37 @@ function BrowserSession(props: PageProps) {
   const parts = createMemo(() => path().split('/').filter(Boolean));
   const savedScroll = (directory: string) =>
     savedView && directoryKey(savedView.remote, savedView.path) === directory ? savedView.top : 0;
+  function flushScroll(): void {
+    if (scrollTimer === undefined) return;
+    window.clearTimeout(scrollTimer);
+    scrollTimer = undefined;
+    writeView(BROWSER_VIEW_KEY, savedView);
+  }
   const persistScroll = (top: number) => {
     const remote = selection();
     const directory = path();
     if (savedView?.remote === remote && savedView.path === directory && savedView.top === top) return;
     savedView = { remote, path: directory, top };
-    writeView(BROWSER_VIEW_KEY, savedView);
+    window.clearTimeout(scrollTimer);
+    scrollTimer = window.setTimeout(flushScroll, SCROLL_PERSIST_DEBOUNCE_MS);
   };
+
+  function cancelPrefetch(): void {
+    window.clearTimeout(prefetchTimer);
+    prefetchTimer = undefined;
+  }
+
+  function schedulePrefetch(directory: string): void {
+    cancelPrefetch();
+    const name = selection();
+    prefetchTimer = window.setTimeout(() => {
+      prefetchTimer = undefined;
+      if (!listingLoading() && sameSession()) {
+        cache.prefetchDirectory(name, directory, () => window.api.browse(name, directory));
+      }
+    }, HOVER_PREFETCH_DELAY_MS);
+  }
+
   const go = (name: string, next: string) => {
     action.clear();
     batch(() => {
@@ -610,7 +635,9 @@ function BrowserSession(props: PageProps) {
                 <>
                   <td>
                     <Show when={entry.isDir} fallback={<span class="row">{name()}</span>}>
-                      <button type="button" class="text-button row" tabIndex={tabIndex()} onClick={() => go(selection(), entry.path)}>{name()}</button>
+                      <button type="button" class="text-button row" tabIndex={tabIndex()} onClick={() => go(selection(), entry.path)}
+                        onPointerEnter={() => schedulePrefetch(entry.path)} onPointerLeave={cancelPrefetch}
+                        onFocus={() => schedulePrefetch(entry.path)} onBlur={cancelPrefetch}>{name()}</button>
                     </Show>
                   </td>
                   <For each={activeColumns()}>{(col) => <EntryCell col={col.key} entry={entry} typeLabel={type.label} />}</For>
@@ -641,7 +668,9 @@ function BrowserSession(props: PageProps) {
           <footer class="file-footer">
             <span>{filtered().length} {filtered().length === 1 ? 'item' : 'items'}</span>
             <span>{remote()?.isCrypt ? 'Encrypted' : 'Direct remote'}</span>
-            <Show when={currentQuota()?.value} fallback={<span class="secondary" title={currentQuota()?.error}>{currentQuota()?.loading ? 'Loading quota…' : 'Storage quota unavailable'}</span>}>
+            <Show when={currentQuota()?.value} fallback={<span class="secondary" title={currentQuota()?.error}>
+              {!currentQuota() || currentQuota()?.loading ? 'Loading quota…' : 'Storage quota unavailable'}
+            </span>}>
               {(value) => <Quota value={value()} />}
             </Show>
           </footer>
