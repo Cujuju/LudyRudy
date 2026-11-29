@@ -42,8 +42,11 @@ it('reports completed and skipped uploads after a destination appears during the
   dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [first, second, resolve('third.txt')] });
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ item: null }))
+    .mockResolvedValueOnce(Response.json({ list: [] }))
     .mockResolvedValueOnce(Response.json({ item: null }))
+    .mockResolvedValueOnce(Response.json({ list: [] }))
     .mockResolvedValueOnce(Response.json({ item: null }))
+    .mockResolvedValueOnce(Response.json({ list: [] }))
     .mockResolvedValueOnce(Response.json({}))
     .mockResolvedValueOnce(Response.json({ error: 'immutable file modified' }, { status: 500 }));
   vi.stubGlobal('fetch', fetch);
@@ -53,14 +56,17 @@ it('reports completed and skipped uploads after a destination appears during the
     failure: { file: 'second.txt', message: 'The destination already exists.' },
   });
   expect(fetch.mock.calls.map(([url, request]) => [new URL(String(url)).pathname, JSON.parse(String(request?.body))])).toEqual([
-    ...['first', 'second', 'third'].map((name) => ['/operations/stat', { fs: 'drive:', remote: `docs/${name}.txt` }]),
+    ...['first', 'second', 'third'].flatMap((name) => [
+      ['/operations/stat', { fs: 'drive:', remote: `docs/${name}.txt` }],
+      ['/operations/list', { fs: 'drive:', remote: `docs/${name}.txt`, _config: { UseServerModTime: true } }],
+    ]),
     ['/operations/copyfile', {
       srcFs: dirname(first), srcRemote: basename(first), dstFs: 'drive:', dstRemote: 'docs/first.txt',
-      _config: { Immutable: true, IgnoreTimes: true },
+      _config: { Immutable: true, IgnoreTimes: true, IgnoreExisting: false, UpdateOlder: false, SizeOnly: false, Checksum: false, CompareDest: [], CopyDest: [] },
     }],
     ['/operations/copyfile', {
       srcFs: dirname(second), srcRemote: basename(second), dstFs: 'drive:', dstRemote: 'docs/second.txt',
-      _config: { Immutable: true, IgnoreTimes: true },
+      _config: { Immutable: true, IgnoreTimes: true, IgnoreExisting: false, UpdateOlder: false, SizeOnly: false, Checksum: false, CompareDest: [], CopyDest: [] },
     }],
   ]);
 });
@@ -69,10 +75,11 @@ it('preflights the entire selection before transferring any file', async () => {
   dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [resolve('first.txt'), resolve('second.txt')] });
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ item: null }))
+    .mockResolvedValueOnce(Response.json({ list: [] }))
     .mockResolvedValueOnce(Response.json({ item: { Path: 'docs/second.txt', Name: 'second.txt', Size: 12, IsDir: false } }));
   vi.stubGlobal('fetch', fetch);
   await expect(managedFiles().uploadFiles('drive', 'docs')).rejects.toThrow('The destination already exists.');
-  expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/operations/stat', '/operations/stat']);
+  expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/operations/stat', '/operations/list', '/operations/stat']);
 });
 
 it('rejects repeated basenames before requesting any remote operation', async () => {

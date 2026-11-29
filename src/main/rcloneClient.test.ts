@@ -187,6 +187,7 @@ describe('RC response schemas', () => {
   it('accepts explicit null results and unreported quota fields', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json({ item: null }))
+      .mockResolvedValueOnce(Response.json({ list: [] }))
       .mockResolvedValueOnce(Response.json({ list: null }))
       .mockResolvedValueOnce(Response.json({ transferred: null }))
       .mockResolvedValueOnce(Response.json({ used: 42, free: null })));
@@ -194,6 +195,14 @@ describe('RC response schemas', () => {
     await expect(client.list('drive', '')).resolves.toEqual([]);
     await expect(client.transferred()).resolves.toEqual([]);
     await expect(client.quota('drive')).resolves.toEqual({ total: null, used: 42, free: null, trashed: null, other: null });
+  });
+
+  it('defaults unreported case sensitivity to case-sensitive', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ Features: { CaseInsensitive: true } })));
+    await expect(client.fsFeatures('drive')).resolves.toEqual({ caseInsensitive: false });
+    await expect(client.fsFeatures('drive')).resolves.toEqual({ caseInsensitive: true });
   });
 
   it('accepts transfers whose byte progress is not available yet', async () => {

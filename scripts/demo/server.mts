@@ -289,14 +289,17 @@ export async function startDemoRclone() {
     history.push({ name, size: bytes, bytes, checked: false, started_at: timestamp, completed_at: timestamp });
   }
 
+  function noClobber(input: Record<string, unknown>): boolean {
+    const config = input._config as { NoClobber?: boolean; Immutable?: boolean; IgnoreTimes?: boolean } | undefined;
+    return config?.NoClobber === true || (config?.Immutable === true && config.IgnoreTimes === true);
+  }
+
   function transfer(input: Record<string, unknown>, move = false) {
     const source = fsPath(input.srcFs, input.srcRemote);
     const target = fsPath(input.dstFs, input.dstRemote);
     const entry = source.entries.get(source.key);
     if (!entry || entry.IsDir) throw new Error('Source file does not exist.');
-    const config = input._config as { NoClobber?: boolean; Immutable?: boolean; IgnoreTimes?: boolean } | undefined;
-    const noClobber = config?.NoClobber === true || (config?.Immutable === true && config.IgnoreTimes === true);
-    if (move && noClobber && target.entries.has(target.key)) {
+    if (move && noClobber(input) && target.entries.has(target.key)) {
       throw new DemoOperationError(target.entries.get(target.key)?.IsDir ? 'is a directory not a file' : 'immutable file modified');
     }
     if (source.entries === target.entries && source.key === target.key) return {};
@@ -310,6 +313,7 @@ export async function startDemoRclone() {
     const source = fsPath(input.srcFs);
     const target = fsPath(input.dstFs);
     const dryRun = (input._config as { DryRun?: boolean } | undefined)?.DryRun;
+    const immutableMove = mode === 'move' && noClobber(input);
     const rules = (input._filter as { ExcludeRule?: string[] } | undefined)?.ExcludeRule ?? [];
     const excluded = (name: string) => rules.some((rule) => posix.matchesGlob(name, rule) || posix.matchesGlob(posix.basename(name), rule));
     const relative = (root: string, path: string) => (!root ? path : root.endsWith('/') ? path.slice(root.length) : path.slice(root.length + 1));
@@ -317,12 +321,18 @@ export async function startDemoRclone() {
       if (dryRun || (source.entries === target.entries && source.key === target.key)) return;
       const registry = new Set<string>();
       const sourceEntries = children(source.entries, source.key);
+      if (immutableMove && target.entries.get(target.key)?.IsDir === false) throw new DemoOperationError('is a file not a directory');
       if (mode === 'move') writeEntry(target, item(target.key));
       for (const entry of sourceEntries) {
         const name = relative(source.key, entry.Path);
         if (!name || excluded(name)) continue;
         const key = posix.join(target.key, name);
         registry.add(key);
+        const existing = target.entries.get(key);
+        if (immutableMove && existing && (!entry.IsDir || !existing.IsDir)) {
+          throw new DemoOperationError(entry.IsDir ? 'is a file not a directory'
+            : existing.IsDir ? 'is a directory not a file' : 'immutable file modified');
+        }
         writeEntry({ ...target, key }, entry);
         if (mode === 'move' && !entry.IsDir) deleteEntry({ ...source, key: entry.Path }, false);
       }
@@ -432,11 +442,15 @@ export async function startDemoRclone() {
     },
     '/operations/list': ({ fs, remote, opt }) => {
       const { name, entries, key } = fsPath(fs, remote);
-      const showEncrypted = opt && typeof opt === 'object' && 'showEncrypted' in opt && opt.showEncrypted;
+      const { recurse, showEncrypted } = (opt ?? {}) as { recurse?: boolean; showEncrypted?: boolean };
       const config = remotes[name];
-      const list = children(entries, key).filter(({ Path }) => Path !== key && posix.dirname(Path) === (key || '.'));
+      const list = children(entries, key).filter(({ Path }) => Path !== key && (recurse || posix.dirname(Path) === (key || '.')));
       if (!showEncrypted || config?.type !== 'crypt') return { list };
       return { list: list.map((entry) => ({ ...entry, Encrypted: posix.basename(encryptedPath(name, entry.Path, entry.IsDir, config)) })) };
+    },
+    '/operations/fsinfo': ({ fs }) => {
+      fsPath(fs);
+      return { Features: { CaseInsensitive: false } };
     },
     '/operations/stat': ({ fs, remote }) => {
       const { entries, key } = fsPath(fs, remote);
