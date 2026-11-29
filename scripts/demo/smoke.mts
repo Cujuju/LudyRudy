@@ -395,7 +395,70 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
     const row = document.activeElement?.closest('tr[aria-rowindex="3"]');
     return row && viewport.scrollTop === row.getBoundingClientRect().height;
   })()`)) || null, abort);
-  console.log('smoke: 650,000 files reached visible aria-rowindex="650001" with a pinned row and keyboard Tab across the gap');
+
+  const midScroll = 4_000_000;
+  await page.eval(`document.querySelector(${JSON.stringify(fileList)}).scrollTop = ${midScroll}`);
+  const midRowIndex = await until('mid-list compressed row before overscan boundary', async () => page.eval<number | null>(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const view = viewport.getBoundingClientRect();
+    const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
+    const bottom = view.top + viewport.clientHeight;
+    const rows = [...viewport.querySelectorAll('tbody tr[aria-rowindex]')];
+    const lastVisible = rows.findLast((row) => {
+      const box = row.getBoundingClientRect();
+      return box.top >= top && box.bottom <= bottom;
+    });
+    const next = lastVisible?.nextElementSibling;
+    if (!lastVisible || !next?.matches('tr[aria-rowindex]') || next.getBoundingClientRect().bottom <= bottom) return null;
+    lastVisible.querySelector('button[aria-label="Delete"]').focus();
+    return Number(lastVisible.getAttribute('aria-rowindex'));
+  })()`), abort);
+  await key('Tab');
+  await until('compressed Tab keeps next overscan row inside viewport', async () => (await page.eval<boolean>(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const active = document.activeElement;
+    const row = active?.closest('tr[aria-rowindex="${midRowIndex + 1}"]');
+    if (!row || !active) return false;
+    const view = viewport.getBoundingClientRect();
+    const box = active.getBoundingClientRect();
+    const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
+    return box.top >= top && box.bottom <= view.top + viewport.clientHeight &&
+      box.left >= view.left && box.right <= view.left + viewport.clientWidth;
+  })()`)) || null, abort);
+
+  await page.eval(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    viewport.style.width = '360px';
+    viewport.scrollTop = 0;
+  })()`);
+  await until('narrow viewport with horizontal overflow at top', async () => (await page.eval<boolean>(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const button = viewport.querySelector(${JSON.stringify(firstDelete)});
+    if (!button || viewport.scrollWidth <= viewport.clientWidth) return false;
+    button.focus();
+    viewport.scrollLeft = viewport.scrollWidth;
+    viewport.scrollTop = viewport.scrollHeight;
+    return viewport.scrollLeft > 0;
+  })()`)) || null, abort);
+  await until('pinned first row with horizontal scroll at bottom', async () => (await page.eval<boolean>(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    return !!viewport.querySelector(${JSON.stringify(lastRow)}) &&
+      document.activeElement?.matches(${JSON.stringify(firstDelete)}) && viewport.scrollLeft > 0;
+  })()`)) || null, abort);
+  await key('Tab');
+  await until('Tab across spacer reveals focused control horizontally and vertically', async () => (await page.eval<boolean>(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const active = document.activeElement;
+    const row = active?.closest('tr[aria-rowindex="3"]');
+    if (!row || !active) return false;
+    const view = viewport.getBoundingClientRect();
+    const box = active.getBoundingClientRect();
+    const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
+    return box.top >= top && box.bottom <= view.top + viewport.clientHeight &&
+      box.left >= view.left && box.right <= view.left + viewport.clientWidth;
+  })()`)) || null, abort);
+  await page.eval(`document.querySelector(${JSON.stringify(fileList)}).style.width = ''`);
+  console.log('smoke: 650,000 files reached visible aria-rowindex="650001" with compressed Tab and horizontal reveal');
 
   await openPage(page, 'Transfers', abort);
   daemon.replaceTransferHistory('replacement-history.zip');

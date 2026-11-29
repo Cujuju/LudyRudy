@@ -48,9 +48,13 @@ function isBrowserView(value: unknown): value is BrowserView {
   }
 }
 
+function rowButtons(row: Element | null) {
+  return row ? [...row.querySelectorAll<HTMLButtonElement>('button:enabled')] : [];
+}
+
 function rowEdgeButton(row: Element | null, last: boolean) {
-  const buttons = row?.querySelectorAll<HTMLButtonElement>('button:enabled');
-  return buttons?.[last ? buttons.length - 1 : 0];
+  const buttons = rowButtons(row);
+  return buttons[last ? buttons.length - 1 : 0];
 }
 
 function FileTable(props: {
@@ -172,6 +176,32 @@ function FileTable(props: {
     return { rows, offsets };
   });
 
+  function isElementOutside(element: Element | null, horizontal = false): boolean {
+    if (!element || element.classList.contains('virtual-spacer')) return true;
+    const view = viewport.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    const vertical = box.top < view.top + headerHeight() || box.bottom > view.top + viewport.clientHeight;
+    if (!horizontal) return vertical;
+    return vertical || box.left < view.left || box.right > view.left + viewport.clientWidth;
+  }
+
+  function revealHorizontally(target: HTMLElement): void {
+    const view = viewport.getBoundingClientRect();
+    const box = target.getBoundingClientRect();
+    const right = view.left + viewport.clientWidth;
+    if (box.left < view.left) viewport.scrollLeft = Math.max(0, viewport.scrollLeft - (view.left - box.left));
+    else if (box.right > right) viewport.scrollLeft += box.right - right;
+  }
+
+  function focusControl(target: HTMLElement | null): void {
+    if (!target) {
+      viewport.focus({ preventScroll: true });
+      return;
+    }
+    revealHorizontally(target);
+    target.focus({ preventScroll: true });
+  }
+
   function revealRow(index: number) {
     viewport.scrollTop = virtualScroll().rowScrollTop(index, viewport.scrollTop);
     trackScroll();
@@ -179,22 +209,37 @@ function FileTable(props: {
   }
 
   function focusRow(index: number) {
-    const row = index < 0 ? null : revealRow(index);
-    (rowEdgeButton(row, false) ?? viewport).focus({ preventScroll: true });
+    focusControl(index < 0 ? null : rowEdgeButton(revealRow(index), false) ?? null);
   }
 
-  function tabAcrossGap(event: KeyboardEvent & { currentTarget: HTMLTableRowElement }, rowIndex: number) {
+  function tabRowBoundary(event: KeyboardEvent & { currentTarget: HTMLTableRowElement }, rowIndex: number) {
     if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
     const row = event.currentTarget;
     const backwards = event.shiftKey;
-    const sibling = backwards ? row.previousElementSibling : row.nextElementSibling;
-    if (!sibling?.classList.contains('virtual-spacer') || event.target !== rowEdgeButton(row, !backwards)) return;
+    const buttons = rowButtons(row);
+    const activeIndex = event.target instanceof HTMLButtonElement ? buttons.indexOf(event.target) : -1;
+    if (activeIndex < 0) return;
 
-    const adjacent = rowIndex - FIRST_ENTRY_ROW_INDEX + (backwards ? -1 : 1);
+    const current = rowIndex - FIRST_ENTRY_ROW_INDEX;
+    const nextInRow = activeIndex + (backwards ? -1 : 1);
+    if (nextInRow >= 0 && nextInRow < buttons.length) {
+      if (!isElementOutside(row) && !isElementOutside(buttons[nextInRow]!, true)) return;
+      const target = rowButtons(revealRow(current))[nextInRow];
+      if (!target) return;
+      event.preventDefault();
+      focusControl(target);
+      return;
+    }
+
+    const adjacent = current + (backwards ? -1 : 1);
+    if (adjacent < 0 || adjacent >= props.entries.length) return;
+    const sibling = backwards ? row.previousElementSibling : row.nextElementSibling;
+    const existingTarget = sibling?.classList.contains('virtual-spacer') ? null : rowEdgeButton(sibling, backwards) ?? null;
+    if (!isElementOutside(sibling) && !isElementOutside(existingTarget, true)) return;
     const target = rowEdgeButton(revealRow(adjacent), backwards);
     if (!target) return;
     event.preventDefault();
-    target.focus({ preventScroll: true });
+    focusControl(target);
   }
 
   return (
@@ -222,7 +267,7 @@ function FileTable(props: {
             </tr>
           ) : (
             <tr data-entry={row.entry.path} aria-rowindex={visible().offsets.get(row)}
-              onKeyDown={(event) => tabAcrossGap(event, visible().offsets.get(row)!)}
+              onKeyDown={(event) => tabRowBoundary(event, visible().offsets.get(row)!)}
               onFocusIn={() => setFocused(row.entry)} onFocusOut={(event) => {
                 if (updatingRows || props.dialogEntry === row.entry) return;
                 if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
@@ -482,14 +527,19 @@ function BrowserSession(props: PageProps) {
     const { remote: name } = directory;
     const { path: target, isDir } = entry;
     const matchesDeleted = (item: RemoteEntry) => item.path === target && item.isDir === isDir;
-    const index = filtered().findIndex(({ entry }) => matchesDeleted(entry));
+    const exactIndex = filtered().findIndex(({ entry: row }) => row === entry);
+    const index = exactIndex >= 0 ? exactIndex : filtered().findIndex(({ entry: row }) => matchesDeleted(row));
     await (isDir ? window.api.purge(name, target) : window.api.deleteFile(name, target));
     if (!sameSession()) return;
     if (entry.isDir) cache.invalidatePrefix(name, target);
     cache.invalidateDirectory(name, parentRemotePath(target));
     cache.invalidateQuota(name);
     if (!disposed && key() === directory.key) {
-      listing.updatePreview(directory, (items) => items.filter((item) => !matchesDeleted(item)));
+      listing.updatePreview(directory, (items) => {
+        const exact = items.indexOf(entry);
+        const removeIndex = exact >= 0 ? exact : items.findIndex(matchesDeleted);
+        return removeIndex < 0 ? items : items.toSpliced(removeIndex, 1);
+      });
       await refresh(true);
     }
     if (disposed || !sameSession()) return;
