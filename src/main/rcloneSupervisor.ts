@@ -2,11 +2,11 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, open } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { AppSnapshot } from '@shared/ipc';
 import { LOG_CAPACITY, type LogLine } from '@shared/types';
+import { acquireConfigLease, type ConfigLease } from './configLock';
 import { streamDaemonLogs } from './daemonLog';
 import { argument, profileFile, resolveRclone } from './paths';
 import { localVersion, mountBackend } from './prereqs';
@@ -292,22 +292,31 @@ export function openDaemon(hooks: Hooks = {}) {
     return rc;
   }
 
-  function launch(path: string, args: string[], env: NodeJS.ProcessEnv, secrets: readonly string[] = []): ManagedProcess {
+  function launch(path: string, args: string[], env: NodeJS.ProcessEnv, lease: ConfigLease, secrets: readonly string[]): ManagedProcess {
     const child = spawn(path, args, { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const process: ManagedProcess = { child, finished: false, ready: false, closed: Promise.resolve() };
     process.closed = new Promise((resolve) => {
-      child.on('error', () => {
-        append({ ts: new Date().toISOString(), level: 'error', source: 'app', message: 'Could not run the rclone process.' });
-      });
-      child.once('close', () => {
+      const finish = () => {
+        if (process.finished) return;
         process.finished = true;
         resolve();
-        if (managed !== process) return;
-        managed = undefined;
-        rc = undefined;
-        const started = snapshot.daemon.state !== 'starting';
-        disconnected('error', started ? 'The managed rclone process exited unexpectedly.' : 'The managed rclone process exited during startup.');
-        if (started) hooks.crashed?.();
+        try {
+          if (managed !== process) return;
+          managed = undefined;
+          rc = undefined;
+          const started = snapshot.daemon.state !== 'starting';
+          disconnected('error', started ? 'The managed rclone process exited unexpectedly.' : 'The managed rclone process exited during startup.');
+          if (started) hooks.crashed?.();
+        } finally {
+          try {
+            lease.release();
+          } catch { /* A later acquisition can retry lock removal. */ }
+        }
+      };
+      child.once('close', finish);
+      child.on('error', () => {
+        if (child.pid === undefined) finish();
+        append({ ts: new Date().toISOString(), level: 'error', source: 'app', message: 'Could not run the rclone process.' });
       });
     });
     streamDaemonLogs(child.stdout, append, secrets);
@@ -357,6 +366,7 @@ export function openDaemon(hooks: Hooks = {}) {
     status({ state: 'starting', mode: endpoint === undefined ? 'managed' : 'attached', ...binary, error: null,
       hostPlatform: endpoint === undefined ? process.platform : null,
       configEncrypted: null, configPath: config.configPath || null });
+    let pendingLease: ConfigLease | undefined;
     try {
       if (endpoint !== undefined) {
         const auth = attachedAuthFromEnvironment ?? argument('--rclone-auth');
@@ -371,8 +381,10 @@ export function openDaemon(hooks: Hooks = {}) {
       if (!binary.binaryPath) {
         throw new Error(config.binaryPath ? 'The custom rclone executable is unavailable.' : 'The rclone executable could not be found.');
       }
-      const { cacheDir, configPath } = managedPaths(config);
-      await Promise.all([mkdir(dirname(configPath), { recursive: true }), mkdir(cacheDir, { recursive: true })]);
+      const { cacheDir, configPath: configuredPath } = managedPaths(config);
+      const lease = pendingLease = acquireConfigLease(configuredPath, 'daemon');
+      const { configPath } = lease;
+      await mkdir(cacheDir, { recursive: true });
       const encrypted = await configEncrypted(configPath);
       status({ configPath, configEncrypted: encrypted });
       const password = encrypted ? await readConfigPassword(configPath) : null;
@@ -384,8 +396,10 @@ export function openDaemon(hooks: Hooks = {}) {
       const client = new RcloneClient(`http://${address}`, `${user}:${pass}`);
       const secrets = [user, pass, ...(password ? [password] : [])];
       const child = launch(binary.binaryPath, ['rcd', '--rc-addr', address, '--config', configPath,
-        '--cache-dir', cacheDir, '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false'], env, secrets);
+        '--cache-dir', cacheDir, '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false'], env, lease, secrets);
       managed = child;
+      pendingLease = undefined;
+      lease.setChildPid(child.child.pid ?? null);
       status({ endpoint: client.endpoint });
       const deadline = Date.now() + START_TIMEOUT_MS;
       while (!child.finished && Date.now() < deadline) {
@@ -407,6 +421,8 @@ export function openDaemon(hooks: Hooks = {}) {
       await stop();
       disconnected('error', errorMessage(error));
       throw error;
+    } finally {
+      pendingLease?.release();
     }
   }
 
@@ -491,9 +507,11 @@ export function openDaemon(hooks: Hooks = {}) {
         await action();
         const { configPath } = managedPaths();
         status({ configPath, configEncrypted: await configEncrypted(configPath) });
-      } finally {
-        if (running) await start();
+      } catch (error) {
+        if (running) await start().catch(() => { /* Preserve the action failure when restart also fails. */ });
+        throw error;
       }
+      if (running) await start();
     }),
   };
 }
