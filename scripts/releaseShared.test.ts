@@ -102,9 +102,11 @@ it('keeps Chromium sandboxing in the AppImage desktop entry', async () => {
 
 it('restores missing origin/HEAD for clean CI siblings and still rejects dirty or stale siblings', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'ludyrudy-release-'));
-  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(root, 'gitconfig') };
-  writeFileSync(env.GIT_CONFIG_GLOBAL, '');
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const gitconfig = path.join(root, 'gitconfig');
+  writeFileSync(gitconfig, '');
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  vi.stubEnv('GIT_CONFIG_GLOBAL', gitconfig);
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
   const desktop = path.join(root, 'ludyrudy');
   mkdirSync(desktop);
   try {
@@ -126,5 +128,8 @@ it('restores missing origin/HEAD for clean CI siblings and still rejects dirty o
     git(toolkit, 'checkout', '--', 'tracked');
     git(toolkit, 'commit', '-qm', 'fix: unpushed', '--allow-empty');
     expect(() => assertReleaseSiblings(desktop)).toThrow('not clean');
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
 }, GIT_TEST_TIMEOUT_MS);
