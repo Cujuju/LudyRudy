@@ -61,6 +61,11 @@ describe('remote names and catalog', () => {
     expect(() => requireRemoteName(name, false)).toThrow('Invalid rclone remote name');
   });
 
+  it('rejects single-letter names on Windows', () => {
+    expect(() => requireRemoteName('a', true)).toThrow('Invalid rclone remote name');
+    expect(() => requireRemoteName('a', false)).not.toThrow();
+  });
+
   it('accepts valid Unicode names and generates random secrets by bit size', () => {
     expect(() => requireRemoteName('Résumés 2026-a', false)).not.toThrow();
     expect(generateSecret(128)).toMatch(/^[0-9a-f]{32}$/);
@@ -249,15 +254,17 @@ describe('crypt service', () => {
   });
 
   it('rejects unknown targets, self-targets, and existing cycles', async () => {
-    const { service, fetch } = fixture({ a: { type: 'crypt', remote: 'b:' }, b: { type: 'crypt', remote: 'a:' } });
+    const { service, fetch } = fixture({ outer: { type: 'crypt', remote: 'inner:' }, inner: { type: 'crypt', remote: 'outer:' } });
     await expect(service.createCryptRemote(crypt('missing'))).rejects.toThrow('Unknown crypt target');
     await expect(service.createCryptRemote(crypt('vault'))).rejects.toThrow('Circular crypt');
-    await expect(service.createCryptRemote(crypt('a'))).rejects.toThrow('Circular crypt');
+    await expect(service.createCryptRemote(crypt('outer'))).rejects.toThrow('Circular crypt');
     expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/config/create'))).toBe(false);
   });
 
   it('rejects an update that introduces a cycle through another crypt remote', async () => {
-    const { service } = fixture({ a: { type: 'crypt', remote: 'b:' }, b: { type: 'crypt', remote: 'drive:' }, drive: { type: 'drive' } });
-    await expect(service.updateRemote({ name: 'b', type: 'crypt', parameters: { remote: 'a:' } })).rejects.toThrow('Circular crypt');
+    const { service } = fixture({
+      outer: { type: 'crypt', remote: 'inner:' }, inner: { type: 'crypt', remote: 'drive:' }, drive: { type: 'drive' },
+    });
+    await expect(service.updateRemote({ name: 'inner', type: 'crypt', parameters: { remote: 'outer:' } })).rejects.toThrow('Circular crypt');
   });
 });
