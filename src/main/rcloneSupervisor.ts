@@ -23,6 +23,8 @@ const LOOPBACK = '127.0.0.1';
 const RC_CREDENTIAL_BYTES = 32;
 const START_TIMEOUT_MS = 8_000;
 const START_RETRY_MS = 100;
+// rclone waits 1.5 seconds after acknowledging core/quit before it exits.
+const QUIT_TIMEOUT_MS = 3_500;
 const EXIT_TIMEOUT_MS = 1_500;
 const ENCRYPTED_CONFIG_MARKER = 'RCLONE_ENCRYPT_V0:';
 const CONFIG_HEADER_BYTES = 256;
@@ -76,9 +78,9 @@ interface ManagedProcess {
   closed: Promise<void>;
 }
 
-function waitForExit(process: ManagedProcess): Promise<void> {
+function waitForExit(process: ManagedProcess, timeoutMs: number): Promise<void> {
   const timeout = new AbortController();
-  return Promise.race([process.closed, delay(EXIT_TIMEOUT_MS, undefined, { signal: timeout.signal })])
+  return Promise.race([process.closed, delay(timeoutMs, undefined, { signal: timeout.signal })])
     .finally(() => timeout.abort());
 }
 
@@ -326,15 +328,15 @@ export function openDaemon(hooks: Hooks = {}) {
         append({ ts: new Date().toISOString(), level: 'warn', source: 'app', message: errorMessage(error) });
       });
       await client.call('core/quit').catch(() => { /* The process can close the HTTP connection while quitting. */ });
-      await waitForExit(process);
+      await waitForExit(process, QUIT_TIMEOUT_MS);
     }
     if (!process.finished) {
       process.child.kill('SIGTERM');
-      await waitForExit(process);
+      await waitForExit(process, EXIT_TIMEOUT_MS);
     }
     if (!process.finished) {
       process.child.kill('SIGKILL');
-      await waitForExit(process);
+      await waitForExit(process, EXIT_TIMEOUT_MS);
     }
     if (!process.finished) {
       managed = process;

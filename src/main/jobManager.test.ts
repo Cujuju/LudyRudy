@@ -17,7 +17,10 @@ function fixture(initial: SyncJob[] = [draft], platform: string | null = 'linux'
       case '/sync/copy': return Response.json({ jobid: 16, executeId: 'daemon' });
       case '/job/list': return Response.json({ executeId: status.executeId, jobids: listedJobs });
       case '/job/status': return Response.json(status);
-      case '/job/stop': status.finished = true; return Response.json({});
+      case '/job/stop':
+        status.finished = true;
+        status.error = 'context canceled';
+        return Response.json({});
       default: return Response.json({}, { status: 404 });
     }
   });
@@ -102,7 +105,31 @@ describe('JobManager', () => {
     await manager.stopJob(16);
     expect(new URL(String(fetch.mock.lastCall?.[0])).pathname).toBe('/job/stop');
     await manager.poll();
-    expect(manager.runs()[0]?.state).toBe('stopped');
+    expect(manager.runs()[0]).toMatchObject({ state: 'stopped', error: null });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('preserves a job failure that races with a stop request', async () => {
+    const { manager, status, notify } = fixture();
+    const { rcloneJobId } = await manager.runJob(draft.id);
+    await manager.stopJob(rcloneJobId);
+    status.error = 'directory not found';
+    await manager.poll();
+    expect(manager.runs()[0]).toMatchObject({
+      rcloneJobId, state: 'failed', error: 'The directory was not found. Check the remote path.',
+    });
+    expect(notify).toHaveBeenCalledExactlyOnceWith('jobFailed', 'Job failed', draft.name);
+  });
+
+  it('records an unknown outcome when rclone reports success after a stop request', async () => {
+    const { manager, status, notify } = fixture();
+    const { rcloneJobId } = await manager.runJob(draft.id);
+    await manager.stopJob(rcloneJobId);
+    status.success = true;
+    await manager.poll();
+    expect(manager.runs()).toEqual([expect.objectContaining({
+      rcloneJobId, state: 'unknown', error: 'Stop was requested, but rclone reported success. Check the destination.',
+    })]);
     expect(notify).not.toHaveBeenCalled();
   });
 
