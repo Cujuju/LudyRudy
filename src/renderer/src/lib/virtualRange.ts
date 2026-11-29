@@ -74,5 +74,14 @@ export function createVirtualScroll(count: number, viewportHeight: number, rowHe
     return reveal < logicalTop ? Math.floor(next) : Math.min(physicalMax, Math.ceil(next));
   }
 
-  return { toLogical, toPhysical, layout, rowScrollTop };
+  /** Rows fully inside the viewport, or the top partial row when none fit. `last` is inclusive; empty when count is 0. */
+  function visibleRows(top: number): { first: number; last: number } {
+    if (!count) return { first: 0, last: -1 };
+    const logicalTop = toLogical(clamp(top, 0, physicalMax));
+    const first = Math.min(count - 1, Math.ceil(logicalTop / rowHeight));
+    const last = Math.min(count - 1, Math.floor((logicalTop + viewport) / rowHeight) - 1);
+    return last < first ? { first: Math.floor(logicalTop / rowHeight), last: Math.floor(logicalTop / rowHeight) } : { first, last };
+  }
+
+  return { toLogical, toPhysical, layout, rowScrollTop, visibleRows };
 }

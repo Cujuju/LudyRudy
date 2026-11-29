@@ -42,6 +42,14 @@ describe('uncompressed virtual scroll', () => {
     expect(scroll.rowScrollTop(99, top)).toBe(96 * rowHeight);
     expect(scroll.rowScrollTop(51, top)).toBe(top);
   });
+
+  it('lists only fully visible rows, falling back to the top partial row', () => {
+    expect(scroll.visibleRows(525)).toEqual({ first: 11, last: 13 });
+    expect(scroll.visibleRows(500)).toEqual({ first: 10, last: 13 });
+    expect(scroll.visibleRows(1e9)).toEqual({ first: 96, last: 99 });
+    expect(createVirtualScroll(count, 30, rowHeight).visibleRows(525)).toEqual({ first: 10, last: 10 });
+    expect(createVirtualScroll(0, viewportHeight, rowHeight).visibleRows(0)).toEqual({ first: 0, last: -1 });
+  });
 });
 
 describe('compressed virtual scroll', () => {
@@ -95,6 +103,17 @@ describe('compressed virtual scroll', () => {
     expect(top + viewportHeight).toBeGreaterThanOrEqual((above + 1) * rowHeight);
     expect(bottom).toBeGreaterThanOrEqual((below + 1) * rowHeight);
     expect(bottom - viewportHeight).toBeLessThanOrEqual(below * rowHeight);
+  });
+
+  it('lists fully visible rows from the logical position across the interior', () => {
+    for (const top of [0, edge + 1, middle + 17, physicalMax - edge + 1, physicalMax]) {
+      const logicalTop = scroll.toLogical(top);
+      const { first, last } = scroll.visibleRows(top);
+      expect(first * rowHeight).toBeGreaterThanOrEqual(logicalTop);
+      expect((last + 1) * rowHeight).toBeLessThanOrEqual(logicalTop + viewportHeight);
+      expect((first - 1) * rowHeight).toBeLessThan(logicalTop);
+      expect((last + 2) * rowHeight).toBeGreaterThan(logicalTop + viewportHeight);
+    }
   });
 
   it('keeps the visible window aligned and the body height fixed with a pin on either side', () => {

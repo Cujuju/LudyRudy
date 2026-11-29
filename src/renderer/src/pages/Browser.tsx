@@ -63,7 +63,7 @@ function FileTable(props: {
   ref: (focusRow: (index: number) => void) => void;
   savedScroll: (key: string) => number;
   onSaveScroll: (top: number) => void;
-  renderCells: (row: IndexedEntry) => JSX.Element;
+  renderCells: (row: IndexedEntry, tabIndex: () => number) => JSX.Element;
 }) {
   const [scrollTop, setScrollTop] = createSignal(0);
   const [viewportHeight, setViewportHeight] = createSignal(0);
@@ -176,6 +176,15 @@ function FileTable(props: {
     return { rows, offsets };
   });
 
+  // Native Tab into a hidden row scrolls physical pixels, which the compressed mapping turns into a jump.
+  // Only fully visible rows join the Tab order; tabRowBoundary reveals the rest.
+  const visibleRows = createMemo(() => virtualScroll().visibleRows(scrollTop()));
+  function rowTabIndex(row: IndexedEntry): number {
+    const index = visible().offsets.get(row)! - FIRST_ENTRY_ROW_INDEX;
+    const { first, last } = visibleRows();
+    return index >= first && index <= last ? 0 : -1;
+  }
+
   function isElementOutside(element: Element | null, horizontal = false): boolean {
     if (!element || element.classList.contains('virtual-spacer')) return true;
     const view = viewport.getBoundingClientRect();
@@ -274,7 +283,7 @@ function FileTable(props: {
                   setFocused((entry) => entry === row.entry ? undefined : entry);
                 }
               }}>
-              {props.renderCells(row)}
+              {props.renderCells(row, () => rowTabIndex(row))}
             </tr>
           )}</For>
         </tbody>
@@ -526,7 +535,8 @@ function BrowserSession(props: PageProps) {
     if (!directory) return;
     const { remote: name } = directory;
     const { path: target, isDir } = entry;
-    const matchesDeleted = (item: RemoteEntry) => item.path === target && item.isDir === isDir;
+    // A refresh may replace entry objects; the backend ID still tells same-name duplicates apart.
+    const matchesDeleted = (item: RemoteEntry) => item.path === target && item.isDir === isDir && item.id === entry.id;
     const exactIndex = filtered().findIndex(({ entry: row }) => row === entry);
     const index = exactIndex >= 0 ? exactIndex : filtered().findIndex(({ entry: row }) => matchesDeleted(row));
     await (isDir ? window.api.purge(name, target) : window.api.deleteFile(name, target));
@@ -597,30 +607,30 @@ function BrowserSession(props: PageProps) {
             directory={key()} query={filter()} ready={items() !== undefined} cache={cache}
             dialogEntry={edit()?.entry ?? deleting()} savedScroll={savedScroll} onSaveScroll={persistScroll}
             ref={(focus) => { focusFileRow = focus; }}
-            renderCells={({ entry, type }) => {
+            renderCells={({ entry, type }, tabIndex) => {
               const name = () => <><Dynamic component={entryIcons[type.kind]} size={16} class="entry-icon"
                 data-kind={type.kind} aria-hidden="true" /><span class="entry-name" title={entry.name}>{entry.name}</span></>;
               return (
                 <>
                   <td>
                     <Show when={entry.isDir} fallback={<span class="row">{name()}</span>}>
-                      <button type="button" class="text-button row" onClick={() => go(selection(), entry.path)}>{name()}</button>
+                      <button type="button" class="text-button row" tabIndex={tabIndex()} onClick={() => go(selection(), entry.path)}>{name()}</button>
                     </Show>
                   </td>
                   <For each={activeColumns()}>{(col) => <EntryCell col={col.key} entry={entry} typeLabel={type.label} />}</For>
                   <td><div class="actions">
                     <Show when={!entry.isDir}>
-                      <button type="button" class="icon-button" aria-label="Download"
+                      <button type="button" class="icon-button" aria-label="Download" tabIndex={tabIndex()}
                         disabled={!nativeTransfers() || action.pending()}
                         title={nativeTransfers() ? 'Download' : 'File downloads require the managed daemon.'}
                         onClick={() => void action.run(() => untrack(() => window.api.downloadFile(selection(), entry.path, entry.name)))}>
                         <Download size={15} aria-hidden="true" />
                       </button>
                     </Show>
-                    <button type="button" class="icon-button" aria-label="Rename or move" title="Rename or move" onClick={() => rename(entry)}>
+                    <button type="button" class="icon-button" aria-label="Rename or move" tabIndex={tabIndex()} title="Rename or move" onClick={() => rename(entry)}>
                       <Pencil size={15} aria-hidden="true" />
                     </button>
-                    <button type="button" class="icon-button danger-text" aria-label="Delete" title="Delete" onClick={(event) => {
+                    <button type="button" class="icon-button danger-text" aria-label="Delete" tabIndex={tabIndex()} title="Delete" onClick={(event) => {
                       event.currentTarget.focus({ preventScroll: true });
                       setDeleting(entry);
                     }}><Trash2 size={15} aria-hidden="true" /></button>

@@ -428,6 +428,22 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
 
   await page.eval(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
+    viewport.scrollTop = ${midScroll};
+    [...viewport.querySelectorAll('thead button')].at(-1).focus();
+  })()`);
+  await key('Tab');
+  await until('Tab from the sticky header lands on a visible row', async () => (await page.eval<boolean>(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const active = document.activeElement;
+    if (!active?.closest('tbody tr[aria-rowindex]')) return false;
+    const view = viewport.getBoundingClientRect();
+    const box = active.getBoundingClientRect();
+    const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
+    return box.top >= top && box.bottom <= view.top + viewport.clientHeight;
+  })()`)) || null, abort);
+
+  await page.eval(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
     viewport.style.width = '360px';
     viewport.scrollTop = 0;
   })()`);

@@ -7,6 +7,12 @@ import { startDemoRclone } from './server.mts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const DEFAULT_THEME = 'tonal';
+// Chromium stops rendering occluded windows, which stalls scroll events and animation frames under automation.
+const AUTOMATION_SWITCHES = [
+  '--disable-features=CalculateNativeWinOcclusion',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+];
 
 export async function launchDemo({ theme = DEFAULT_THEME, debuggingPort }: { theme?: string; debuggingPort?: number } = {}) {
   const profile = await mkdtemp(join(ROOT, 'out', 'demo-'));
@@ -28,7 +34,7 @@ export async function launchDemo({ theme = DEFAULT_THEME, debuggingPort }: { the
     const electron = createRequire(import.meta.url)('electron') as string;
     const args = [ROOT, `--user-data-dir=${profile}`, `--rclone-endpoint=${endpoint}`];
     if (process.platform === 'darwin') args.push('--use-mock-keychain');
-    if (debuggingPort) args.push(`--remote-debugging-port=${debuggingPort}`);
+    if (debuggingPort) args.push(`--remote-debugging-port=${debuggingPort}`, ...AUTOMATION_SWITCHES);
     const child = spawn(electron, args, { cwd: ROOT, env, stdio: 'inherit' });
     let failure: string | undefined;
     const exited = new Promise<void>((resolveExit) => {
