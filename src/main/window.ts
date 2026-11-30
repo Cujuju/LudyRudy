@@ -55,10 +55,14 @@ export function rendererPreferences(): Electron.WebPreferences {
 }
 
 export function loadRendererPage(win: BrowserWindow, page: 'index.html' | 'notice.html'): void {
+  const serverUrl = !app.isPackaged && process.env.ELECTRON_RENDERER_URL;
+  const devPage = serverUrl ? new URL(page, serverUrl).href : undefined;
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (event) => event.preventDefault());
-  const url = !app.isPackaged && process.env.ELECTRON_RENDERER_URL;
-  const loading = url ? win.loadURL(new URL(page, url).href) : win.loadFile(join(import.meta.dirname, '../renderer', page));
+  // Vite requests a renderer-initiated reload when the module graph changes.
+  win.webContents.on('will-navigate', (event) => {
+    if (event.url !== devPage) event.preventDefault();
+  });
+  const loading = devPage ? win.loadURL(devPage) : win.loadFile(join(import.meta.dirname, '../renderer', page));
   void loading.catch((error: unknown) => {
     if (!quitting && !win.isDestroyed()) console.error(`[window] Could not load ${page}:`, error);
   });
