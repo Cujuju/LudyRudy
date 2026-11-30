@@ -137,6 +137,8 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
     }
   };
   const escape = () => key('Escape');
+  // Input.dispatchKeyEvent modifier bit for Shift.
+  const CDP_SHIFT_MODIFIER = 8;
 
   await openPage(page, 'Dashboard', abort);
   const sidebarExpanded = (value: boolean) => until('sidebar toggle', async () => (await page.eval<boolean>(
@@ -436,6 +438,28 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
     const viewport = document.querySelector(${JSON.stringify(fileList)});
     const active = document.activeElement;
     if (!active?.closest('tbody tr[aria-rowindex]')) return false;
+    const view = viewport.getBoundingClientRect();
+    const box = active.getBoundingClientRect();
+    const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
+    return box.top >= top && box.bottom <= view.top + viewport.clientHeight;
+  })()`)) || null, abort);
+
+  // Spacer rounding at this offset leaves the row above the first tabbable row exactly on the boundary.
+  const boundaryScroll = 4_000_099;
+  await page.eval(`document.querySelector(${JSON.stringify(fileList)}).scrollTop = ${boundaryScroll}`);
+  const firstTabbable = await until('first tabbable row at the rounding boundary', async () => page.eval<number | null>(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const button = viewport.querySelector('tbody button[tabindex="0"]:enabled');
+    const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
+    if (!button || button.getBoundingClientRect().top < top) return null;
+    button.focus();
+    return document.activeElement === button ? Number(button.closest('tr').getAttribute('aria-rowindex')) : null;
+  })()`), abort);
+  await key('Tab', CDP_SHIFT_MODIFIER);
+  await until('Shift+Tab from the first tabbable row reaches the row above, visible', async () => (await page.eval<boolean>(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const active = document.activeElement;
+    if (!active?.closest('tr[aria-rowindex="${firstTabbable - 1}"]')) return false;
     const view = viewport.getBoundingClientRect();
     const box = active.getBoundingClientRect();
     const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;

@@ -176,22 +176,18 @@ function FileTable(props: {
     return { rows, offsets };
   });
 
-  // Native Tab into a hidden row scrolls physical pixels, which the compressed mapping turns into a jump.
-  // Only fully visible rows join the Tab order; tabRowBoundary reveals the rest.
+  // Native Tab into a hidden row scrolls physical pixels, which compression turns into a jump.
+  // Tab order and tabRowBoundary share this rule: only fully visible rows are tabbable.
   const visibleRows = createMemo(() => virtualScroll().visibleRows(scrollTop()));
-  function rowTabIndex(row: IndexedEntry): number {
-    const index = visible().offsets.get(row)! - FIRST_ENTRY_ROW_INDEX;
+  function isRowTabbable(index: number): boolean {
     const { first, last } = visibleRows();
-    return index >= first && index <= last ? 0 : -1;
+    return index >= first && index <= last;
   }
 
-  function isElementOutside(element: Element | null, horizontal = false): boolean {
-    if (!element || element.classList.contains('virtual-spacer')) return true;
+  function isHorizontallyOutside(element: Element): boolean {
     const view = viewport.getBoundingClientRect();
     const box = element.getBoundingClientRect();
-    const vertical = box.top < view.top + headerHeight() || box.bottom > view.top + viewport.clientHeight;
-    if (!horizontal) return vertical;
-    return vertical || box.left < view.left || box.right > view.left + viewport.clientWidth;
+    return box.left < view.left || box.right > view.left + viewport.clientWidth;
   }
 
   function revealHorizontally(target: HTMLElement): void {
@@ -232,7 +228,7 @@ function FileTable(props: {
     const current = rowIndex - FIRST_ENTRY_ROW_INDEX;
     const nextInRow = activeIndex + (backwards ? -1 : 1);
     if (nextInRow >= 0 && nextInRow < buttons.length) {
-      if (!isElementOutside(row) && !isElementOutside(buttons[nextInRow]!, true)) return;
+      if (isRowTabbable(current) && !isHorizontallyOutside(buttons[nextInRow]!)) return;
       const target = rowButtons(revealRow(current))[nextInRow];
       if (!target) return;
       event.preventDefault();
@@ -243,8 +239,8 @@ function FileTable(props: {
     const adjacent = current + (backwards ? -1 : 1);
     if (adjacent < 0 || adjacent >= props.entries.length) return;
     const sibling = backwards ? row.previousElementSibling : row.nextElementSibling;
-    const existingTarget = sibling?.classList.contains('virtual-spacer') ? null : rowEdgeButton(sibling, backwards) ?? null;
-    if (!isElementOutside(sibling) && !isElementOutside(existingTarget, true)) return;
+    const existingTarget = sibling?.classList.contains('virtual-spacer') ? undefined : rowEdgeButton(sibling, backwards);
+    if (existingTarget && isRowTabbable(adjacent) && !isHorizontallyOutside(existingTarget)) return;
     const target = rowEdgeButton(revealRow(adjacent), backwards);
     if (!target) return;
     event.preventDefault();
@@ -283,7 +279,7 @@ function FileTable(props: {
                   setFocused((entry) => entry === row.entry ? undefined : entry);
                 }
               }}>
-              {props.renderCells(row, () => rowTabIndex(row))}
+              {props.renderCells(row, () => isRowTabbable(visible().offsets.get(row)! - FIRST_ENTRY_ROW_INDEX) ? 0 : -1)}
             </tr>
           )}</For>
         </tbody>
