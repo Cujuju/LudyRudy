@@ -237,9 +237,8 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
     const items = [...catalog.querySelectorAll('[role=group] .provider-catalog-item strong')].map((el) => el.textContent.trim());
     return items.length >= 13 && items.every((label, i) => i === 0 || items[i - 1].localeCompare(label, undefined, { sensitivity: 'base' }) <= 0);
   })()`)) || null, abort);
-  const shiftModifier = 8;
   for (let tab = 0; tab < 2; tab += 1) {
-    await key('Tab', shiftModifier);
+    await key('Tab', CDP_SHIFT_MODIFIER);
     if (await page.eval<boolean>(`document.activeElement?.closest('dialog') !== document.querySelector('.modal-dialog')`)) {
       throw new Error('Reverse Tab moved focus outside the provider catalog.');
     }
@@ -428,13 +427,24 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
       box.left >= view.left && box.right <= view.left + viewport.clientWidth;
   })()`)) || null, abort);
 
-  // Native Tab steps: report where focus went when a probe times out.
+  // Native Tab steps: trace focus, scroll and key events, and report them when a probe times out.
+  const traceFocus = () => page.eval(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const describe = (el) => [el?.tagName, el?.getAttribute?.('aria-label'), el?.closest?.('tr')?.getAttribute('aria-rowindex'), el?.tabIndex].join('|');
+    const trace = window.__focusTrace = [];
+    window.__stopFocusTrace?.();
+    const record = (event) => trace.push([event.type, Math.round(performance.now()), viewport.scrollTop,
+      describe(event.target), event.key ?? '', describe(document.activeElement)].join(' '));
+    const events = ['keydown', 'keyup', 'focusin', 'focusout', 'scroll'];
+    for (const type of events) document.addEventListener(type, record, true);
+    window.__stopFocusTrace = () => events.forEach((type) => document.removeEventListener(type, record, true));
+  })()`);
   const withFocusSnapshot = async <T,>(step: Promise<T>): Promise<T> => step.catch(async (error: unknown) => {
     const snapshot = await page.eval<string>(`(() => {
       const viewport = document.querySelector(${JSON.stringify(fileList)});
       const active = document.activeElement;
       const rect = (el) => el && (({ top, bottom, left, right }) => ({ top, bottom, left, right }))(el.getBoundingClientRect());
-      return JSON.stringify({ scrollTop: viewport.scrollTop, view: rect(viewport), clientHeight: viewport.clientHeight,
+      return JSON.stringify({ trace: window.__focusTrace, scrollTop: viewport.scrollTop, view: rect(viewport), clientHeight: viewport.clientHeight,
         headerBottom: viewport.querySelector('thead th').getBoundingClientRect().bottom,
         active: { tag: active?.tagName, label: active?.getAttribute('aria-label') ?? active?.textContent?.slice(0, 40),
           row: active?.closest('tr')?.getAttribute('aria-rowindex'), tabIndex: active?.tabIndex, rect: rect(active) },
@@ -454,6 +464,7 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
     header.focus();
     return document.activeElement === header;
   })()`)) || null, abort);
+  await traceFocus();
   await key('Tab');
   await withFocusSnapshot(until('Tab from the sticky header lands on a visible row', async () => (await page.eval<boolean>(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
@@ -476,6 +487,7 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
     button.focus();
     return document.activeElement === button ? Number(button.closest('tr').getAttribute('aria-rowindex')) : null;
   })()`), abort);
+  await traceFocus();
   await key('Tab', CDP_SHIFT_MODIFIER);
   await withFocusSnapshot(until('Shift+Tab from the first tabbable row reaches the row above, visible', async () => (await page.eval<boolean>(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
