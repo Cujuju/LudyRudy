@@ -163,12 +163,13 @@ export async function verifyLargeBrowserListing(
   await page.eval(`document.querySelector(${JSON.stringify(fileList)}).scrollTop = ${midScroll}`);
   await until('header focused with tabbable rows rendered for the new offset', async () => (await page.eval<boolean>(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
-    const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
-    const button = viewport.querySelector('tbody button[tabindex="0"]:enabled');
-    if (!button || button.getBoundingClientRect().top < top) return false;
     const header = [...viewport.querySelectorAll('thead button')].at(-1);
-    header.focus();
-    return document.activeElement === header;
+    header.focus({ preventScroll: true });
+    const box = viewport.querySelector('tbody button[tabindex="0"]:enabled')?.getBoundingClientRect();
+    const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
+    const bottom = viewport.getBoundingClientRect().top + viewport.clientHeight;
+    return document.activeElement === header && viewport.scrollTop === ${midScroll} &&
+      !!box && box.top >= top && box.bottom <= bottom;
   })()`)) || null, abort);
   await traceFocus();
   await key('Tab');
