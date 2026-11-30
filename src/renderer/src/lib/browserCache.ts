@@ -80,7 +80,13 @@ export function createBrowserRequest<Target, Value>(request: BrowserRequest<Targ
     return target !== false && value?.key === request.key(target) ? value : undefined;
   }
 
-  return { load, current };
+  function updatePreview(target: Target, update: (value: Value) => Value): void {
+    if (disposed || !active()) return;
+    const shown = untrack(() => current(target));
+    if (shown?.value !== undefined) setState({ ...shown, value: update(shown.value) });
+  }
+
+  return { load, current, updatePreview };
 }
 
 export interface BrowserCacheOptions {

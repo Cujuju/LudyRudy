@@ -20,7 +20,7 @@ import {
 } from '../lib/fileTypes';
 import { formatBytes, formatTime } from '../lib/format';
 import { readView, writeView } from '../lib/persisted';
-import { rowScrollTop, virtualRanges } from '../lib/virtualRange';
+import { createVirtualScroll } from '../lib/virtualRange';
 import type { PageProps } from '../store';
 
 type Edit = { label: string; initial: string; entry?: RemoteEntry; submit: (path: string) => Promise<void> };
@@ -48,9 +48,13 @@ function isBrowserView(value: unknown): value is BrowserView {
   }
 }
 
+function rowButtons(row: Element | null) {
+  return row ? [...row.querySelectorAll<HTMLButtonElement>('button:enabled')] : [];
+}
+
 function rowEdgeButton(row: Element | null, last: boolean) {
-  const buttons = row?.querySelectorAll<HTMLButtonElement>('button:enabled');
-  return buttons?.[last ? buttons.length - 1 : 0];
+  const buttons = rowButtons(row);
+  return buttons[last ? buttons.length - 1 : 0];
 }
 
 function FileTable(props: {
@@ -59,16 +63,18 @@ function FileTable(props: {
   ref: (focusRow: (index: number) => void) => void;
   savedScroll: (key: string) => number;
   onSaveScroll: (top: number) => void;
-  renderCells: (row: IndexedEntry) => JSX.Element;
+  renderCells: (row: IndexedEntry, tabIndex: () => number) => JSX.Element;
 }) {
   const [scrollTop, setScrollTop] = createSignal(0);
   const [viewportHeight, setViewportHeight] = createSignal(0);
   const [headerHeight, setHeaderHeight] = createSignal(0);
   const [focused, setFocused] = createSignal<RemoteEntry>();
+  const rowCount = createMemo(() => props.entries.length);
+  const virtualScroll = createMemo(() => createVirtualScroll(rowCount(), viewportHeight(), FILE_ROW_HEIGHT));
   let viewport!: HTMLDivElement;
   let header!: HTMLTableSectionElement;
   let restoreDirectoryScroll = true;
-  let clippedScroll: { target: number; applied: number } | undefined;
+  let restoredScroll: { logical: number; physical: number } | undefined;
   let updatingRows = false;
 
   function saveScroll(top: number): void {
@@ -80,11 +86,20 @@ function FileTable(props: {
   }
 
   function applyRestoredScroll(top: number): void {
-    viewport.scrollTop = top;
-    const applied = viewport.scrollTop;
-    clippedScroll = applied < top ? { target: top, applied } : undefined;
-    setScrollTop(applied);
-    saveScroll(applied);
+    const scroll = virtualScroll();
+    const physical = scroll.toPhysical(top);
+    viewport.scrollTop = physical;
+    restoredScroll = { logical: top, physical: viewport.scrollTop };
+    preserveFocus(() => setScrollTop(viewport.scrollTop));
+    saveScroll(scroll.toLogical(physical));
+  }
+
+  function trackScroll(): void {
+    const top = viewport.scrollTop;
+    if (top === restoredScroll?.physical) return;
+    restoredScroll = undefined;
+    preserveFocus(() => setScrollTop(top));
+    saveScroll(virtualScroll().toLogical(top));
   }
 
   function preserveFocus(update: () => void) {
@@ -106,11 +121,6 @@ function FileTable(props: {
       const height = header.getBoundingClientRect().height;
       setHeaderHeight(height);
       setViewportHeight(viewport.clientHeight - height);
-      if (clippedScroll && viewport.scrollTop === clippedScroll.applied) {
-        applyRestoredScroll(clippedScroll.target);
-      } else {
-        setScrollTop(viewport.scrollTop);
-      }
     }));
     const resize = new ResizeObserver(measure);
     resize.observe(viewport);
@@ -119,13 +129,18 @@ function FileTable(props: {
     onCleanup(() => resize.disconnect());
   });
 
-  createEffect(on([() => props.directory, () => props.query, () => props.ready], ([key, query, ready], previous) => {
+  createEffect(on([() => props.directory, () => props.query, () => props.ready, virtualScroll], ([key, query, ready, scroll], previous) => {
     if (key !== previous?.[0]) {
       setFocused(undefined);
       restoreDirectoryScroll = true;
     } else if (query !== previous[1]) {
       restoreDirectoryScroll = false;
-    } else if (previous[2] || !ready) return;
+    } else if (previous[2] || !ready) {
+      if (previous[3] !== scroll) {
+        applyRestoredScroll(restoredScroll?.logical ?? previous[3].toLogical(scrollTop()));
+      }
+      return;
+    }
     const top = ready && !query && restoreDirectoryScroll
       ? props.cache.restoreScroll(key, props.savedScroll(key)) : 0;
     applyRestoredScroll(top);
@@ -137,15 +152,15 @@ function FileTable(props: {
   });
   const visible = createMemo(() => {
     const entries = props.entries;
-    const ranges = virtualRanges(entries.length, scrollTop(), viewportHeight(), FILE_ROW_HEIGHT, pinnedIndex());
+    const { ranges, after } = virtualScroll().layout(scrollTop(), pinnedIndex());
     const rows: (IndexedEntry | Spacer)[] = [];
     const offsets = new Map<IndexedEntry | Spacer, number>();
     let previousEnd = 0;
-    for (const { start, end } of ranges) {
+    for (const { start, end, before } of ranges) {
       if (start > previousEnd) {
         const spacer = previousEnd ? 'between' : 'before';
         rows.push(spacer);
-        offsets.set(spacer, (start - previousEnd) * FILE_ROW_HEIGHT);
+        offsets.set(spacer, before);
       }
       for (let index = start; index < end; index++) {
         const row = entries[index]!;
@@ -156,45 +171,86 @@ function FileTable(props: {
     }
     if (previousEnd < entries.length) {
       rows.push('after');
-      offsets.set('after', (entries.length - previousEnd) * FILE_ROW_HEIGHT);
+      offsets.set('after', after);
     }
     return { rows, offsets };
   });
 
+  // Native Tab into a hidden row scrolls physical pixels, which compression turns into a jump.
+  // Tab order and tabRowBoundary share this rule: only fully visible rows are tabbable.
+  const visibleRows = createMemo(() => virtualScroll().visibleRows(scrollTop()));
+  function isRowTabbable(index: number): boolean {
+    const { first, last } = visibleRows();
+    return index >= first && index <= last;
+  }
+
+  function isHorizontallyOutside(element: Element): boolean {
+    const view = viewport.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    return box.left < view.left || box.right > view.left + viewport.clientWidth;
+  }
+
+  function revealHorizontally(target: HTMLElement): void {
+    const view = viewport.getBoundingClientRect();
+    const box = target.getBoundingClientRect();
+    const right = view.left + viewport.clientWidth;
+    if (box.left < view.left) viewport.scrollLeft = Math.max(0, viewport.scrollLeft - (view.left - box.left));
+    else if (box.right > right) viewport.scrollLeft += box.right - right;
+  }
+
+  function focusControl(target: HTMLElement | null): void {
+    if (!target) {
+      viewport.focus({ preventScroll: true });
+      return;
+    }
+    revealHorizontally(target);
+    target.focus({ preventScroll: true });
+  }
+
   function revealRow(index: number) {
-    viewport.scrollTop = rowScrollTop(index, viewport.scrollTop, viewportHeight(), FILE_ROW_HEIGHT);
-    preserveFocus(() => setScrollTop(viewport.scrollTop));
+    viewport.scrollTop = virtualScroll().rowScrollTop(index, viewport.scrollTop);
+    trackScroll();
     return viewport.querySelector(`tr[aria-rowindex="${index + FIRST_ENTRY_ROW_INDEX}"]`);
   }
 
   function focusRow(index: number) {
-    const row = index < 0 ? null : revealRow(index);
-    (rowEdgeButton(row, false) ?? viewport).focus({ preventScroll: true });
+    focusControl(index < 0 ? null : rowEdgeButton(revealRow(index), false) ?? null);
   }
 
-  function tabAcrossGap(event: KeyboardEvent & { currentTarget: HTMLTableRowElement }, rowIndex: number) {
+  function tabRowBoundary(event: KeyboardEvent & { currentTarget: HTMLTableRowElement }, rowIndex: number) {
     if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
     const row = event.currentTarget;
     const backwards = event.shiftKey;
-    const sibling = backwards ? row.previousElementSibling : row.nextElementSibling;
-    if (!sibling?.classList.contains('virtual-spacer') || event.target !== rowEdgeButton(row, !backwards)) return;
+    const buttons = rowButtons(row);
+    const activeIndex = event.target instanceof HTMLButtonElement ? buttons.indexOf(event.target) : -1;
+    if (activeIndex < 0) return;
 
-    const adjacent = rowIndex - FIRST_ENTRY_ROW_INDEX + (backwards ? -1 : 1);
+    const current = rowIndex - FIRST_ENTRY_ROW_INDEX;
+    const nextInRow = activeIndex + (backwards ? -1 : 1);
+    if (nextInRow >= 0 && nextInRow < buttons.length) {
+      if (isRowTabbable(current) && !isHorizontallyOutside(buttons[nextInRow]!)) return;
+      const target = rowButtons(revealRow(current))[nextInRow];
+      if (!target) return;
+      event.preventDefault();
+      focusControl(target);
+      return;
+    }
+
+    const adjacent = current + (backwards ? -1 : 1);
+    if (adjacent < 0 || adjacent >= props.entries.length) return;
+    const sibling = backwards ? row.previousElementSibling : row.nextElementSibling;
+    const existingTarget = sibling?.classList.contains('virtual-spacer') ? undefined : rowEdgeButton(sibling, backwards);
+    if (existingTarget && isRowTabbable(adjacent) && !isHorizontallyOutside(existingTarget)) return;
     const target = rowEdgeButton(revealRow(adjacent), backwards);
     if (!target) return;
     event.preventDefault();
-    target.focus();
+    focusControl(target);
   }
 
   return (
     <div class="table-scroll" ref={viewport} tabIndex={0} role="region" aria-label="File list"
       style={{ '--file-row-height': `${FILE_ROW_HEIGHT}px`, 'scroll-padding-top': `${headerHeight()}px` }}
-      onScroll={() => {
-        const top = viewport.scrollTop;
-        if (clippedScroll && top !== clippedScroll.applied) clippedScroll = undefined;
-        preserveFocus(() => setScrollTop(top));
-        saveScroll(top);
-      }}>
+      onScroll={trackScroll}>
       <table class="file-table" aria-label="Remote files" aria-rowcount={props.entries.length + 1}
         style={{ '--file-metadata-count': props.columns.length }}>
         <colgroup>
@@ -216,14 +272,14 @@ function FileTable(props: {
             </tr>
           ) : (
             <tr data-entry={row.entry.path} aria-rowindex={visible().offsets.get(row)}
-              onKeyDown={(event) => tabAcrossGap(event, visible().offsets.get(row)!)}
+              onKeyDown={(event) => tabRowBoundary(event, visible().offsets.get(row)!)}
               onFocusIn={() => setFocused(row.entry)} onFocusOut={(event) => {
                 if (updatingRows || props.dialogEntry === row.entry) return;
                 if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
                   setFocused((entry) => entry === row.entry ? undefined : entry);
                 }
               }}>
-              {props.renderCells(row)}
+              {props.renderCells(row, () => isRowTabbable(visible().offsets.get(row)! - FIRST_ENTRY_ROW_INDEX) ? 0 : -1)}
             </tr>
           )}</For>
         </tbody>
@@ -471,19 +527,30 @@ function BrowserSession(props: PageProps) {
   }
 
   async function remove(entry: RemoteEntry) {
-    const name = selection();
-    const directory = key();
-    const target = entry.path;
-    const index = filtered().findIndex(({ entry }) => entry.path === target);
-    await (entry.isDir ? window.api.purge(name, target) : window.api.deleteFile(name, target));
+    const directory = request();
+    if (!directory) return;
+    const { remote: name } = directory;
+    const { path: target, isDir } = entry;
+    // A refresh may replace entry objects; the backend ID still tells same-name duplicates apart.
+    const matchesDeleted = (item: RemoteEntry) => item.path === target && item.isDir === isDir && item.id === entry.id;
+    const exactIndex = filtered().findIndex(({ entry: row }) => row === entry);
+    const index = exactIndex >= 0 ? exactIndex : filtered().findIndex(({ entry: row }) => matchesDeleted(row));
+    await (isDir ? window.api.purge(name, target) : window.api.deleteFile(name, target));
     if (!sameSession()) return;
     if (entry.isDir) cache.invalidatePrefix(name, target);
     cache.invalidateDirectory(name, parentRemotePath(target));
     cache.invalidateQuota(name);
-    await refresh(true);
+    if (!disposed && key() === directory.key) {
+      listing.updatePreview(directory, (items) => {
+        const exact = items.indexOf(entry);
+        const removeIndex = exact >= 0 ? exact : items.findIndex(matchesDeleted);
+        return removeIndex < 0 ? items : items.toSpliced(removeIndex, 1);
+      });
+      await refresh(true);
+    }
     if (disposed || !sameSession()) return;
     setDeleting(undefined);
-    if (key() === directory) focusFileRow?.(Math.min(index, filtered().length - 1));
+    if (key() === directory.key) focusFileRow?.(Math.min(index, filtered().length - 1));
   }
 
   return (
@@ -536,30 +603,30 @@ function BrowserSession(props: PageProps) {
             directory={key()} query={filter()} ready={items() !== undefined} cache={cache}
             dialogEntry={edit()?.entry ?? deleting()} savedScroll={savedScroll} onSaveScroll={persistScroll}
             ref={(focus) => { focusFileRow = focus; }}
-            renderCells={({ entry, type }) => {
+            renderCells={({ entry, type }, tabIndex) => {
               const name = () => <><Dynamic component={entryIcons[type.kind]} size={16} class="entry-icon"
                 data-kind={type.kind} aria-hidden="true" /><span class="entry-name" title={entry.name}>{entry.name}</span></>;
               return (
                 <>
                   <td>
                     <Show when={entry.isDir} fallback={<span class="row">{name()}</span>}>
-                      <button type="button" class="text-button row" onClick={() => go(selection(), entry.path)}>{name()}</button>
+                      <button type="button" class="text-button row" tabIndex={tabIndex()} onClick={() => go(selection(), entry.path)}>{name()}</button>
                     </Show>
                   </td>
                   <For each={activeColumns()}>{(col) => <EntryCell col={col.key} entry={entry} typeLabel={type.label} />}</For>
                   <td><div class="actions">
                     <Show when={!entry.isDir}>
-                      <button type="button" class="icon-button" aria-label="Download"
+                      <button type="button" class="icon-button" aria-label="Download" tabIndex={tabIndex()}
                         disabled={!nativeTransfers() || action.pending()}
                         title={nativeTransfers() ? 'Download' : 'File downloads require the managed daemon.'}
                         onClick={() => void action.run(() => untrack(() => window.api.downloadFile(selection(), entry.path, entry.name)))}>
                         <Download size={15} aria-hidden="true" />
                       </button>
                     </Show>
-                    <button type="button" class="icon-button" aria-label="Rename or move" title="Rename or move" onClick={() => rename(entry)}>
+                    <button type="button" class="icon-button" aria-label="Rename or move" tabIndex={tabIndex()} title="Rename or move" onClick={() => rename(entry)}>
                       <Pencil size={15} aria-hidden="true" />
                     </button>
-                    <button type="button" class="icon-button danger-text" aria-label="Delete" title="Delete" onClick={(event) => {
+                    <button type="button" class="icon-button danger-text" aria-label="Delete" tabIndex={tabIndex()} title="Delete" onClick={(event) => {
                       event.currentTarget.focus({ preventScroll: true });
                       setDeleting(entry);
                     }}><Trash2 size={15} aria-hidden="true" /></button>

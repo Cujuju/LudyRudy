@@ -170,6 +170,8 @@ export async function startDemoRclone() {
   };
   const history = [demoCompleted];
   let malformedHistory = false;
+  let failedListingPath: string | undefined;
+  let largeListing: { path: string; count: number } | undefined;
   let closing: Promise<void> | undefined;
 
   function asString(value: unknown): string {
@@ -443,6 +445,16 @@ export async function startDemoRclone() {
     '/operations/list': ({ fs, remote, opt }) => {
       const { name, entries, key } = fsPath(fs, remote);
       const { recurse, showEncrypted } = (opt ?? {}) as { recurse?: boolean; showEncrypted?: boolean };
+      if (name === 'gdrive' && key === failedListingPath) {
+        failedListingPath = undefined;
+        throw new DemoOperationError('Listing unavailable.');
+      }
+      if (name === 'gdrive' && largeListing && key === largeListing.path) {
+        const { count } = largeListing;
+        const digits = String(count).length;
+        return { list: Array.from({ length: count }, (_, index) =>
+          item(`${key}/file-${String(index + 1).padStart(digits, '0')}.txt`, 'text/plain', 1)) };
+      }
       const config = remotes[name];
       const list = children(entries, key).filter(({ Path }) => Path !== key && (recurse || posix.dirname(Path) === (key || '.')));
       if (!showEncrypted || config?.type !== 'crypt') return { list };
@@ -527,6 +539,11 @@ export async function startDemoRclone() {
       remotes.gdrive = { ...remotes.gdrive, root_folder_id: 'new-root' };
       const entry = item('Documents/new-root-file.txt', 'text/plain');
       listings.get('gdrive')?.set(entry.Path, entry);
+    },
+    failNextBrowserListing(path: string) { failedListingPath = path; },
+    setLargeBrowserListing(path: string, count: number) {
+      listings.get('gdrive')?.set(path, item(path));
+      largeListing = { path, count };
     },
     replaceTransferHistory(name: string) { demoCompleted.name = name; malformedHistory = true; },
   };
