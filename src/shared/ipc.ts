@@ -1,7 +1,7 @@
 import type { BuildInfo } from './buildInfo';
 import type { AppSettings } from './settings';
 import type { HourCycle } from './timeFormat';
-import type { ActiveMount, AuthSession, CompletedTransfer, CryptDraft, DaemonStatus, MountProfile, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, SyncJob, SyncJobRun, LogLine, PrereqStatus, RemoteEntry, RemoteQuota, RemoteSummary, TransferStats, UpdateStatus } from './types';
+import type { ActiveMount, AuthSession, CompletedTransfer, CryptDraft, DaemonScope, DaemonStatus, MountProfile, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, SyncJob, SyncJobRun, LogLine, PrereqStatus, RemoteEntry, RemoteQuota, RemoteSummary, TransferStats, UpdateStatus } from './types';
 
 export const NOTICE_OVERLAY_ARG = '--ludyrudy-notice-overlay';
 
@@ -60,33 +60,34 @@ export interface DesktopApi {
   openAuth(sessionId: string): Promise<void>;
   cancelAuth(sessionId: string): Promise<void>;
   listMountProfiles(): Promise<MountProfile[]>;
-  saveMountProfile(draft: Omit<MountProfile, 'id' | 'vfsCacheMode'> & Partial<Pick<MountProfile, 'id' | 'vfsCacheMode'>>): Promise<MountProfile>;
+  saveMountProfile(scope: DaemonScope | null, draft: Omit<MountProfile, 'id' | 'configId' | 'vfsCacheMode'> & Partial<Pick<MountProfile, 'id' | 'vfsCacheMode'>>): Promise<MountProfile>;
+  bindProfile(scope: DaemonScope, kind: 'mount' | 'job', id: string): Promise<void>;
   deleteMountProfile(id: string): Promise<void>;
-  mountProfile(id: string): Promise<string>;
-  unmount(mountId: string): Promise<void>;
-  unmountAll(): Promise<void>;
+  mountProfile(scope: DaemonScope, id: string): Promise<string>;
+  unmount(scope: DaemonScope, mountId: string): Promise<void>;
+  unmountAll(scope: DaemonScope): Promise<void>;
   revealMount(mountId: string): Promise<void>;
   mountTypes(): Promise<string[]>;
   listVfs(): Promise<string[]>;
   vfsStats(remote: string, path?: string): Promise<{ inUse: number; files: number; dirs: number }>;
-  vfsRefresh(remote: string, path?: string, dir?: string, recursive?: boolean): Promise<void>;
-  vfsForget(remote: string, path?: string, dir?: string): Promise<void>;
+  vfsRefresh(scope: DaemonScope, remote: string, path?: string, dir?: string, recursive?: boolean): Promise<void>;
+  vfsForget(scope: DaemonScope, remote: string, path?: string, dir?: string): Promise<void>;
   listJobs(): Promise<SyncJob[]>;
-  saveJob(draft: Omit<SyncJob, 'id'> & { id?: string }): Promise<SyncJob>;
+  saveJob(scope: DaemonScope | null, draft: Omit<SyncJob, 'id' | 'configId'> & { id?: string }): Promise<SyncJob>;
   deleteJob(id: string): Promise<void>;
-  runJob(id: string, options?: { dryRun?: boolean }): Promise<SyncJobRun>;
-  stopJob(rcloneJobId: number): Promise<void>;
+  runJob(scope: DaemonScope, id: string, options?: { dryRun?: boolean }): Promise<SyncJobRun>;
+  stopJob(scope: DaemonScope, runId: string): Promise<void>;
   stat(remote: string, path: string): Promise<RemoteEntry | null>;
-  mkdir(remote: string, path: string): Promise<void>;
-  deleteFile(remote: string, path: string): Promise<void>;
-  purge(remote: string, path: string): Promise<void>;
-  copyFile(srcRemote: string, srcPath: string, dstRemote: string, dstPath: string): Promise<void>;
-  moveFile(srcRemote: string, srcPath: string, dstRemote: string, dstPath: string): Promise<void>;
-  moveDirectory(remote: string, source: string, destination: string): Promise<void>;
+  mkdir(scope: DaemonScope, remote: string, path: string): Promise<void>;
+  deleteFile(scope: DaemonScope, remote: string, path: string): Promise<void>;
+  purge(scope: DaemonScope, remote: string, path: string): Promise<void>;
+  copyFile(scope: DaemonScope, srcRemote: string, srcPath: string, dstRemote: string, dstPath: string): Promise<void>;
+  moveFile(scope: DaemonScope, srcRemote: string, srcPath: string, dstRemote: string, dstPath: string): Promise<void>;
+  moveDirectory(scope: DaemonScope, remote: string, source: string, destination: string): Promise<void>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
   pickRcloneBinary(): Promise<string | null>;
-  uploadFiles(remote: string, remoteDir: string): Promise<UploadResult>;
-  downloadFile(remote: string, remotePath: string, suggestedName?: string): Promise<boolean>;
+  uploadFiles(scope: DaemonScope, remote: string, remoteDir: string): Promise<UploadResult>;
+  downloadFile(scope: DaemonScope, remote: string, remotePath: string, suggestedName?: string): Promise<boolean>;
   openExternal(url: string): Promise<void>;
   openPath(kind: 'config' | 'cache' | 'data'): Promise<void>;
   browse(remote: string, path: string): Promise<RemoteEntry[]>;
@@ -122,7 +123,7 @@ export const INVOKE = {
   setConfigPassword: 'config:set-password', hasConfigPassword: 'config:has-password',
   startAuth: 'auth:start', authStatus: 'auth:status', openAuth: 'auth:open', cancelAuth: 'auth:cancel',
   listMountProfiles: 'mount:profiles', saveMountProfile: 'mount:save', deleteMountProfile: 'mount:delete',
-  mountProfile: 'mount:mount', unmount: 'mount:unmount', unmountAll: 'mount:unmount-all', revealMount: 'mount:reveal',
+  bindProfile: 'profile:bind', mountProfile: 'mount:mount', unmount: 'mount:unmount', unmountAll: 'mount:unmount-all', revealMount: 'mount:reveal',
   mountTypes: 'mount:types', listVfs: 'vfs:list', vfsStats: 'vfs:stats', vfsRefresh: 'vfs:refresh', vfsForget: 'vfs:forget',
   listJobs: 'job:list', saveJob: 'job:save', deleteJob: 'job:delete', runJob: 'job:run', stopJob: 'job:stop',
   stat: 'file:stat', mkdir: 'file:mkdir', deleteFile: 'file:delete', purge: 'file:purge',

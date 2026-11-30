@@ -18,8 +18,9 @@ describe('RcloneSupervisor', () => {
     await vi.advanceTimersByTimeAsync(minute);
     stop();
     const methods = fetch.mock.calls.map(([url]) => new URL(String(url)).pathname);
-    expect(methods).toHaveLength(44);
+    expect(methods).toHaveLength(48);
     expect(methods.filter((method) => method === '/config/dump')).toHaveLength(2);
+    expect(methods.filter((method) => method === '/job/list')).toHaveLength(4);
     expect(methods.filter((method) => method === '/core/bwlimit')).toHaveLength(2);
     expect(methods.filter((method) => method === '/core/stats')).toHaveLength(30);
     expect(samples).toEqual([]);
@@ -80,7 +81,7 @@ describe('RcloneSupervisor', () => {
     });
     const finishedAt = '2026-01-01T00:00:01Z';
     let job: AppSnapshot['jobRuns'][number] = {
-      jobId: 'backup', rcloneJobId: 1, state: 'running', error: null, dryRun: false,
+      runId: 'backup-run', jobId: 'backup', rcloneJobId: 1, state: 'running', error: null, dryRun: false,
       startedAt: '2026-01-01T00:00:00Z', finishedAt: null,
     };
     const pollJobs = vi.fn(async () => {
@@ -131,16 +132,16 @@ describe('RcloneSupervisor', () => {
     await vi.advanceTimersByTimeAsync(TELEMETRY_POLL_INTERVAL_MS);
     expect(fetch).not.toHaveBeenCalled();
 
-    let releaseVersion!: (response: Response) => void;
-    const pending = new Promise<Response>((resolve) => { releaseVersion = resolve; });
+    let releaseSession!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { releaseSession = resolve; });
     fetch.mockReturnValueOnce(pending);
     const start = daemon.start();
     await vi.advanceTimersByTimeAsync(TELEMETRY_POLL_INTERVAL_MS);
     expect(daemon.current().daemon.state).toBe('starting');
-    expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/core/version']);
+    expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/job/list']);
     expect(pollJobs).not.toHaveBeenCalled();
     expect(samples).toEqual([]);
-    releaseVersion(Response.json({ version: 'v1.76.0' }));
+    releaseSession(Response.json({ jobids: [], executeId: 'fixture-session' }));
     await start;
     stop();
   });

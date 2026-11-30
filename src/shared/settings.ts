@@ -40,6 +40,7 @@ const items = (raw: unknown) => Array.isArray(raw) ? raw.map(record) : [];
 function normalizeMounts(raw: unknown): MountProfile[] {
   return items(raw).filter((item) => string(item.id) && string(item.remote) && string(item.mountPoint)).map((item) => ({
     id: string(item.id), name: string(item.name), remote: string(item.remote), remotePath: string(item.remotePath),
+    configId: typeof item.configId === 'string' ? item.configId : null,
     mountPoint: string(item.mountPoint), autoMount: bool(item.autoMount),
     vfsCacheMode: VFS_CACHE_MODES.find((mode) => mode === item.vfsCacheMode) ?? 'off',
     vfsCacheMaxSize: string(item.vfsCacheMaxSize), vfsCacheMaxAge: string(item.vfsCacheMaxAge),
@@ -53,6 +54,7 @@ function normalizeMounts(raw: unknown): MountProfile[] {
 function normalizeJobs(raw: unknown): SyncJob[] {
   return items(raw).filter((item) => string(item.id) && string(item.source) && string(item.destination)).map((item) => ({
     id: string(item.id), name: string(item.name), mode: item.mode === 'sync' ? 'sync' : 'copy',
+    configId: typeof item.configId === 'string' ? item.configId : null,
     source: string(item.source), destination: string(item.destination), excludes: strings(item.excludes),
     dryRunDefault: bool(item.dryRunDefault, true), enabled: bool(item.enabled),
   }));

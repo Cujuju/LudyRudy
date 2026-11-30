@@ -18,16 +18,19 @@ export async function launchDemo({ theme = DEFAULT_THEME, debuggingPort }: { the
   const profile = await mkdtemp(join(ROOT, 'out', 'demo-'));
   let daemon: Awaited<ReturnType<typeof startDemoRclone>> | undefined;
   try {
+    const server = await startDemoRclone();
+    daemon = server;
+    const { endpoint, auth, configPath } = server;
+    const configId = `attached:${JSON.stringify([new URL(endpoint).href, configPath])}`;
     await mkdir(profile, { recursive: true });
     await Promise.all([
       writeFile(join(profile, 'settings.json'), JSON.stringify({
-        general: { theme }, notifications: { daemonErrors: false }, mounts: DEMO_MOUNTS, jobs: DEMO_JOBS,
+        general: { theme }, notifications: { daemonErrors: false },
+        mounts: DEMO_MOUNTS.map((profile) => ({ configId, ...profile })),
+        jobs: DEMO_JOBS.map((job) => ({ ...job, configId })),
       })),
       writeFile(join(profile, 'window-state.json'), JSON.stringify(DEMO_WINDOW)),
     ]);
-    const server = await startDemoRclone();
-    daemon = server;
-    const { endpoint, auth } = server;
     const env: NodeJS.ProcessEnv = { ...process.env, LUDYRUDY_RCLONE_AUTH: auth };
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.ELECTRON_RENDERER_URL;

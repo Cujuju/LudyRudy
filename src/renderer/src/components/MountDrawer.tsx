@@ -7,10 +7,11 @@ import { defaultProfileMountType, mountTypeAvailable, NFS_MOUNT } from '@shared/
 import { useNativePicker } from '../lib/actions';
 import { remoteOptions } from '../lib/remotes';
 import { daemonHostLabel } from '../lib/platform';
+import { getDaemonScope } from '../store';
 import { ProviderIcon } from './ProviderIcon';
 import { Drawer, Feedback, FormActions, Select, Segmented, Toggle } from './ui';
 
-type MountDraft = Parameters<typeof window.api.saveMountProfile>[0];
+type MountDraft = Parameters<typeof window.api.saveMountProfile>[1];
 const OPTION_GROUP_NAMES = { mount: 'Mount', vfs: 'VFS' };
 const TRISTATE_VALUES = ['true', 'false'] as const;
 const CUSTOM_PRESET = 'custom';
@@ -117,6 +118,7 @@ export function MountDrawer(props: {
   profile?: MountProfile; remote?: string; remotes: RemoteSummary[]; cache: MountProfile['vfsCacheMode']; daemon?: DaemonStatus;
   backendAvailable: boolean; close: () => void;
 }) {
+  const scope = untrack(() => getDaemonScope(props.daemon));
   const [draft, setDraft] = createStore(untrack(() => {
     const initial = props.profile ?? mountDraft(props.remote ?? '', props.remote ?? props.remotes[0]?.name ?? '', props.cache);
     return { ...initial, mountOpts: { ...initial.mountOpts }, vfsOpts: { ...initial.vfsOpts } };
@@ -127,7 +129,7 @@ export function MountDrawer(props: {
   const selectedRemote = () => props.remotes.find(({ name }) => name === draft.remote);
   const platform = () => props.daemon?.hostPlatform;
   const selectedMountType = () => draft.mountType ?? (props.profile ? undefined : defaultProfileMountType(props.daemon, props.backendAvailable));
-  const cannotSave = () => !draft.remote || !platform() || (!props.profile && props.daemon?.mountTypes != null
+  const cannotSave = () => (!draft.id && !scope) || !draft.remote || !platform() || (!props.profile && props.daemon?.mountTypes != null
     && !mountTypeAvailable(props.daemon, props.backendAvailable, selectedMountType()));
   const remotes = createMemo(() => {
     const options = remoteOptions(props.remotes);
@@ -152,8 +154,11 @@ export function MountDrawer(props: {
 
   async function save() {
     if (cannotSave()) return;
-    if (await action.run(() => untrack(() => window.api.saveMountProfile({ ...unwrap(draft), name: draft.name.trim(), mountType: selectedMountType(),
-      extraFlags: flags().split('\n').map((flag) => flag.trim()).filter(Boolean) })))) props.close();
+    if (await action.run(() => untrack(() => {
+      const { configId: _, ...payload } = unwrap(draft) as MountDraft & Partial<Pick<MountProfile, 'configId'>>;
+      return window.api.saveMountProfile(scope, { ...payload, name: draft.name.trim(), mountType: selectedMountType(),
+        extraFlags: flags().split('\n').map((flag) => flag.trim()).filter(Boolean) });
+    }))) props.close();
   }
 
   function changeOption(option: MountOption, value: MountOptionValue | undefined) {

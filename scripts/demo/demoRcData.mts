@@ -6,6 +6,7 @@ export type DemoRcMethods = Record<string, (input: Record<string, unknown>) => o
 export const KIB = 1024;
 export const MIB = KIB ** 2;
 export const GIB = KIB ** 3;
+export const DEMO_CONFIG_PATH = '/demo/rclone.conf';
 export const DEMO_TIMESTAMP = '2026-11-20T18:45:00Z';
 export const JOURNAL = { name: 'journal.txt', encrypted: 'encrypted-journal' };
 export const RELEASE_MOUNTS: Partial<Record<string, string[]>> = {

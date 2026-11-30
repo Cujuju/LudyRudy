@@ -11,6 +11,8 @@ export type UpdateStatus =
   | { state: 'ready'; version: string; nightly: boolean }
   | { state: 'error'; message: string };
 
+export interface DaemonScope { sessionId: string; configId: string | null }
+
 export interface DaemonStatus {
   state: 'stopped' | 'starting' | 'running' | 'error';
   endpoint: string | null;
@@ -19,6 +21,8 @@ export interface DaemonStatus {
   binaryPath: string | null;
   binarySource: 'override' | 'bundled' | 'path' | 'missing';
   configPath: string | null;
+  configId: string | null;
+  sessionId: string | null;
   configEncrypted: boolean | null;
   attached: boolean;
   mode: 'attached' | 'managed';
@@ -86,6 +90,7 @@ export const VFS_CACHE_MODES = ['off', 'minimal', 'writes', 'full'] as const;
 
 export interface MountProfile {
   id: string;
+  configId: string | null;
   name: string;
   remote: string;
   remotePath: string;
@@ -157,6 +162,7 @@ export interface TransferStats {
 
 export interface SyncJob {
   id: string;
+  configId: string | null;
   name: string;
   mode: 'copy' | 'sync';
   source: string;
@@ -167,6 +173,7 @@ export interface SyncJob {
 }
 
 export interface SyncJobRun {
+  runId: string;
   jobId: string;
   rcloneJobId: number;
   state: 'running' | 'reconnecting' | 'unknown' | 'finished' | 'failed' | 'stopped';

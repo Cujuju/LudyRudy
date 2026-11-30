@@ -66,6 +66,11 @@ export function fixture(quit: () => void = () => {}, os?: string) {
     switch (new URL(String(input)).pathname) {
       case '/core/version': return Response.json({ version: 'v1.76.0', os });
       case '/core/pid': return Response.json({ pid: 12 });
+      case '/job/list': return Response.json({ jobids: [], executeId: 'fixture-session' });
+      case '/config/paths': {
+        const args = mocks.spawn.mock.lastCall?.[1] as string[] | undefined;
+        return Response.json({ config: args?.[args.indexOf('--config') + 1] ?? '/fixture/rclone.conf' });
+      }
       case '/config/listremotes': return Response.json({ remotes: ['drive'] });
       case '/config/dump': return Response.json({ drive: { type: 'drive' } });
       case '/mount/listmounts': return Response.json({ mountPoints: [] });
@@ -85,25 +90,27 @@ export function attachedDaemon(change?: () => void) {
   return openDaemon({ change });
 }
 
-export function registerDaemonIpc(daemon: ReturnType<typeof openDaemon>) {
+export function registerDaemonIpc(daemon: ReturnType<typeof openDaemon>, settings = normalizeSettings(undefined)) {
   const send = vi.fn<(snapshot: AppSnapshot) => void>();
   const publisher = createSnapshotPublisher(daemon.current, send);
   publisher.publish();
   send.mockClear();
   const auth = openAuth(vi.fn());
   const context = { ...daemon, platform: () => daemon.current().daemon.hostPlatform, notify: vi.fn() };
+  const saveMounts = vi.fn((mounts: typeof settings.mounts) => { settings.mounts = mounts; });
+  const saveJobs = vi.fn((jobs: typeof settings.jobs) => { settings.jobs = jobs; });
+  const mounts = openMountManager({
+    ...context, profiles: () => settings.mounts, save: saveMounts, defaults: () => 'off',
+    managed: () => false, mountBackendAvailable: () => true, reveal: vi.fn(),
+  });
   registerIpc({
-    daemon, auth, remotes: openRemotes(context, auth),
-    jobs: openJobManager({ ...context, jobs: () => [], save: vi.fn(), hasRemote: () => true, change: vi.fn() }),
-    mounts: openMountManager({
-      ...context, profiles: () => [], save: vi.fn(), defaults: () => 'off',
-      managed: () => false, mountBackendAvailable: () => true, reveal: vi.fn(),
-    }),
+    daemon, auth, remotes: openRemotes(context, auth), mounts,
+    jobs: openJobManager({ ...context, jobs: () => settings.jobs, save: saveJobs, hasRemote: () => true, change: vi.fn() }),
     current: daemon.current, refresh: daemon.refresh, ...publisher, sendNotice: vi.fn(),
   });
   const event = { sender: mocks.sender, senderFrame: mocks.sender.mainFrame } as Electron.IpcMainInvokeEvent;
   return {
-    send,
+    send, mounts, saveMounts, saveJobs,
     invoke: (channel: string, ...args: unknown[]) => mocks.handle.mock.calls.find(([method]) => method === channel)![1](event, ...args),
   };
 }

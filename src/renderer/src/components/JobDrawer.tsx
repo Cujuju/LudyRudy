@@ -1,15 +1,16 @@
 import { createUniqueId, For, Show, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { FolderOpen } from 'lucide-solid';
-import type { SyncJob } from '@shared/types';
+import type { DaemonScope, SyncJob } from '@shared/types';
 import { useNativePicker } from '../lib/actions';
 import { Drawer, Feedback, FormActions, Segmented, sentenceCase, Toggle } from './ui';
 
 const JOB_MODES = ['copy', 'sync'] as const;
 const JOB_PATHS = ['source', 'destination'] as const;
-type JobDraft = Parameters<typeof window.api.saveJob>[0];
+type JobDraft = Parameters<typeof window.api.saveJob>[1];
 
-export function JobDrawer(props: { job?: SyncJob; attached: boolean; close: () => void }) {
+export function JobDrawer(props: { job?: SyncJob; attached: boolean; scope: DaemonScope | null; close: () => void }) {
+  const scope = untrack(() => props.scope);
   const [draft, setDraft] = createStore<JobDraft>(untrack(() => props.job ? { ...props.job } : {
     name: '', source: '', destination: '', excludes: [], mode: 'copy', enabled: true, dryRunDefault: true,
   }));
@@ -21,7 +22,7 @@ export function JobDrawer(props: { job?: SyncJob; attached: boolean; close: () =
   }
 
   async function save() {
-    if (await action.run(() => untrack(() => window.api.saveJob({
+    if (await action.run(() => untrack(() => window.api.saveJob(scope, {
       ...draft, name: draft.name.trim(), excludes: draft.excludes.map((line) => line.trim()).filter(Boolean),
     })))) props.close();
   }
@@ -61,7 +62,7 @@ export function JobDrawer(props: { job?: SyncJob; attached: boolean; close: () =
           <Toggle label="Dry run by default" checked={draft.dryRunDefault} onChange={(value) => setDraft('dryRunDefault', value)} />
         </fieldset>
         <Feedback action={action} />
-        <FormActions label="Save job" close={props.close} busy={action.pending()} />
+        <FormActions label="Save job" close={props.close} busy={action.pending()} disabled={!draft.id && !scope} />
       </form>
     </Drawer>
   );

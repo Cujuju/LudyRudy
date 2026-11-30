@@ -52,6 +52,7 @@ else {
     const platform = () => daemon.current().daemon.hostPlatform;
     const remotes = openRemotes({ client: daemon.client, isCurrentClient: daemon.isCurrentClient, platform }, auth);
     const mounts = openMountManager({
+      verifyIdentity: daemon.verifyIdentity, logInfo: daemon.logInfo,
       client: daemon.client, profiles: () => getSettings().mounts, save: (mounts) => { updateSettings({ mounts }); },
       defaults: () => getSettings().daemon.defaultVfsCacheMode, managed: () => daemon.current().daemon.mode === 'managed',
       mountBackendAvailable: () => daemon.current().prereqs.mountBackend.available,
@@ -60,6 +61,7 @@ else {
     });
     let jobsPoll: Promise<void> | undefined;
     const jobs = openJobManager({
+      verifyIdentity: daemon.verifyIdentity,
       client: daemon.client, isCurrentClient: daemon.isCurrentClient, jobs: () => getSettings().jobs, save: (jobs) => { updateSettings({ jobs }); },
       platform,
       hasRemote: (name) => daemon.current().remotes.some((remote) => remote.name === name),

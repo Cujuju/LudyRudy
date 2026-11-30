@@ -62,7 +62,7 @@ export function nativeFiles(daemon: RcloneSupervisor) {
       });
       return canceled ? null : filePaths[0] ?? null;
     },
-    async uploadFiles(remote: string, directory: string): Promise<UploadResult> {
+    async uploadFiles(remote: string, directory: string, recheck?: () => Promise<unknown>): Promise<UploadResult> {
       const path = remotePath(directory, true, daemon.current().daemon.hostPlatform);
       const rc = localTransfer(remote);
       const { filePaths, canceled } = await openDialog({ properties: ['openFile', 'multiSelections'] });
@@ -122,6 +122,7 @@ export function nativeFiles(daemon: RcloneSupervisor) {
           occupied.add(nameKey(destination));
         }
         try {
+          if (recheck) await recheck();
           if (rc !== localTransfer(remote)) throw new Error('The rclone daemon changed during upload.');
           await rc.call('operations/copyfile', {
             srcFs: dirname(file), srcRemote: name, dstFs: remoteFs(remote), dstRemote: posix.join(path, destination),
@@ -137,7 +138,7 @@ export function nativeFiles(daemon: RcloneSupervisor) {
       }
       return { uploaded };
     },
-    async downloadFile(remote: string, source: string, suggestedName?: string): Promise<boolean> {
+    async downloadFile(remote: string, source: string, suggestedName?: string, recheck?: () => Promise<unknown>): Promise<boolean> {
       const path = remotePath(source, false, daemon.current().daemon.hostPlatform);
       const rc = localTransfer(remote);
       const fallback = posix.basename(path);
@@ -149,6 +150,7 @@ export function nativeFiles(daemon: RcloneSupervisor) {
       const { filePath, canceled } = await withDialogFocus((parent) =>
         parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options));
       if (canceled || !filePath) return false;
+      if (recheck) await recheck();
       if (rc !== localTransfer(remote)) throw new Error('The rclone daemon changed while choosing where to save the file.');
       await rc.call('operations/copyfile', { srcFs: remoteFs(remote), srcRemote: path, dstFs: dirname(filePath), dstRemote: basename(filePath) });
       return true;

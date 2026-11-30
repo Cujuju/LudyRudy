@@ -32,7 +32,7 @@ function EntryCell(props: { col: BrowserColumnKey; entry: RemoteEntry; typeLabel
 
 export function BrowserEntryCells(props: {
   row: IndexedEntry; columns: readonly BrowserColumnDef[]; tabIndex: () => number;
-  nativeTransfers: boolean; pending: boolean;
+  nativeTransfers: boolean; pending: boolean; writable: boolean;
   open: () => void; prefetch: () => void; cancelPrefetch: () => void;
   download: () => void; rename: () => void; remove: () => void;
 }) {
@@ -53,16 +53,16 @@ export function BrowserEntryCells(props: {
       <td><div class="actions">
         <Show when={!entry().isDir}>
           <button type="button" class="icon-button" aria-label="Download" tabIndex={props.tabIndex()}
-            disabled={!props.nativeTransfers || props.pending}
+            disabled={!props.writable || !props.nativeTransfers || props.pending}
             title={props.nativeTransfers ? 'Download' : 'File downloads require the managed daemon.'}
             onClick={() => props.download()}>
             <Download size={15} aria-hidden="true" />
           </button>
         </Show>
-        <button type="button" class="icon-button" aria-label="Rename or move" tabIndex={props.tabIndex()} title="Rename or move" onClick={() => props.rename()}>
+        <button type="button" class="icon-button" aria-label="Rename or move" tabIndex={props.tabIndex()} title="Rename or move" disabled={!props.writable} onClick={() => props.rename()}>
           <Pencil size={15} aria-hidden="true" />
         </button>
-        <button type="button" class="icon-button danger-text" aria-label="Delete" tabIndex={props.tabIndex()} title="Delete" onClick={(event) => {
+        <button type="button" class="icon-button danger-text" aria-label="Delete" tabIndex={props.tabIndex()} title="Delete" disabled={!props.writable} onClick={(event) => {
           event.currentTarget.focus({ preventScroll: true });
           props.remove();
         }}><Trash2 size={15} aria-hidden="true" /></button>

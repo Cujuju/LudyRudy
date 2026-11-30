@@ -4,7 +4,7 @@ import { type AppSnapshot } from '@shared/ipc';
 import { createSnapshotPublisher, TELEMETRY_POLL_INTERVAL_MS } from './rcloneSupervisor';
 
 describe('RcloneSupervisor', () => {
-  it('refreshes mounts with one RC call while an older inventory scan is pending', async () => {
+  it('refreshes mounts with one mount read while an older inventory scan is pending', async () => {
     const fetch = fixture(undefined, 'linux');
     const fallback = fetch.getMockImplementation()!;
     const daemon = attachedDaemon();
@@ -32,7 +32,9 @@ describe('RcloneSupervisor', () => {
     fetch.mockClear();
 
     await daemon.refreshMounts();
-    expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/mount/listmounts']);
+    const identityReads = ['/job/list', '/config/paths'];
+    expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname).filter((path) => !identityReads.includes(path)))
+      .toEqual(['/mount/listmounts']);
     expect(daemon.current().mounts.map(({ mountPoint }) => mountPoint)).toEqual(['/mnt/drive']);
     releaseMounts(Response.json({ mountPoints: [] }));
     releaseDump(Response.json({ drive: { type: 'drive' } }));

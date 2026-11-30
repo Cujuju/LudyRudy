@@ -9,7 +9,7 @@ import { NO_CLOBBER, REPLACE_EXISTING, remoteFs } from '../../src/main/rcloneCli
 import { configEncrypted } from '../../src/main/rcloneSupervisor';
 import {
   BUCKET, MEMORY_FS, MEMORY_REMOTE, PINNED_VERSION, SEEDS, copyRequest,
-  createConfig, expectProcessExit, type ContractTarget,
+  createConfig, expectProcessExit, startRealTarget, type ContractTarget,
 } from './harness';
 import { moveDaemon } from './file-contracts';
 
@@ -133,6 +133,31 @@ export function registerManagedContracts(target: () => ContractTarget, fixtureTi
       kill.mockRestore();
     }
   });
+
+  it('configId distinguishes configs with the same remote and sessionId changes on restart', async () => {
+    const { daemon, rc } = target();
+    if (!daemon) throw new Error('Expected a managed daemon.');
+    await createConfig(rc, MEMORY_REMOTE, 'memory');
+    const { configId, sessionId } = daemon.current().daemon;
+    expect(configId).toMatch(/^managed:/);
+    expect(sessionId).toMatch(/\S/);
+
+    await daemon.restart();
+    await expect(daemon.client().call('config/get', { name: MEMORY_REMOTE })).resolves.toEqual({ type: 'memory' });
+    expect(daemon.current().daemon).toMatchObject({ configId, sessionId: expect.stringMatching(/\S/) });
+    expect(daemon.current().daemon.sessionId).not.toBe(sessionId);
+
+    const other = await startRealTarget();
+    try {
+      await createConfig(other.rc, MEMORY_REMOTE, 'memory');
+      await expect(other.rc.call('config/get', { name: MEMORY_REMOTE })).resolves.toEqual({ type: 'memory' });
+      const otherConfigId = other.daemon?.current().daemon.configId;
+      expect(otherConfigId).toMatch(/^managed:/);
+      expect(otherConfigId).not.toBe(configId);
+    } finally {
+      await other.close();
+    }
+  }, fixtureTimeoutMs);
 
   it('setConfigPassword encrypts via stdin and openDaemon restarts with RCLONE_CONFIG_PASS', async () => {
     const { daemon, configPath, rc } = target();

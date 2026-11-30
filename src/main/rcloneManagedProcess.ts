@@ -6,6 +6,7 @@ import { streamDaemonLogs } from './daemonLog';
 
 export interface ManagedProcess {
   child: ChildProcess;
+  configPath: string;
   finished: boolean;
   ready: boolean;
   closed: Promise<void>;
@@ -27,7 +28,7 @@ export function launchManagedProcess(
   onClose: (process: ManagedProcess) => void,
 ): ManagedProcess {
   const child = spawn(path, args, { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  const process: ManagedProcess = { child, finished: false, ready: false, closed: Promise.resolve() };
+  const process: ManagedProcess = { child, configPath: lease.configPath, finished: false, ready: false, closed: Promise.resolve() };
   process.closed = new Promise((resolve) => {
     const finish = () => {
       if (process.finished) return;

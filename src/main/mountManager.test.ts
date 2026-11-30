@@ -7,7 +7,7 @@ import { associateMounts } from './mountIdentity';
 import { RcloneClient } from './rcloneClient';
 
 const draft: MountProfile = {
-  id: 'vault', name: 'Vault', remote: 'vault', remotePath: 'subdir', mountPoint: resolve('out/test-mount'),
+  id: 'vault', configId: 'config', name: 'Vault', remote: 'vault', remotePath: 'subdir', mountPoint: resolve('out/test-mount'),
   autoMount: true, vfsCacheMode: 'writes', vfsCacheMaxSize: '2G', vfsCacheMaxAge: '12h', readOnly: true,
   extraFlags: ['-o', 'ro'], mountType: 'cmount',
 };
@@ -33,12 +33,14 @@ function fixture(initial: MountProfile[], managed = false, platform: string = pr
   const notify = vi.fn();
   const reveal = vi.fn().mockResolvedValue('');
   const rc = new RcloneClient('http://localhost:5572');
+  const verifyIdentity = vi.fn().mockResolvedValue({ configId: draft.configId, sessionId: 'session' });
   const mounts = openMountManager({
+    verifyIdentity, logInfo: vi.fn(),
     client: () => rc, profiles: () => profiles, save: (next) => { profiles = next; },
     managed: () => managed, platform: () => platform, mountBackendAvailable: () => backendAvailable,
     notify, reveal, defaults: () => 'full',
   });
-  return { mounts, fetch, notify, reveal, active, rc };
+  return { mounts, fetch, notify, reveal, active, rc, verifyIdentity };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -53,7 +55,7 @@ describe('MountManager', () => {
       await expect(mounts.mountProfile(profile.id)).resolves.toBe(await realpath(directory) + '/vault');
       expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body))).toMatchObject({ mountType: 'nfsmount' });
       active.clear();
-      mounts.save({ ...profile, mountType: 'cmount' });
+      await mounts.save({ ...profile, mountType: 'cmount' });
       await expect(mounts.mountProfile(profile.id)).rejects.toThrow('requires a local mount backend');
       expect(active.size).toBe(0);
     } finally {
@@ -70,7 +72,7 @@ describe('MountManager', () => {
 
   it('saves advanced options and sends their typed values to mount/mount', async () => {
     const { mounts, fetch } = fixture([draft]);
-    const profile = mounts.save({
+    const profile = await mounts.save({
       ...draft,
       mountOpts: { VolumeName: 'Test volume', CaseInsensitive: 'false', DirectIO: true },
       vfsOpts: { HandleCaching: '6s', ChunkSize: '128Mi', ChunkStreams: 3, DirPerms: '0755', CaseInsensitive: true },
@@ -102,21 +104,27 @@ describe('MountManager', () => {
     { vfsOpts: { DirPerms: '999' } },
     { vfsOpts: { HandleCaching: 'soon' } },
     { vfsOpts: { ChunkSize: 'lots' } },
-  ])('rejects invalid overrides at save and RC serialization (%j)', (invalid) => {
+  ])('rejects invalid overrides at save and RC serialization (%j)', async (invalid) => {
     const { mounts } = fixture([draft]);
     const profile = { ...draft, ...invalid };
-    expect(() => mounts.save(profile)).toThrow(/option|Invalid value/);
+    await expect(mounts.save(profile)).rejects.toThrow(/option|Invalid value/);
     expect(() => mountOptions(profile)).toThrow(/option|Invalid value/);
     expect(mounts.list()).toEqual([draft]);
   });
 
   it('creates and updates profiles, and restricts paths used to reveal a mount', async () => {
-    const { mounts, reveal, active, rc } = fixture([], true);
+    const { mounts, reveal, active, rc, verifyIdentity } = fixture([], true);
     const { id: _, ...withoutId } = draft;
-    expect(() => mounts.save({ ...withoutId, mountPoint: 'relative' })).toThrow('absolute mount point');
-    const profile = mounts.save({ ...withoutId, vfsCacheMode: undefined });
-    expect(profile.vfsCacheMode).toBe('full');
-    expect(mounts.save({ ...profile, name: 'New name' }).name).toBe('New name');
+    const injected = { configId: 'injected' };
+    await expect(mounts.save({ ...withoutId, mountPoint: 'relative' })).rejects.toThrow('absolute mount point');
+    const profile = await mounts.save({ ...withoutId, ...injected, vfsCacheMode: undefined });
+    expect(profile).toMatchObject({ vfsCacheMode: 'full', configId: draft.configId });
+    verifyIdentity.mockResolvedValue({ configId: 'different', sessionId: 'session' });
+    await expect(mounts.save({ ...profile, ...injected, name: 'New name' }))
+      .resolves.toMatchObject({ name: 'New name', configId: draft.configId });
+    verifyIdentity.mockRejectedValueOnce(new Error('Disconnected'));
+    await expect(mounts.save({ ...withoutId, mountPoint: resolve('out/unverified') })).rejects.toThrow('Disconnected');
+    expect(mounts.list()).toHaveLength(1);
     await expect(mounts.revealMount(resolve('out/other'))).rejects.toThrow('Unknown mount point');
     await expect(mounts.revealMount(profile.mountPoint)).rejects.toThrow('Unknown mount point');
     active.set(profile.mountPoint, { Fs: 'vault:subdir', MountPoint: profile.mountPoint });
@@ -128,7 +136,7 @@ describe('MountManager', () => {
 
   it('passes an attached Windows mount point through the daemon without touching the local shell', async () => {
     const { mounts, reveal, fetch } = fixture([], false, 'win32');
-    const profile = mounts.save({ ...draft, id: undefined, mountPoint: 'x:' });
+    const profile = await mounts.save({ ...draft, id: undefined, mountPoint: 'x:' });
     expect(profile.mountPoint).toBe('X:\\');
     await expect(mounts.mountProfile(profile.id)).resolves.toBe('X:\\');
     expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body))).toMatchObject({ mountPoint: 'X:\\' });
@@ -136,14 +144,14 @@ describe('MountManager', () => {
     expect(reveal).not.toHaveBeenCalled();
   });
 
-  it.each(['C:/foo/..', '//server/share', '//server/share/'])('rejects Windows filesystem roots after normalization (%s)', (mountPoint) => {
+  it.each(['C:/foo/..', '//server/share', '//server/share/'])('rejects Windows filesystem roots after normalization (%s)', async (mountPoint) => {
     const { mounts } = fixture([], false, 'win32');
-    expect(() => mounts.save({ ...draft, id: undefined, mountPoint })).toThrow('filesystem root');
+    await expect(mounts.save({ ...draft, id: undefined, mountPoint })).rejects.toThrow('filesystem root');
   });
 
-  it('saves a Windows profile alongside an existing POSIX profile', () => {
+  it('saves a Windows profile alongside an existing POSIX profile', async () => {
     const { mounts } = fixture([{ ...draft, mountPoint: '/mnt/vault' }], false, 'win32');
-    expect(mounts.save({ ...draft, id: undefined, mountPoint: 'X:' }).mountPoint).toBe('X:\\');
+    await expect(mounts.save({ ...draft, id: undefined, mountPoint: 'X:' })).resolves.toMatchObject({ mountPoint: 'X:\\' });
     expect(mounts.list()).toHaveLength(2);
   });
 
