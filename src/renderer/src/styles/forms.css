@@ -1,13 +1,13 @@
 
 .drawer-backdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--titlebar-height) 0 0;
   z-index: 50;
   background: var(--color-scrim);
   -webkit-app-region: no-drag;
 }
 .drawer {
-  position: fixed;
+  position: absolute;
   inset: var(--spacing-3) var(--spacing-3) var(--spacing-3) auto;
   width: min(530px, calc(100% - 2 * var(--spacing-3)));
   height: auto;
