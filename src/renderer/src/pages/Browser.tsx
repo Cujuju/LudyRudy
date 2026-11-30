@@ -51,6 +51,7 @@ function BrowserSession(props: PageProps) {
   let prefetchTimer: number | undefined;
   let focusFileRow: ((index: number) => void) | undefined;
   const session = untrack(() => props.store.browserSession());
+  const scope = untrack(() => props.store.daemonScope());
   const sameSession = () => untrack(() => props.store.browserSession()) === session;
   let disposed = false;
   onCleanup(() => {
@@ -159,7 +160,7 @@ function BrowserSession(props: PageProps) {
     const name = selection();
     const directory = path();
     setEdit({ label: 'Create folder', initial: directory ? directory + '/' : '', submit: async (target) => {
-      await window.api.mkdir(name, target);
+      await window.api.mkdir(scope!, name, target);
       if (!sameSession()) return;
       cache.invalidateDirectory(name, directory);
       cache.invalidateDirectory(name, parentRemotePath(target));
@@ -173,8 +174,8 @@ function BrowserSession(props: PageProps) {
     setEdit({ label: 'Rename or move', initial: from, entry, submit: async (target) => {
       if (from === target) return;
       try {
-        if (entry.isDir) await window.api.moveDirectory(name, from, target);
-        else await window.api.moveFile(name, from, name, target);
+        if (entry.isDir) await window.api.moveDirectory(scope!, name, from, target);
+        else await window.api.moveFile(scope!, name, from, name, target);
       } finally {
         if (sameSession()) {
           if (entry.isDir) {
@@ -198,7 +199,7 @@ function BrowserSession(props: PageProps) {
     const matchesDeleted = (item: RemoteEntry) => item.path === target && item.isDir === isDir && item.id === entry.id;
     const exactIndex = filtered().findIndex(({ entry: row }) => row === entry);
     const index = exactIndex >= 0 ? exactIndex : filtered().findIndex(({ entry: row }) => matchesDeleted(row));
-    await (isDir ? window.api.purge(name, target) : window.api.deleteFile(name, target));
+    await (isDir ? window.api.purge(scope!, name, target) : window.api.deleteFile(scope!, name, target));
     if (!sameSession()) return;
     if (entry.isDir) cache.invalidatePrefix(name, target);
     cache.invalidateDirectory(name, parentRemotePath(target));
@@ -232,12 +233,12 @@ function BrowserSession(props: PageProps) {
             </label>
             <div class="actions">
               <SearchField label="Filter filenames" value={filter()} onInput={setFilter} />
-              <button type="button" class="button" onClick={newFolder}><FolderPlus size={15} /> New folder</button>
-              <button type="button" class="button" disabled={!nativeTransfers() || action.pending()}
+              <button type="button" class="button" disabled={!scope} onClick={newFolder}><FolderPlus size={15} /> New folder</button>
+              <button type="button" class="button" disabled={!scope || !nativeTransfers() || action.pending()}
                 title={nativeTransfers() ? undefined : 'File uploads require the managed daemon.'} onClick={() => void action.run(async () => {
                   const name = untrack(selection);
                   const dir = untrack(path);
-                  const { uploaded, skipped, failure } = await window.api.uploadFiles(name, dir);
+                  const { uploaded, skipped, failure } = await window.api.uploadFiles(scope!, name, dir);
                   if (sameSession() && (uploaded.length || failure)) {
                     cache.invalidateDirectory(name, dir);
                     cache.invalidateQuota(name);
@@ -267,9 +268,9 @@ function BrowserSession(props: PageProps) {
             dialogEntry={edit()?.entry ?? deleting()} savedScroll={savedScroll} onSaveScroll={persistScroll}
             ref={(focus) => { focusFileRow = focus; }}
             renderCells={(row, tabIndex) => <BrowserEntryCells row={row} columns={activeColumns()} tabIndex={tabIndex}
-              nativeTransfers={nativeTransfers()} pending={action.pending()} open={() => go(selection(), row.entry.path)}
+              nativeTransfers={nativeTransfers()} pending={action.pending()} writable={!!scope} open={() => go(selection(), row.entry.path)}
               prefetch={() => schedulePrefetch(row.entry.path)} cancelPrefetch={cancelPrefetch}
-              download={() => void action.run(() => untrack(() => window.api.downloadFile(selection(), row.entry.path, row.entry.name)))}
+              download={() => void action.run(() => untrack(() => window.api.downloadFile(scope!, selection(), row.entry.path, row.entry.name)))}
               rename={() => rename(row.entry)} remove={() => setDeleting(row.entry)} />} />
           <Show when={listingLoading() && !items()?.length}><p class="empty" role="status">Loading files…</p></Show>
           <Show when={current()?.error}>{(error) => <p class="banner error" role="alert">{error()}</p>}</Show>

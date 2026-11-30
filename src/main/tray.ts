@@ -22,12 +22,12 @@ export function createTray(daemon: RcloneSupervisor, mounts: ReturnType<typeof o
   tray.on('click', showMainWindow);
   let current = '';
   const click = (action: () => Promise<unknown>) => () => { void action().then(refresh, report); };
-  return ({ daemon: { state }, mounts: active }: AppSnapshot, profiles: MountProfile[]) => {
-    const quickMounts = profiles.map(({ id, name }) => {
+  return ({ daemon: { state, configId, sessionId }, mounts: active }: AppSnapshot, profiles: MountProfile[]) => {
+    const quickMounts = profiles.filter((profile) => configId !== null && profile.configId === configId).map(({ id, name }) => {
       const mounted = active.find((mount) => mount.profileId === id);
       return { id, name, mounted };
     });
-    const signature = JSON.stringify([state, quickMounts]);
+    const signature = JSON.stringify([state, sessionId, configId, quickMounts]);
     if (current === signature) return;
     current = signature;
     const running = state === 'running';
@@ -39,8 +39,12 @@ export function createTray(daemon: RcloneSupervisor, mounts: ReturnType<typeof o
       { label: 'Stop daemon', enabled: running || state === 'error', click: click(daemon.stop) },
       { label: 'Restart daemon', enabled: state !== 'starting', click: click(daemon.restart) },
       ...quickMounts.map(({ id, name, mounted }) => ({
-        label: `${mounted ? 'Unmount' : 'Mount'} ${name}`, enabled: running,
-        click: click(() => mounted ? mounts.unmount(mounted.id) : mounts.mountProfile(id)),
+        label: `${mounted ? 'Unmount' : 'Mount'} ${name}`, enabled: running && sessionId !== null,
+        click: click(async () => {
+          const recheck = () => daemon.requireScope(sessionId ? { sessionId, configId } : null);
+          await recheck();
+          return mounted ? mounts.unmount(mounted.id, recheck) : mounts.mountProfile(id, recheck);
+        }),
       })),
       { type: 'separator' },
       { label: `Quit ${APP_NAME}`, click: () => app.quit() },

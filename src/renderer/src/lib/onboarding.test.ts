@@ -9,6 +9,7 @@ const snapshot: AppSnapshot = {
   daemon: {
     state: 'running', endpoint: null, pid: null, version: 'v1.73.0', binaryPath: null,
     binarySource: 'bundled', configPath: null, configEncrypted: null, attached: false, mode: 'managed', hostPlatform: 'win32', error: null,
+    configId: null, sessionId: null,
     mountTypes: ['cmount'],
   },
   prereqs: {

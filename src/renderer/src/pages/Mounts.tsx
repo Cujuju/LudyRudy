@@ -10,9 +10,9 @@ export function Mounts(props: PageProps) {
   return (
     <>
       <PageHeader title="Mounts" description="Manage where cloud storage appears on this computer.">
-        <Show when={props.store.snapshot()?.mounts.length}>
-          <Confirm label="Unmount all" question="Unmount every active drive?" action={() => window.api.unmountAll()} />
-        </Show>
+        <Show when={!!props.store.snapshot()?.mounts.length && props.store.daemonScope()} keyed>{(scope) => (
+          <Confirm label="Unmount all" question="Unmount every active drive?" action={() => window.api.unmountAll(scope)} />
+        )}</Show>
       </PageHeader>
       <Prerequisites store={props.store} navigate={props.navigate} mountingOnly />
       <MountLedger store={props.store} navigate={props.navigate} detailed edit={setDrawer} add={() => setDrawer('new')} />

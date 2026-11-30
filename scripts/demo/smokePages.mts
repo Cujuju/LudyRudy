@@ -1,5 +1,6 @@
 import { until } from './cdp.mts';
 import type { launchDemo } from './launch.mts';
+import { DEMO_UNBOUND_MOUNT } from './fixtures.mts';
 import { openPage } from './pages.mts';
 import { CDP_SHIFT_MODIFIER, type SmokeDriver } from './smokeDriver.mts';
 
@@ -39,8 +40,21 @@ export async function verifyDashboard({ page, abort, click, contains, escape }: 
   await contains('42 GiB used');
 }
 
-export async function verifyMounts({ page, abort, click, contains, input }: SmokeDriver) {
+export async function verifyMounts({ page, abort, click, contains, input, key }: SmokeDriver) {
   await openPage(page, 'Mounts', abort);
+  const unbound = `[data-mount="${DEMO_UNBOUND_MOUNT}"]`;
+  await contains('Not bound to a configuration', unbound);
+  await page.eval(`[...document.querySelectorAll('${unbound} button')]
+    .find((button) => button.textContent.trim() === 'Bind to this configuration').focus()`);
+  await key('Enter');
+  await contains('Mount drive', unbound);
+  await until('bound mount retains row focus', async () => (await page.eval<boolean>(
+    `document.activeElement?.matches('${unbound}')`,
+  )) || null, abort);
+  if (!await page.eval(`window.api.initialize().then(({ settings, snapshot }) => snapshot.daemon.configId &&
+    settings.mounts.find(({ id }) => id === ${JSON.stringify(DEMO_UNBOUND_MOUNT)})?.configId === snapshot.daemon.configId)`)) {
+    throw new Error('Binding did not save the verified daemon configuration.');
+  }
   const archive = '[data-mount="archive-bucket"]';
   const personalVault = '[data-mount="personal-vault"]';
   await contains('Path on', personalVault);

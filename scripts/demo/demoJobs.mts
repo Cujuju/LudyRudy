@@ -2,7 +2,7 @@ import type { DemoRcMethods } from './demoRcData.mts';
 
 const JOB_DURATION_MS = 500;
 
-export function createDemoJobs() {
+export function createDemoJobs(executeId: string) {
   const jobs = new Map<number, { stopped: boolean; started: number; work: () => void; success?: boolean }>();
   let nextJob = 0;
 
@@ -10,7 +10,7 @@ export function createDemoJobs() {
     if (!queued) { work(); return {}; }
     const jobid = ++nextJob;
     jobs.set(jobid, { started: Date.now(), stopped: false, work });
-    return { jobid, executeId: 'demo' };
+    return { jobid, executeId };
   }
 
   function jobStatus(id: unknown) {
@@ -26,11 +26,11 @@ export function createDemoJobs() {
       }
     }
     const error = job.stopped ? 'job stopped' : job.success === false ? 'Demo job failed.' : '';
-    return { id, executeId: 'demo', finished: job.success !== undefined, success: job.success ?? false, error };
+    return { id, executeId, finished: job.success !== undefined, success: job.success ?? false, error };
   }
 
   const methods: DemoRcMethods = {
-    '/job/list': () => ({ executeId: 'demo', jobids: [...jobs.keys()] }),
+    '/job/list': () => ({ executeId, jobids: [...jobs.keys()] }),
     '/job/status': ({ jobid }) => jobStatus(jobid),
     '/job/stop': ({ jobid }) => {
       const status = jobStatus(jobid);

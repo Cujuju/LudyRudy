@@ -2,7 +2,7 @@ import { hash } from 'node:crypto';
 import { posix } from 'node:path';
 import type { RcItem } from '../../src/main/rcloneResponses.ts';
 import {
-  asString, DemoOperationError, GIB, item, JOURNAL, LISTINGS, PROVIDERS, REMOTES, type DemoRcMethods,
+  asString, DEMO_CONFIG_PATH, DemoOperationError, GIB, item, JOURNAL, LISTINGS, PROVIDERS, REMOTES, type DemoRcMethods,
 } from './demoRcData.mts';
 import type { createDemoJobs } from './demoJobs.mts';
 
@@ -197,7 +197,7 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number) => voi
     '/config/listremotes': () => ({ remotes: Object.keys(remotes) }),
     '/config/dump': () => remotes,
     '/config/get': ({ name }) => remotes[asString(name)] ?? {},
-    '/config/paths': () => ({ config: '/demo/rclone.conf', cache: '/demo/cache', temp: '/demo/tmp' }),
+    '/config/paths': () => ({ config: DEMO_CONFIG_PATH, cache: '/demo/cache', temp: '/demo/tmp' }),
     '/config/providers': () => ({ providers: PROVIDERS }),
     '/config/create': ({ name: value, type, parameters, opt }) => {
       const name = asString(value);

@@ -105,9 +105,12 @@ describe('RcloneSupervisor', () => {
     const ready = vi.fn();
     const daemon = openDaemon({ ready });
     await daemon.start();
-    fetch.mockRejectedValueOnce(new Error('Temporary connection failure'));
+    const fallback = fetch.getMockImplementation()!;
+    fetch.mockImplementation((url, init) => String(url).endsWith('/core/version')
+      ? Promise.reject(new Error('Temporary connection failure')) : fallback(url, init));
     await daemon.refresh();
     expect(daemon.current().daemon.state).toBe('error');
+    fetch.mockImplementation(fallback);
     await daemon.refresh();
     expect(daemon.current().daemon.state).toBe('running');
     expect(ready).toHaveBeenCalledTimes(1);

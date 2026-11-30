@@ -1,6 +1,6 @@
 import { createMemo, createResource, createSignal, For, Index, Show, untrack } from 'solid-js';
 import { Activity, Gauge, Plus, RotateCcw } from 'lucide-solid';
-import type { SyncJob, SyncJobRun } from '@shared/types';
+import type { DaemonScope, SyncJob, SyncJobRun } from '@shared/types';
 import { JobDrawer } from '../components/JobDrawer';
 import { Confirm, Empty, Feedback, PageHeader, Progress, SectionHeader, Segmented, sentenceCase } from '../components/ui';
 import { errorMessage, useAction } from '../lib/actions';
@@ -68,10 +68,19 @@ function JobRow(props: PageProps & { job: SyncJob; onEdit: () => void }) {
     const run = latest();
     return run?.finishedAt === null ? run : undefined;
   };
-  const disabled = () => !props.job.enabled || action.pending() || props.store.snapshot()?.daemon.state !== 'running';
-  const run = (dryRun: boolean) => window.api.runJob(props.job.id, { dryRun });
+  const daemon = () => props.store.snapshot()?.daemon;
+  const scope = () => props.store.daemonScope();
+  const needsBinding = () => props.job.configId === null || props.job.configId !== daemon()?.configId;
+  const disabled = () => !scope() || !props.job.enabled || action.pending() || daemon()?.state !== 'running';
+  let row!: HTMLElement;
+  const bind = async (scope: DaemonScope) => {
+    const hadFocus = row.contains(document.activeElement);
+    await window.api.bindProfile(scope, 'job', props.job.id);
+    if (hadFocus && document.activeElement === document.body) row.focus({ preventScroll: true });
+  };
+  const run = (scope: DaemonScope, dryRun: boolean) => window.api.runJob(scope, props.job.id, { dryRun });
   return (
-    <article class="ledger-row">
+    <article ref={row} tabIndex={-1} class="ledger-row">
       <div class="ledger-heading">
         <div class="row"><strong>{props.job.name}</strong><span class="chip">{sentenceCase(props.job.mode)}</span>
           <Show when={!props.job.enabled}><span class="chip">Disabled</span></Show></div>
@@ -81,17 +90,31 @@ function JobRow(props: PageProps & { job: SyncJob; onEdit: () => void }) {
         <div><span>Source</span><strong class="path selectable">{props.job.source}</strong></div>
         <div><span>Destination</span><strong class="path selectable">{props.job.destination}</strong></div>
       </div>
+      <Show when={needsBinding()}><small class="secondary">{props.job.configId === null
+        ? 'Not bound to a configuration' : 'Saved for another rclone configuration'}</small></Show>
       <div class="actions job-actions">
         <Show when={running()} fallback={
-          <>
-            <button type="button" class="button" disabled={disabled()} onClick={() => void action.run(() => untrack(() => run(true)))}>Run dry run</button>
-            <Show when={props.job.mode === 'sync'} fallback={<button type="button" class="button" disabled={disabled()}
-              onClick={() => void action.run(() => untrack(() => run(false)))}>Run now</button>}>
-              <Confirm label="Run now" question="Run this sync? It can delete files from the destination." disabled={disabled()} action={() => run(false)} />
-            </Show>
-          </>
-        }>{(item) => <button type="button" class="button" disabled={action.pending() || props.store.snapshot()?.daemon.state !== 'running'}
-          onClick={() => void action.run(() => untrack(() => window.api.stopJob(item().rcloneJobId)))}>Stop</button>}</Show>
+          <Show when={needsBinding()} fallback={
+            <>
+              <button type="button" class="button" disabled={disabled()} onClick={() => void action.run(() => untrack(() => run(scope()!, true)))}>Run dry run</button>
+              <Show when={props.job.mode === 'sync'} fallback={<button type="button" class="button" disabled={disabled()}
+                onClick={() => void action.run(() => untrack(() => run(scope()!, false)))}>Run now</button>}>
+                <For each={[scope()]}>{(target) => <Confirm label="Run now"
+                  question="Run this sync? It can delete files from the destination." disabled={disabled()} action={() => run(target!, false)} />}</For>
+              </Show>
+            </>
+          }>
+            <For each={[scope()]}>{(target) => <Show when={props.job.configId !== null} fallback={
+              <button type="button" class="button" disabled={action.pending() || !target?.configId}
+                onClick={() => void action.run(() => untrack(() => bind(target!)))}>Bind to this configuration</button>
+            }>
+              <Confirm label="Bind to this configuration"
+                question="Move this job to the current rclone configuration?"
+                disabled={action.pending() || !target?.configId} action={() => bind(target!)} />
+            </Show>}</For>
+          </Show>
+        }>{(item) => <button type="button" class="button" disabled={action.pending() || !scope() || daemon()?.state !== 'running'}
+          onClick={() => void action.run(() => untrack(() => window.api.stopJob(scope()!, item().runId)))}>Stop</button>}</Show>
         <button type="button" class="button quiet" disabled={!!running() || action.pending()} onClick={() => props.onEdit()}>Edit</button>
         <div class="action-danger"><Confirm label="Delete job" question="Delete this saved job?" disabled={!!running() || action.pending()}
           action={() => window.api.deleteJob(props.job.id)} /></div>
@@ -173,7 +196,8 @@ export function Transfers(props: PageProps) {
           )}</For>
         </section>
       </div>
-      <Show when={drawer()} keyed>{(job) => <JobDrawer job={job === 'new' ? undefined : job} attached={props.store.snapshot()?.daemon.mode !== 'managed'} close={() => setDrawer(undefined)} />}</Show>
+      <Show when={drawer()} keyed>{(job) => <JobDrawer job={job === 'new' ? undefined : job}
+        attached={props.store.snapshot()?.daemon.mode !== 'managed'} scope={props.store.daemonScope()} close={() => setDrawer(undefined)} />}</Show>
     </>
   );
 }

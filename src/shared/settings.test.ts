@@ -20,9 +20,13 @@ describe('normalizeSettings', () => {
     expect(settings.general).toMatchObject({ theme: 'tonal', closeToTray: true, minimizeToTray: false });
     expect(settings.daemon.endpoint).toBe('http://localhost:5572');
     expect(settings.notifications).toMatchObject({ style: 'drip', daemonErrors: false });
-    expect(settings.mounts).toMatchObject([{ id: 'vault', vfsCacheMode: 'off', extraFlags: ['--read-only'] }]);
-    expect(settings.jobs).toMatchObject([{ id: 'backup', mode: 'sync', dryRunDefault: true }]);
+    expect(settings.mounts).toMatchObject([{ id: 'vault', configId: null, vfsCacheMode: 'off', extraFlags: ['--read-only'] }]);
+    expect(settings.jobs).toMatchObject([{ id: 'backup', configId: null, mode: 'sync', dryRunDefault: true }]);
     expect(normalizeSettings(settings)).toEqual(settings);
+    const configId = 'managed:/fixture/rclone.conf';
+    const bind = <T extends object>(item: T) => ({ ...item, configId });
+    const bound = { ...settings, mounts: settings.mounts.map(bind), jobs: settings.jobs.map(bind) };
+    expect(normalizeSettings(bound)).toEqual(bound);
   });
 
   it('discards invalid advanced entries while preserving valid and legacy mount options', () => {

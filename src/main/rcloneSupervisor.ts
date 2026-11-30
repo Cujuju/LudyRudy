@@ -8,12 +8,14 @@ import { argument, resolveRclone } from './paths';
 import { localVersion, mountBackend } from './prereqs';
 import { RcloneClient, validRemoteName } from './rcloneClient';
 import { availablePort, configEncrypted, LOOPBACK, managedPaths } from './rcloneDaemonPaths';
+import { openIdentity } from './rcloneIdentity';
 import { launchManagedProcess, waitForExit, type ManagedProcess } from './rcloneManagedProcess';
 import { errorMessage, observeDaemonData } from './rcloneObservation';
 import { getSettings, readConfigPassword } from './settingsStore';
 import { createSerialQueue } from './serialQueue';
 
 export { availablePort, configEncrypted, managedPaths } from './rcloneDaemonPaths';
+export { configIdentity, requireSavedConfig } from './rcloneIdentity';
 export { errorMessage } from './rcloneObservation';
 export { createSnapshotPublisher, INVENTORY_REFRESH_INTERVAL_MS, startPolling, TELEMETRY_POLL_INTERVAL_MS } from './rclonePolling';
 
@@ -46,7 +48,7 @@ export function openDaemon(hooks: Hooks = {}) {
       hostPlatform: configuredEndpoint() === undefined ? process.platform : null,
       mountTypes: null,
       endpoint: null, pid: null, version: null, ...binary,
-      configPath: null, configEncrypted: null, attached: false, error: null,
+      configPath: null, configId: null, sessionId: null, configEncrypted: null, attached: false, error: null,
     },
     prereqs: {
       platform: process.platform, rcloneInstalled: !!binary.binaryPath,
@@ -57,11 +59,15 @@ export function openDaemon(hooks: Hooks = {}) {
   let rc: RcloneClient | undefined;
   let managed: ManagedProcess | undefined;
   const serialize = createSerialQueue();
+  const identity = openIdentity({ current: () => snapshot, client: () => rc, requireClient, managedConfigPath: () => managed?.configPath ?? null });
   const data = observeDaemonData({
     current: () => snapshot,
     client: () => rc,
     requireClient,
     managedPid: () => managed?.child.pid ?? null,
+    managedConfigPath: () => managed?.configPath ?? null,
+    probeIdentity: identity.probe,
+    change: () => hooks.change?.(),
     prepareRunning,
     onUnavailable: (error) => disconnected('error', error, false),
     publish: ({ daemon, ...patch }) => {
@@ -89,7 +95,7 @@ export function openDaemon(hooks: Hooks = {}) {
     snapshot = {
       ...snapshot, ...data.reset(),
       daemon: {
-        ...snapshot.daemon, state, error, attached: false, pid: null, mountTypes: null,
+        ...snapshot.daemon, state, error, attached: false, pid: null, mountTypes: null, configId: null, sessionId: null,
         hostPlatform: snapshot.daemon.mode === 'managed' ? process.platform : null,
       },
     };
@@ -236,6 +242,11 @@ export function openDaemon(hooks: Hooks = {}) {
 
   return {
     current: () => snapshot,
+    logInfo(message: string): void {
+      append({ ts: new Date().toISOString(), level: 'info', message, source: 'app' });
+    },
+    verifyIdentity: identity.verify,
+    requireScope: identity.require,
     async refreshLocal(): Promise<void> {
       const config = getSettings().daemon;
       const local = resolveRclone(config.binaryPath);

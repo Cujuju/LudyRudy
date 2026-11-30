@@ -1,6 +1,6 @@
 import { For, Show, untrack } from 'solid-js';
 import { Activity, ExternalLink, HardDrive, Plus } from 'lucide-solid';
-import type { ActiveMount, MountProfile } from '@shared/types';
+import type { ActiveMount, DaemonScope, MountProfile } from '@shared/types';
 import { mountTypeAvailable, NFS_MOUNT } from '@shared/mountCapabilities';
 import type { PageProps } from '../store';
 import { useAction } from '../lib/actions';
@@ -67,10 +67,18 @@ function MountRow(props: MountProps & { profile?: MountProfile; external?: Activ
   );
   const transferSpeed = () => activeTransfers().reduce((sum, item) => sum + item.speed, 0);
   const daemon = () => props.store.snapshot()?.daemon;
-  const canMount = () => daemon()?.state === 'running' && !!daemon()?.hostPlatform && !!remote()
+  const scope = () => props.store.daemonScope();
+  const needsBinding = () => !!props.profile && (props.profile.configId === null || props.profile.configId !== daemon()?.configId);
+  let row!: HTMLElement;
+  const bind = async (scope: DaemonScope) => {
+    const hadFocus = row.contains(document.activeElement);
+    await window.api.bindProfile(scope, 'mount', props.profile!.id);
+    if (hadFocus && document.activeElement === document.body) row.focus({ preventScroll: true });
+  };
+  const canMount = () => !!scope() && daemon()?.state === 'running' && !!daemon()?.hostPlatform && !!remote()
     && mountTypeAvailable(daemon(), props.store.snapshot()?.prereqs.mountBackend.available ?? false, props.profile?.mountType);
   return (
-    <article class="ledger-row" classList={{ 'compact-mount': !props.detailed }} data-mount={props.profile?.id}>
+    <article ref={row} tabIndex={-1} class="ledger-row" classList={{ 'compact-mount': !props.detailed }} data-mount={props.profile?.id}>
       <div class="ledger-heading">
         <div class="row"><HardDrive size={17} /><strong>{props.profile?.name ?? 'External mount'}</strong>
           <Show when={props.detailed}><span class="chip" classList={{ positive: !!mount() }}>{mount() ? 'Mounted' : 'Unmounted'}</span></Show>
@@ -93,18 +101,31 @@ function MountRow(props: MountProps & { profile?: MountProfile; external?: Activ
       </div>
       <VolumeConduit mountPoint={path()} spec={spec()} remote={remote()} remotes={remotes()} />
       <Show when={daemon()?.mode === 'attached'}><small class="secondary">Path on {daemonHostLabel(daemon())}</small></Show>
+      <Show when={needsBinding()}><small class="secondary">{props.profile?.configId === null
+        ? 'Not bound to a configuration' : 'Saved for another rclone configuration'}</small></Show>
       <div class="actions mount-actions">
-        <Show when={mount()} fallback={<button type="button" class="button" disabled={action.pending() || !canMount()}
-          onClick={() => void action.run(() => untrack(() => window.api.mountProfile(props.profile!.id)), 'Drive mounted.')}>Mount drive</button>}>
-          <button type="button" class="button" disabled={action.pending()} onClick={() => void action.run(() => untrack(() => window.api.unmount(mount()!.id)), 'Drive unmounted.')}>Unmount</button>
+        <Show when={mount()} fallback={
+          <Show when={needsBinding()} fallback={<button type="button" class="button" disabled={action.pending() || !canMount()}
+            onClick={() => void action.run(() => untrack(() => window.api.mountProfile(scope()!, props.profile!.id)), 'Drive mounted.')}>Mount drive</button>}>
+            <For each={[scope()]}>{(target) => <Show when={props.profile?.configId !== null} fallback={
+              <button type="button" class="button" disabled={action.pending() || !target?.configId}
+                onClick={() => void action.run(() => untrack(() => bind(target!)))}>Bind to this configuration</button>
+            }>
+              <Confirm label="Bind to this configuration"
+                question="Move this mount to the current rclone configuration?"
+                disabled={action.pending() || !target?.configId} action={() => bind(target!)} />
+            </Show>}</For>
+          </Show>
+        }>
+          <button type="button" class="button" disabled={action.pending() || !scope()} onClick={() => void action.run(() => untrack(() => window.api.unmount(scope()!, mount()!.id)), 'Drive unmounted.')}>Unmount</button>
           <Show when={daemon()?.mode === 'managed'}>
             <button type="button" class="button quiet" disabled={action.pending()} onClick={() => void action.run(() => untrack(() => window.api.revealMount(mount()!.id)))}>Open folder</button>
           </Show>
         </Show>
         <Show when={props.detailed && props.profile}>{(profile) => (
           <>
-            <Show when={mount()}><button type="button" class="button quiet" disabled={action.pending()} onClick={() => void action.run(
-              () => untrack(() => window.api.vfsRefresh(profile().remote, profile().remotePath)), 'VFS cache refreshed.')}>Refresh VFS cache</button></Show>
+            <Show when={mount()}><button type="button" class="button quiet" disabled={action.pending() || !scope()} onClick={() => void action.run(
+              () => untrack(() => window.api.vfsRefresh(scope()!, profile().remote, profile().remotePath)), 'VFS cache refreshed.')}>Refresh VFS cache</button></Show>
             <button type="button" class="button quiet" disabled={action.pending()} onClick={() => props.edit?.(profile())}>Edit</button>
             <div class="action-danger"><Confirm label="Delete profile" question={mount() ? 'Delete the profile? The drive will stay mounted.' : 'Delete this mount profile?'}
               disabled={action.pending()} action={() => window.api.deleteMountProfile(profile().id)} /></div>

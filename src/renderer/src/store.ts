@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
-import { LOG_CAPACITY, type AuthSession, type LogLine } from '@shared/types';
+import { LOG_CAPACITY, type AuthSession, type DaemonScope, type DaemonStatus, type LogLine } from '@shared/types';
 import type { Page } from './components/Sidebar';
 import type { BuildInfo } from '@shared/buildInfo';
 import type { AppSnapshot } from '@shared/ipc';
@@ -10,12 +10,24 @@ import { readView } from './lib/persisted';
 export const SETTINGS_SECTIONS = ['General', 'Appearance', 'Daemon & Security', 'Notifications', 'Updates', 'About'] as const;
 export type SettingsSection = typeof SETTINGS_SECTIONS[number];
 
+export function getDaemonScope(status?: DaemonStatus): DaemonScope | null {
+  return status?.sessionId ? { sessionId: status.sessionId, configId: status.configId } : null;
+}
+
+export function browserSessionKey(value?: AppSnapshot) {
+  return value?.daemon.state === 'running'
+    ? JSON.stringify([value.daemon.sessionId, value.daemon.configId, value.remoteRevision]) : undefined;
+}
+
 export function createAppStore() {
   const api = window.api;
   const [settings, setSettings] = createSignal(DEFAULT_SETTINGS);
   const [settingsSection, setSettingsSection] = createSignal<SettingsSection>('General');
   const [build, setBuild] = createSignal<BuildInfo>();
   const [snapshot, setSnapshot] = createSignal<AppSnapshot>();
+  const daemonScope = createMemo(() => getDaemonScope(snapshot()?.daemon), null, {
+    equals: (previous, next) => previous?.sessionId === next?.sessionId && previous?.configId === next?.configId,
+  });
   const [logs, setLogs] = createSignal<LogLine[]>([]);
   const [auth, setAuth] = createSignal<AuthSession>();
   const [browserTarget, setBrowserTarget] = createSignal<{ remote: string; path: string }>();
@@ -27,8 +39,6 @@ export function createAppStore() {
   const [refreshing, setRefreshing] = createSignal(false);
   const browserCache = createBrowserCache();
   let disposed = false;
-  const browserSessionKey = (value?: AppSnapshot) => value?.daemon.state === 'running'
-    ? JSON.stringify([value.daemon.endpoint, value.daemon.pid, value.remoteRevision]) : undefined;
   const browserKey = createMemo(() => browserSessionKey(snapshot()));
   const browserSession = createMemo(() => ({ key: browserKey() }));
 
@@ -116,7 +126,7 @@ export function createAppStore() {
     }
   }
 
-  return { settings, browserSession, settingsSection, setSettingsSection, build, snapshot, logs, auth, browserTarget, setBrowserTarget,
+  return { settings, browserSession, daemonScope, settingsSection, setSettingsSection, build, snapshot, logs, auth, browserTarget, setBrowserTarget,
     browserCache, launchAtLoginSupported, maximized, ready, settingsProblem, error, refreshing, updateGeneral, updateUpdates, refresh };
 }
 

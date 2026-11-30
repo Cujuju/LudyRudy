@@ -1,12 +1,14 @@
 import type { AppSnapshot } from '@shared/ipc';
+import type { DaemonScope } from '@shared/types';
 import { associateMounts } from './mountIdentity';
-import { RcloneUnavailableError, type BandwidthLimit, type RcloneClient } from './rcloneClient';
+import { RcloneUnavailableError, type BandwidthLimit, type ObservedMount, type RcloneClient } from './rcloneClient';
+import { configIdentity, readSession } from './rcloneIdentity';
 import { snapshotChanged } from './rclonePolling';
 import { createSerialQueue } from './serialQueue';
 import { getSettings } from './settingsStore';
 
 type DataFields = Pick<AppSnapshot, 'remotes' | 'remoteRevision' | 'mounts' | 'stats'>;
-type ObservedStatus = Pick<AppSnapshot['daemon'], 'state' | 'version' | 'attached' | 'hostPlatform' | 'error' | 'pid' | 'mountTypes' | 'configPath'>;
+type ObservedStatus = Pick<AppSnapshot['daemon'], 'state' | 'version' | 'attached' | 'hostPlatform' | 'error' | 'pid' | 'mountTypes' | 'configPath' | 'configId' | 'sessionId'>;
 type DataPatch = Partial<DataFields> & { daemon?: ObservedStatus };
 
 interface DaemonAccess {
@@ -14,15 +16,19 @@ interface DaemonAccess {
   client: () => RcloneClient | undefined;
   requireClient: () => RcloneClient;
   managedPid: () => number | null;
+  managedConfigPath: () => string | null;
+  probeIdentity: () => Promise<DaemonScope>;
   prepareRunning: (attached: boolean, wasRunning: boolean) => (() => void) | undefined;
   onUnavailable: (error: string) => void;
+  /** Announces a snapshot change made outside a caller-awaited refresh. */
+  change: () => void;
   publish: (patch: DataPatch & Pick<AppSnapshot, 'dataError'>) => void;
 }
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'An unexpected rclone error occurred.';
 
 export function observeDaemonData({
-  current, client: currentClient, requireClient, managedPid, prepareRunning, onUnavailable, publish,
+  current, client: currentClient, requireClient, managedPid, managedConfigPath, probeIdentity, prepareRunning, onUnavailable, change, publish,
 }: DaemonAccess) {
   let remoteFingerprint: string | undefined;
   let inventoryEpoch = 0;
@@ -82,9 +88,9 @@ export function observeDaemonData({
     return telemetryRequest = request;
   }
 
-  function readMounts(client: RcloneClient, platform: string | null, local: boolean) {
-    return client.observeMounts(platform === 'win32')
-      .then((items) => associateMounts(items, getSettings().mounts, { platform, local }))
+  function readMounts(observed: Promise<ObservedMount[]>, platform: string | null, local: boolean, configId: string | null | Promise<string | null>) {
+    return Promise.all([observed, configId])
+      .then(([items, id]) => associateMounts(items, id === null ? [] : getSettings().mounts.filter((profile) => profile.configId === id), { platform, local }))
       .then((mounts) => ({ mounts, error: null }), (error: unknown) => ({ error: errorMessage(error) }));
   }
 
@@ -95,8 +101,11 @@ export function observeDaemonData({
     return 'mounts' in result ? { mounts: result.mounts } : {};
   }
 
-  async function collectInventory(client: RcloneClient): Promise<boolean> {
+  async function collectInventory(client: RcloneClient, retry: boolean): Promise<boolean> {
     const epoch = inventoryEpoch;
+    const before = await readSession(client);
+    if (client !== currentClient()) return false;
+    if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
     const versionResult = await client.call('core/version').catch((error: unknown) => ({ error: errorMessage(error) }));
     if (client !== currentClient()) return false;
     if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
@@ -112,11 +121,15 @@ export function observeDaemonData({
       : os === 'windows' ? 'win32' : typeof os === 'string' && /^[a-z][a-z0-9]*$/.test(os) ? os : null;
     const limitEpoch = bandwidthEpoch;
     const mountEpoch = ++mountsEpoch;
-    const [remotes, mounts, pid, paths, limit] = await Promise.allSettled([
+    const paths = client.call('config/paths').then(({ config }) => ({
+      configPath: config || null, configId: configIdentity(current().daemon.mode, managedConfigPath(), client.endpoint, config),
+    })).catch(() => null);
+    const [remotes, observedMounts, pid, limit] = await Promise.allSettled([
       client.remoteInventory(hostPlatform === 'win32'),
-      readMounts(client, hostPlatform, !attached),
-      client.call('core/pid'), client.call('config/paths'), client.bandwidthLimit(),
+      client.observeMounts(hostPlatform === 'win32'),
+      client.call('core/pid'), client.bandwidthLimit(),
     ]);
+    const observedConfig = await paths;
     if (client !== currentClient()) return false;
     if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
     const daemonPid = pid.status === 'fulfilled' ? pid.value.pid : managedPid();
@@ -129,6 +142,28 @@ export function observeDaemonData({
       if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
     }
 
+    const after = await readSession(client);
+    if (client !== currentClient()) return false;
+    if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
+    const bracketed = !!before && before === after;
+    if (!bracketed && retry) setImmediate(() => {
+      if (client === currentClient() && epoch === inventoryEpoch) {
+        void refreshInventory(false).then((changed) => { if (changed) change(); });
+      }
+    });
+    if (before && after && before !== after) return false;
+    // Only matching probes around the scan publish a new scope; otherwise keep the last coherent one. Scoped writes verify it live.
+    const sessionId = bracketed ? after : current().daemon.sessionId;
+    const config = bracketed && observedConfig ? observedConfig : { configPath: current().daemon.configPath, configId: current().daemon.configId };
+    // Associate profiles with the configuration being published, not the raw probe.
+    const mounts = await readMounts(observedMounts.status === 'fulfilled' ? Promise.resolve(observedMounts.value)
+      : Promise.reject(observedMounts.reason), hostPlatform, !attached, config.configId);
+    if (client !== currentClient()) return false;
+    if (epoch !== inventoryEpoch) return inventoryRequest ?? false;
+    // Another process answered at this endpoint: drop inventory carried over from the previous one.
+    const replaced = current().daemon.sessionId !== null && sessionId !== current().daemon.sessionId;
+    if (replaced) remoteFingerprint = undefined;
+
     const fingerprint = remotes.status === 'fulfilled' ? remotes.value.fingerprint : undefined;
     let inventoryChanged = fingerprint !== undefined && fingerprint !== remoteFingerprint;
     if (!attached && inventoryChanged && remoteFingerprint !== undefined) {
@@ -139,7 +174,7 @@ export function observeDaemonData({
 
     const wasRunning = current().daemon.state === 'running';
     const markReady = prepareRunning(attached, wasRunning);
-    const invalidated = inventoryInvalidated;
+    const invalidated = inventoryInvalidated || replaced;
     inventoryInvalidated = false;
     if (inventoryChanged) remoteFingerprint = fingerprint;
     inventoryError = remotes.status === 'rejected' ? errorMessage(remotes.reason) : null;
@@ -148,27 +183,31 @@ export function observeDaemonData({
       if (limit.status === 'fulfilled') bandwidth = limit.value;
     }
     const previous = current();
+    const mountUpdate = mountPatch(mountEpoch, mounts);
+    if (replaced) oldestValidMountsEpoch = Math.max(oldestValidMountsEpoch, mountEpoch);
     updateData({
-      ...(mounts.status === 'fulfilled' ? mountPatch(mountEpoch, mounts.value) : undefined),
+      mounts: mountUpdate?.mounts ?? (replaced ? [] : config.configId === previous.daemon.configId
+        ? previous.mounts : previous.mounts.map((mount) => ({ ...mount, profileId: null }))),
       remoteRevision: previous.remoteRevision + Number(invalidated || inventoryChanged),
       remotes: remotes.status === 'fulfilled' ? remotes.value.remotes : invalidated ? [] : previous.remotes,
       stats: previous.stats && { ...previous.stats, ...bandwidth },
       daemon: {
         state: 'running', version: reportedVersion, attached, hostPlatform, error: null,
-        pid: daemonPid, mountTypes, configPath: paths.status === 'fulfilled' ? paths.value.config : previous.daemon.configPath,
+        pid: daemonPid, mountTypes, ...config, sessionId,
       },
     });
     const changed = snapshotChanged(previous, current());
     if (!wasRunning) await refreshTelemetry();
-    if (client === currentClient() && current().daemon.state === 'running') markReady?.();
+    // Startup hooks (auto-mount) wait for a verified session.
+    if (client === currentClient() && current().daemon.state === 'running' && current().daemon.sessionId !== null) markReady?.();
     return changed;
   }
 
-  function refreshInventory(): Promise<boolean> {
+  function refreshInventory(retry = true): Promise<boolean> {
     const client = currentClient();
     if (!client) return Promise.resolve(false);
     if (inventoryRequest) return inventoryRequest;
-    const request = collectInventory(client).finally(() => { if (inventoryRequest === request) inventoryRequest = undefined; });
+    const request = collectInventory(client, retry).finally(() => { if (inventoryRequest === request) inventoryRequest = undefined; });
     return inventoryRequest = request;
   }
 
@@ -183,7 +222,7 @@ export function observeDaemonData({
       await Promise.all([refreshInventory(), refreshTelemetry()]);
       return current();
     },
-    refreshInventory,
+    refreshInventory: () => refreshInventory(),
     refreshTelemetry,
     async refreshMounts(): Promise<void> {
       const { state, hostPlatform, mode } = current().daemon;
@@ -192,8 +231,16 @@ export function observeDaemonData({
       const epoch = ++mountsEpoch;
       // A mount action supersedes observations already in flight.
       oldestValidMountsEpoch = epoch;
-      const mounts = await readMounts(client, hostPlatform, mode === 'managed');
+      const identity = probeIdentity().catch(() => null);
+      const mounts = await readMounts(client.observeMounts(hostPlatform === 'win32'), hostPlatform, mode === 'managed', identity.then((verified) => verified?.configId ?? null));
+      const verified = await identity;
       if (client !== currentClient()) return;
+      // The published identity is stale: a full refresh replaces the inventory. Unverified reads associate no profiles.
+      const published = current().daemon;
+      if (verified && (verified.sessionId !== published.sessionId || verified.configId !== published.configId)) {
+        void refreshInventory();
+        return;
+      }
       const patch = mountPatch(epoch, mounts);
       if (patch) updateData(patch);
     },

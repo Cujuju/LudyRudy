@@ -4,7 +4,7 @@ import { openJobManager } from './jobManager';
 import { RcloneClient } from './rcloneClient';
 
 const draft: SyncJob = {
-  id: 'backup', name: 'Backup', mode: 'sync', source: 'drive:photos', destination: 'vault:backup',
+  id: 'backup', configId: 'config', name: 'Backup', mode: 'sync', source: 'drive:photos', destination: 'vault:backup',
   excludes: ['*.tmp'], dryRunDefault: true, enabled: true,
 };
 
@@ -14,7 +14,7 @@ function fixture(initial: SyncJob[] = [draft], platform: string | null = 'linux'
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input) => {
     switch (new URL(String(input)).pathname) {
       case '/sync/sync':
-      case '/sync/copy': return Response.json({ jobid: 16, executeId: 'daemon' });
+      case '/sync/copy': return Response.json({ jobid: 16, executeId: status.executeId });
       case '/job/list': return Response.json({ executeId: status.executeId, jobids: listedJobs });
       case '/job/status': return Response.json(status);
       case '/job/stop':
@@ -31,13 +31,15 @@ function fixture(initial: SyncJob[] = [draft], platform: string | null = 'linux'
   const rc = new RcloneClient('http://localhost:5572');
   let current = true;
   const disconnect = () => { current = false; };
+  const verifyIdentity = vi.fn().mockResolvedValue({ configId: draft.configId, sessionId: status.executeId });
   const manager = openJobManager({
+    verifyIdentity,
     client: () => rc, isCurrentClient: (client) => current && client === rc,
     platform: () => platform,
     hasRemote: (name) => ['drive', 'vault', 'v'].includes(name),
     jobs: () => jobs, save: (value) => { jobs = value; }, notify, change,
   });
-  return { manager, fetch, status, listedJobs, notify, change, disconnect };
+  return { manager, fetch, status, listedJobs, notify, change, disconnect, verifyIdentity };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -50,32 +52,38 @@ describe('JobManager', () => {
     ['linux', '/srv/photos/', 'v:/backup', '/srv/photos', 'v:/backup'],
   ])('uses %s daemon path syntax when saving and running a job', async (platform, source, destination, srcFs, dstFs) => {
     const { manager, fetch } = fixture([], platform);
-    const job = manager.save({ ...draft, id: undefined, source, destination });
+    const job = await manager.save({ ...draft, id: undefined, source, destination });
     expect(job).toMatchObject({ source: srcFs, destination: dstFs });
     await manager.runJob(job.id);
     const write = fetch.mock.calls.find(([url]) => String(url).endsWith('/sync/sync'));
     expect(JSON.parse(String(write?.[1]?.body))).toMatchObject({ srcFs, dstFs });
   });
 
-  it.each(['/Pictures', '\\Pictures', 'C:Pictures', '\\\\server'])('rejects Windows paths missing their drive or share (%s)', (source) => {
+  it.each(['/Pictures', '\\Pictures', 'C:Pictures', '\\\\server'])('rejects Windows paths missing their drive or share (%s)', async (source) => {
     const { manager } = fixture([], 'win32');
-    expect(() => manager.save({ ...draft, id: undefined, source })).toThrow('absolute path on the daemon host');
+    await expect(manager.save({ ...draft, id: undefined, source })).rejects.toThrow('absolute path on the daemon host');
   });
 
-  it('rejects a foreign drive path without a matching configured remote', () => {
+  it('rejects a foreign drive path without a matching configured remote', async () => {
     const { manager } = fixture([], 'linux');
-    expect(() => manager.save({ ...draft, id: undefined, source: 'C:\\Pictures' })).toThrow('absolute path on the daemon host');
+    await expect(manager.save({ ...draft, id: undefined, source: 'C:\\Pictures' })).rejects.toThrow('absolute path on the daemon host');
   });
 
-  it('persists job changes and rejects malformed or identical endpoints', () => {
-    const { manager } = fixture([]);
+  it('owns job bindings and rejects malformed or identical paths', async () => {
+    const { manager, verifyIdentity } = fixture([]);
     const { id: _, ...input } = draft;
-    expect(() => manager.save({ ...input, destination: ':s3,token=x:' })).toThrow('configured remote path');
-    expect(() => manager.save({ ...input, destination: input.source })).toThrow('same');
-    const job = manager.save(input);
-    expect(manager.save({ ...job, mode: 'copy' }).mode).toBe('copy');
+    const injected = { configId: 'injected' };
+    await expect(manager.save({ ...input, destination: ':s3,token=x:' })).rejects.toThrow('configured remote path');
+    await expect(manager.save({ ...input, destination: input.source })).rejects.toThrow('same');
+    const job = await manager.save({ ...input, ...injected });
+    expect(job.configId).toBe(draft.configId);
+    const saved = manager.list().length;
+    verifyIdentity.mockRejectedValueOnce(new Error('Disconnected'));
+    await expect(manager.save(input)).rejects.toThrow('Disconnected');
+    expect(manager.list()).toHaveLength(saved);
+    await expect(manager.save({ ...job, mode: 'copy', ...injected })).resolves.toMatchObject({ mode: 'copy', configId: draft.configId });
     manager.delete(job.id);
-    expect(manager.list()).toEqual([]);
+    expect(manager.list()).toHaveLength(saved - 1);
   });
 
   it('dispatches async jobs, polls status and emits one completion notice', async () => {
@@ -99,20 +107,41 @@ describe('JobManager', () => {
 
   it('stops a running copy and uses the explicit dry-run override', async () => {
     const { manager, fetch, notify } = fixture([{ ...draft, mode: 'copy' }]);
-    await manager.runJob(draft.id, { dryRun: false });
+    const { runId } = await manager.runJob(draft.id, { dryRun: false });
     expect(new URL(String(fetch.mock.lastCall?.[0])).pathname).toBe('/sync/copy');
     expect(manager.runs()[0]?.dryRun).toBe(false);
-    await manager.stopJob(16);
+    await manager.stopJob(runId);
     expect(new URL(String(fetch.mock.lastCall?.[0])).pathname).toBe('/job/stop');
     await manager.poll();
     expect(manager.runs()[0]).toMatchObject({ state: 'stopped', error: null });
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it('stops only the selected run when a replacement process reuses its rclone job ID', async () => {
+    const { manager, fetch, status, verifyIdentity } = fixture();
+    const oldRun = await manager.runJob(draft.id);
+    status.executeId = 'replacement';
+    verifyIdentity.mockResolvedValue({ configId: draft.configId, sessionId: status.executeId });
+    const newRun = await manager.runJob(draft.id);
+    expect(newRun.rcloneJobId).toBe(oldRun.rcloneJobId);
+    expect(newRun.runId).not.toBe(oldRun.runId);
+
+    fetch.mockClear();
+    await manager.stopJob(oldRun.runId);
+    expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/job/list']);
+    await manager.stopJob(newRun.runId);
+    expect(new URL(String(fetch.mock.lastCall?.[0])).pathname).toBe('/job/stop');
+    await manager.poll();
+    expect(manager.runs()).toEqual([
+      expect.objectContaining({ runId: newRun.runId, state: 'stopped' }),
+      expect.objectContaining({ runId: oldRun.runId, state: 'unknown' }),
+    ]);
+  });
+
   it('preserves a job failure that races with a stop request', async () => {
     const { manager, status, notify } = fixture();
-    const { rcloneJobId } = await manager.runJob(draft.id);
-    await manager.stopJob(rcloneJobId);
+    const { rcloneJobId, runId } = await manager.runJob(draft.id);
+    await manager.stopJob(runId);
     status.error = 'directory not found';
     await manager.poll();
     expect(manager.runs()[0]).toMatchObject({
@@ -123,8 +152,8 @@ describe('JobManager', () => {
 
   it('records an unknown outcome when rclone reports success after a stop request', async () => {
     const { manager, status, notify } = fixture();
-    const { rcloneJobId } = await manager.runJob(draft.id);
-    await manager.stopJob(rcloneJobId);
+    const { rcloneJobId, runId } = await manager.runJob(draft.id);
+    await manager.stopJob(runId);
     status.success = true;
     await manager.poll();
     expect(manager.runs()).toEqual([expect.objectContaining({
@@ -145,11 +174,11 @@ describe('JobManager', () => {
     expect(manager.runs()[0]).toMatchObject({ state: 'failed', error });
   });
 
-  it('keeps a job stoppable after status failures and recovers its running state', async () => {
+  it('keeps a job stoppable after connection failures and recovers its running state', async () => {
     const { manager, fetch, notify } = fixture();
-    await manager.runJob(draft.id);
+    const { runId } = await manager.runJob(draft.id);
     for (let attempt = 0; attempt < 4; attempt++) {
-      fetch.mockRejectedValueOnce(new Error('Temporary status failure')).mockRejectedValueOnce(new Error('Temporary list failure'));
+      fetch.mockRejectedValueOnce(new Error('Temporary list failure'));
       await manager.poll();
     }
     expect(manager.runs()[0]).toMatchObject({ state: 'reconnecting', finishedAt: null });
@@ -160,7 +189,7 @@ describe('JobManager', () => {
     expect(manager.runs()[0]).toMatchObject({ state: 'running', error: null });
     fetch.mockRejectedValueOnce(new Error('Temporary status failure'));
     await manager.poll();
-    await manager.stopJob(16);
+    await manager.stopJob(runId);
     await manager.poll();
     expect(manager.runs()[0]?.state).toBe('stopped');
   });
@@ -174,32 +203,24 @@ describe('JobManager', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a restart when job status fails and job list reports another execution', async () => {
-    const { manager, fetch, status } = fixture();
-    await manager.runJob(draft.id);
-    status.executeId = 'new daemon';
-    fetch.mockRejectedValueOnce(new Error('Job status unavailable'));
-    await manager.poll();
-    expect(manager.runs()[0]).toMatchObject({ state: 'failed', error: 'The rclone daemon restarted.' });
-  });
-
   it('reports an unknown outcome when the same daemon no longer lists the job', async () => {
     const { manager, fetch, listedJobs, notify } = fixture();
     await manager.runJob(draft.id);
     listedJobs.length = 0;
-    fetch.mockRejectedValueOnce(new Error('Status unavailable'));
+    fetch.mockImplementationOnce(fetch.getMockImplementation()!).mockRejectedValueOnce(new Error('Status unavailable'));
     await manager.poll();
     expect(manager.runs()[0]).toMatchObject({ state: 'unknown', finishedAt: expect.any(String) });
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it('emits a safe failure when the daemon instance changes', async () => {
-    const { manager, status, notify } = fixture();
-    await manager.runJob(draft.id);
+  it.each(['poll', 'stop'])('never sends a stale job ID to a new session on %s', async (action) => {
+    const { manager, fetch, status, notify } = fixture();
+    const { runId } = await manager.runJob(draft.id);
     status.executeId = 'other';
-    await expect(manager.stopJob(16)).rejects.toThrow('restarted');
-    await manager.poll();
-    expect(manager.runs()[0]).toMatchObject({ state: 'failed', error: 'The rclone daemon restarted.' });
-    expect(notify).toHaveBeenCalledExactlyOnceWith('jobFailed', 'Job failed', 'Backup');
+    fetch.mockClear();
+    await (action === 'poll' ? manager.poll() : manager.stopJob(runId));
+    expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/job/list']);
+    expect(manager.runs()[0]).toMatchObject({ state: 'unknown', error: expect.stringContaining('restarted') });
+    expect(notify).not.toHaveBeenCalled();
   });
 });

@@ -36,7 +36,7 @@ function moveOutcomeUnknown(error: unknown): boolean {
     || (error instanceof Error && error.message.endsWith(' timed out.'));
 }
 
-export async function moveFile(daemon: RcloneSupervisor, src: string, srcPath: string, dst: string, dstPath: string): Promise<void> {
+export async function moveFile(daemon: RcloneSupervisor, src: string, srcPath: string, dst: string, dstPath: string, recheck?: () => Promise<unknown>): Promise<void> {
   const rc = daemon.forRemote(src);
   daemon.forRemote(dst);
   const platform = daemon.current().daemon.hostPlatform;
@@ -46,6 +46,7 @@ export async function moveFile(daemon: RcloneSupervisor, src: string, srcPath: s
   const { caseInsensitive } = await rc.fsFeatures(src);
   if (src === dst) rejectAlias(from, to, caseInsensitive);
   await rc.requireMissingDestination(dst, to);
+  if (recheck) await recheck();
   if (daemon.forRemote(src) !== rc || daemon.forRemote(dst) !== rc) throw new Error(DAEMON_CHANGED);
 
   // A backend without conditional writes can overwrite a file created after rclone checks the destination.
@@ -93,7 +94,7 @@ async function folderProgress(
   return { progress: `Moved ${moved} of ${files.size} files; ${files.size - moved} remain in the source folder. ${CHECK_FOLDERS}`, overlap };
 }
 
-export async function moveDirectory(daemon: RcloneSupervisor, remote: string, source: string, destination: string): Promise<void> {
+export async function moveDirectory(daemon: RcloneSupervisor, remote: string, source: string, destination: string, recheck?: () => Promise<unknown>): Promise<void> {
   const rc = daemon.forRemote(remote);
   const platform = daemon.current().daemon.hostPlatform;
   const from = remotePath(source, false, platform);
@@ -104,6 +105,7 @@ export async function moveDirectory(daemon: RcloneSupervisor, remote: string, so
   if (overlapsTree(from, to, caseInsensitive)) throw new Error('Choose a destination outside the source tree.');
   await rc.requireMissingDestination(remote, to);
   const sourceEntries = await rc.listRecursive(remote, from);
+  if (recheck) await recheck();
   if (daemon.forRemote(remote) !== rc) throw new Error(DAEMON_CHANGED);
 
   // Not atomic: per-file moves can partially complete. Server-side folder moves (e.g. WebDAV MOVE with Overwrite) can replace entries created after preflight.

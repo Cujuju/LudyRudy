@@ -14,10 +14,15 @@ const STOP_TRANSFER_RATE = '128k';
 const JOB_TIMEOUT_MS = 5_000;
 const STOP_TEST_TIMEOUT_MS = 10_000;
 
-function jobManager({ rc }: ContractTarget) {
+function jobManager({ rc, daemon, configPath }: ContractTarget) {
   let jobs: SyncJob[] = [];
   return openJobManager({
     client: () => rc, isCurrentClient: (client) => client === rc,
+    verifyIdentity: daemon?.verifyIdentity ?? (async () => {
+      const { executeId } = await rc.call('job/list');
+      if (!executeId) throw new Error('Missing contract daemon session ID.');
+      return { configId: `attached:${JSON.stringify([rc.endpoint, configPath])}`, sessionId: executeId };
+    }),
     platform: () => process.platform, hasRemote: (name) => [MEMORY_REMOTE, CRYPT_REMOTE].includes(name),
     jobs: () => jobs, save: (next) => { jobs = next; }, notify: () => undefined, change: () => undefined,
   });
@@ -42,7 +47,7 @@ export function registerJobContracts(target: () => ContractTarget) {
     await seedFile(MEMORY_REMOTE, `${SOURCE}/${EXCLUDED}`);
     await seedFile(MEMORY_REMOTE, `${DESTINATION}/${STALE}`);
     const manager = jobManager(target());
-    const { id } = saveJob(manager, mode);
+    const { id } = await saveJob(manager, mode);
     const { rcloneJobId } = await manager.runJob(id);
     expect(rcloneJobId).toBeGreaterThan(0);
     await expectJobFinished(manager, rcloneJobId);
@@ -56,7 +61,7 @@ export function registerJobContracts(target: () => ContractTarget) {
     await seedFile(MEMORY_REMOTE, `${SOURCE}/${KEPT}`);
     await seedFile(MEMORY_REMOTE, `${DESTINATION}/${STALE}`);
     const manager = jobManager(target());
-    const job = saveJob(manager, 'sync');
+    const job = await saveJob(manager, 'sync');
     const run = await manager.runJob(job.id, { dryRun: true });
     expect(run.dryRun).toBe(true);
     await expectJobFinished(manager, run.rcloneJobId);
@@ -89,13 +94,13 @@ export function registerJobContracts(target: () => ContractTarget) {
     await seedFile(MEMORY_REMOTE, `${SOURCE}/${KEPT}`);
     await rc.call('core/bwlimit', { rate: STOP_TRANSFER_RATE });
     const manager = jobManager(target());
-    const job = saveJob(manager, 'copy', remoteFs(CRYPT_REMOTE));
-    const { rcloneJobId } = await manager.runJob(job.id);
+    const job = await saveJob(manager, 'copy', remoteFs(CRYPT_REMOTE));
+    const { rcloneJobId, runId } = await manager.runJob(job.id);
     const jobArgs = { jobid: rcloneJobId };
     await expect(rc.call('job/status', jobArgs)).resolves.toMatchObject({ finished: false });
     const call = vi.spyOn(rc, 'call');
     try {
-      await manager.stopJob(rcloneJobId);
+      await manager.stopJob(runId);
       expect(call).toHaveBeenCalledWith('job/stop', jobArgs);
     } finally {
       call.mockRestore();

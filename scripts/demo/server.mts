@@ -5,7 +5,7 @@ import type { RcResponse } from '../../src/main/rcloneResponses.ts';
 import { children, createDemoFiles } from './demoFiles.mts';
 import { createDemoJobs } from './demoJobs.mts';
 import {
-  asString, DEMO_TIMESTAMP, DemoOperationError, EMPTY_STATS, GIB, KIB, MIB, RELEASE_MOUNTS, TRANSFER, type DemoRcMethods,
+  asString, DEMO_CONFIG_PATH, DEMO_TIMESTAMP, DemoOperationError, EMPTY_STATS, GIB, KIB, MIB, RELEASE_MOUNTS, TRANSFER, type DemoRcMethods,
 } from './demoRcData.mts';
 import { VAULT_MOUNT } from './fixtures.mts';
 
@@ -69,6 +69,7 @@ function parseBandwidth(rate: unknown): RcResponse<'core/bwlimit'> {
 
 export async function startDemoRclone() {
   const auth = `demo:${randomUUID()}`;
+  const executeId = randomUUID();
   const authorization = `Basic ${Buffer.from(auth).toString('base64')}`;
   const mountPoints = new Map([[VAULT_MOUNT, { Fs: 'gdrive-vault:', MountPoint: VAULT_MOUNT, MountedOn: DEMO_TIMESTAMP }]]);
   let bandwidth = parseBandwidth(UNLIMITED_BANDWIDTH.rate);
@@ -84,7 +85,7 @@ export async function startDemoRclone() {
   let malformedHistory = false;
   let closing: Promise<void> | undefined;
 
-  const jobs = createDemoJobs();
+  const jobs = createDemoJobs(executeId);
   const { fsPath, methods: fileMethods, replaceBrowserListing, failNextBrowserListing, setLargeBrowserListing } =
     createDemoFiles(recordCopy, jobs.run);
 
@@ -188,7 +189,7 @@ export async function startDemoRclone() {
     return closing;
   }
   return {
-    endpoint: `http://127.0.0.1:${address.port}`, auth,
+    endpoint: `http://127.0.0.1:${address.port}`, auth, configPath: DEMO_CONFIG_PATH,
     close,
     replaceBrowserListing,
     failNextBrowserListing,
