@@ -83,7 +83,7 @@ export interface DesktopApi {
   copyFile(srcRemote: string, srcPath: string, dstRemote: string, dstPath: string): Promise<void>;
   moveFile(srcRemote: string, srcPath: string, dstRemote: string, dstPath: string): Promise<void>;
   moveDirectory(remote: string, source: string, destination: string): Promise<void>;
-  pickDirectory(): Promise<string | null>;
+  pickDirectory(defaultPath?: string): Promise<string | null>;
   pickRcloneBinary(): Promise<string | null>;
   uploadFiles(remote: string, remoteDir: string): Promise<UploadResult>;
   downloadFile(remote: string, remotePath: string, suggestedName?: string): Promise<boolean>;

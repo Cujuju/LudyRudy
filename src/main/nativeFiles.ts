@@ -1,6 +1,7 @@
 import { dialog, shell } from 'electron';
-import { basename, dirname, posix } from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, posix } from 'node:path';
+import { mkdir, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import type { UploadResult } from '@shared/ipc';
 import { remotePath } from '@shared/remotePath';
 import type { RemoteEntry } from '@shared/types';
@@ -25,7 +26,21 @@ async function withDialogFocus<T>(open: (parent: ReturnType<typeof mainWindow>) 
 }
 
 function openDialog(options: Electron.OpenDialogOptions): Promise<Electron.OpenDialogReturnValue> {
+  if (process.platform === 'win32') options.properties = [...(options.properties ?? []), 'dontAddToRecent'];
   return withDialogFocus((parent) => parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
+}
+
+async function directoryDialogPath(defaultPath?: string): Promise<string> {
+  if (typeof defaultPath === 'string' && isAbsolute(defaultPath) && !/^[/\\]{2}/.test(defaultPath)) {
+    let path = defaultPath;
+    while (true) {
+      if ((await stat(path).catch(() => null))?.isDirectory()) return path;
+      const parent = dirname(path);
+      if (parent === path) break;
+      path = parent;
+    }
+  }
+  return homedir();
 }
 
 export function nativeFiles(daemon: RcloneSupervisor) {
@@ -35,8 +50,10 @@ export function nativeFiles(daemon: RcloneSupervisor) {
   }
 
   return {
-    async pickDirectory(): Promise<string | null> {
-      const { filePaths, canceled } = await openDialog({ properties: ['openDirectory', 'createDirectory'] });
+    async pickDirectory(defaultPath?: string): Promise<string | null> {
+      const { filePaths, canceled } = await openDialog({
+        properties: ['openDirectory', 'createDirectory'], defaultPath: await directoryDialogPath(defaultPath),
+      });
       return canceled ? null : filePaths[0] ?? null;
     },
     async pickRcloneBinary(): Promise<string | null> {

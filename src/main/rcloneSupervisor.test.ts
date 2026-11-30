@@ -646,6 +646,47 @@ describe('RcloneSupervisor', () => {
     expect(daemon.current().remoteRevision).toBeGreaterThan(initial.remoteRevision);
     expect(daemon.current().remotes).toEqual(initial.remotes);
     expect(JSON.stringify(daemon.current())).not.toContain(dump.drive.token);
+    expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).not.toContain('/fscache/clear');
+    await daemon.stop();
+  });
+
+  it('clears the managed FS cache for config changes and retries a failed clear', async () => {
+    const child = new FakeChild();
+    mocks.spawn.mockReturnValue(child);
+    const fetch = fixture(() => child.close());
+    const fallback = fetch.getMockImplementation()!;
+    const clear = vi.fn(() => Response.json({}));
+    let scope = 'drive';
+    const token = { access_token: crypto.randomUUID(), expiry: '2026-01-01T00:00:00Z', refresh_token: crypto.randomUUID() };
+    fetch.mockImplementation(async (url, init) => {
+      switch (new URL(String(url)).pathname) {
+        case '/config/dump': return Response.json({ drive: { type: 'drive', scope, token: JSON.stringify(token) } });
+        case '/fscache/clear': return clear();
+        default: return fallback(url, init);
+      }
+    });
+    const daemon = openDaemon();
+    await daemon.start();
+    const { remoteRevision } = daemon.current();
+
+    Object.assign(token, { access_token: crypto.randomUUID(), expiry: '2026-01-02T00:00:00Z' });
+    await daemon.refreshInventory();
+    expect(clear).not.toHaveBeenCalled();
+    expect(daemon.current().remoteRevision).toBe(remoteRevision);
+
+    scope = 'drive.readonly';
+    await daemon.refreshInventory();
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(daemon.current().remoteRevision).toBe(remoteRevision + 1);
+
+    token.refresh_token = crypto.randomUUID();
+    clear.mockReturnValueOnce(Response.json({}, { status: 500 }));
+    await daemon.refreshInventory();
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(daemon.current().remoteRevision).toBe(remoteRevision + 1);
+    await daemon.refreshInventory();
+    expect(clear).toHaveBeenCalledTimes(3);
+    expect(daemon.current().remoteRevision).toBe(remoteRevision + 2);
     await daemon.stop();
   });
 
@@ -795,6 +836,7 @@ describe('RcloneSupervisor', () => {
     expect(args).toEqual([
       'rcd', '--rc-addr', expect.stringMatching(/^127\.0\.0\.1:[1-9]\d+$/), '--config', join(directory, 'rclone.conf'),
       '--cache-dir', join(directory, 'cache'), '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false',
+      '--fs-cache-expire-duration', '2h',
     ]);
     expect(env).toMatchObject({
       RCLONE_RC_USER: expect.stringMatching(/^[0-9a-f]{64}$/),

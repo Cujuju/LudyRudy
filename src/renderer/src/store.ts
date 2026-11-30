@@ -4,7 +4,8 @@ import type { Page } from './components/Sidebar';
 import type { BuildInfo } from '@shared/buildInfo';
 import type { AppSnapshot } from '@shared/ipc';
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/settings';
-import { createBrowserCache } from './lib/browserCache';
+import { BROWSER_VIEW_KEY, browserLocation, createBrowserCache, isBrowserView, type BrowserView } from './lib/browserCache';
+import { readView } from './lib/persisted';
 
 export const SETTINGS_SECTIONS = ['General', 'Appearance', 'Daemon & Security', 'Notifications', 'Updates', 'About'] as const;
 export type SettingsSection = typeof SETTINGS_SECTIONS[number];
@@ -33,7 +34,18 @@ export function createAppStore() {
 
   const reportError = (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause));
   const applySnapshot = (value: AppSnapshot) => {
-    if (browserSessionKey(value) !== untrack(browserKey)) browserCache.clear();
+    const nextKey = browserSessionKey(value);
+    if (nextKey !== untrack(browserKey)) {
+      browserCache.clear();
+      if (nextKey !== undefined) {
+        const target = untrack(browserTarget) ?? readView<BrowserView | undefined>(BROWSER_VIEW_KEY, undefined, isBrowserView);
+        const location = browserLocation(target, value.remotes);
+        if (location) {
+          const { remote, path } = location;
+          browserCache.prefetchDirectory(remote, path, () => api.browse(remote, path));
+        }
+      }
+    }
     setSnapshot(value);
   };
 

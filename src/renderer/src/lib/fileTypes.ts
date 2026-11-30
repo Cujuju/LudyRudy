@@ -142,13 +142,19 @@ export interface IndexedEntry {
   timestamp: number;
 }
 
-export function indexEntries(entries: readonly RemoteEntry[]): IndexedEntry[] {
-  return entries.map((entry) => ({
+const indexedListings = new WeakMap<readonly RemoteEntry[], readonly IndexedEntry[]>();
+
+export function indexEntries(entries: readonly RemoteEntry[]): readonly IndexedEntry[] {
+  const cached = indexedListings.get(entries);
+  if (cached) return cached;
+  const indexed = entries.map((entry) => ({
     entry,
     searchName: entry.name.toLowerCase(),
     type: classifyEntry(entry),
     timestamp: timestampOf(entry.modTime),
   }));
+  indexedListings.set(entries, indexed);
+  return indexed;
 }
 
 function entryComparator(key: SortKey): (a: IndexedEntry, b: IndexedEntry) => number {
