@@ -428,13 +428,34 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
       box.left >= view.left && box.right <= view.left + viewport.clientWidth;
   })()`)) || null, abort);
 
-  await page.eval(`(() => {
+  // Native Tab steps: report where focus went when a probe times out.
+  const withFocusSnapshot = async <T,>(step: Promise<T>): Promise<T> => step.catch(async (error: unknown) => {
+    const snapshot = await page.eval<string>(`(() => {
+      const viewport = document.querySelector(${JSON.stringify(fileList)});
+      const active = document.activeElement;
+      const rect = (el) => el && (({ top, bottom, left, right }) => ({ top, bottom, left, right }))(el.getBoundingClientRect());
+      return JSON.stringify({ scrollTop: viewport.scrollTop, view: rect(viewport), clientHeight: viewport.clientHeight,
+        headerBottom: viewport.querySelector('thead th').getBoundingClientRect().bottom,
+        active: { tag: active?.tagName, label: active?.getAttribute('aria-label') ?? active?.textContent?.slice(0, 40),
+          row: active?.closest('tr')?.getAttribute('aria-rowindex'), tabIndex: active?.tabIndex, rect: rect(active) },
+        tabbableRows: [...viewport.querySelectorAll('tbody tr')].filter((row) => row.querySelector('button[tabindex="0"]'))
+          .map((row) => row.getAttribute('aria-rowindex')) });
+    })()`).catch((snapshotError: unknown) => `unavailable: ${String(snapshotError)}`);
+    throw new Error(`${error instanceof Error ? error.message : String(error)}; focus snapshot ${snapshot}`);
+  });
+
+  await page.eval(`document.querySelector(${JSON.stringify(fileList)}).scrollTop = ${midScroll}`);
+  await until('header focused with tabbable rows rendered for the new offset', async () => (await page.eval<boolean>(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
-    viewport.scrollTop = ${midScroll};
-    [...viewport.querySelectorAll('thead button')].at(-1).focus();
-  })()`);
+    const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
+    const button = viewport.querySelector('tbody button[tabindex="0"]:enabled');
+    if (!button || button.getBoundingClientRect().top < top) return false;
+    const header = [...viewport.querySelectorAll('thead button')].at(-1);
+    header.focus();
+    return document.activeElement === header;
+  })()`)) || null, abort);
   await key('Tab');
-  await until('Tab from the sticky header lands on a visible row', async () => (await page.eval<boolean>(`(() => {
+  await withFocusSnapshot(until('Tab from the sticky header lands on a visible row', async () => (await page.eval<boolean>(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
     const active = document.activeElement;
     if (!active?.closest('tbody tr[aria-rowindex]')) return false;
@@ -442,7 +463,7 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
     const box = active.getBoundingClientRect();
     const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
     return box.top >= top && box.bottom <= view.top + viewport.clientHeight;
-  })()`)) || null, abort);
+  })()`)) || null, abort));
 
   // Spacer rounding at this offset leaves the row above the first tabbable row exactly on the boundary.
   const boundaryScroll = 4_000_099;
@@ -456,7 +477,7 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
     return document.activeElement === button ? Number(button.closest('tr').getAttribute('aria-rowindex')) : null;
   })()`), abort);
   await key('Tab', CDP_SHIFT_MODIFIER);
-  await until('Shift+Tab from the first tabbable row reaches the row above, visible', async () => (await page.eval<boolean>(`(() => {
+  await withFocusSnapshot(until('Shift+Tab from the first tabbable row reaches the row above, visible', async () => (await page.eval<boolean>(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
     const active = document.activeElement;
     if (!active?.closest('tr[aria-rowindex="${firstTabbable - 1}"]')) return false;
@@ -464,7 +485,7 @@ async function verifyUi(page: Cdp, abort: () => string | null, daemon: Awaited<R
     const box = active.getBoundingClientRect();
     const top = viewport.querySelector('thead th').getBoundingClientRect().bottom;
     return box.top >= top && box.bottom <= view.top + viewport.clientHeight;
-  })()`)) || null, abort);
+  })()`)) || null, abort));
 
   await page.eval(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
