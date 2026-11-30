@@ -1,5 +1,6 @@
 import { parentRemotePath, remotePath } from '@shared/remotePath';
-import type { RemoteEntry } from '@shared/types';
+import type { EntryRef, RemoteEntry } from '@shared/types';
+import type { openDirectories } from './directories';
 import { emptyIfPathMissing, NO_CLOBBER, RcloneHttpError, RcloneUnavailableError, remoteFs, type RcloneClient } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
@@ -9,6 +10,18 @@ const FILE_UNCONFIRMED = 'Could not confirm whether the move completed. Check bo
 const FOLDER_UNCONFIRMED = `Could not confirm whether the folder move completed. ${CHECK_FOLDERS}`;
 const PROGRESS_UNCONFIRMED = `Some files may have moved. ${CHECK_FOLDERS}`;
 const GATEWAY_UNCONFIRMED_STATUSES = new Set([502, 504]);
+
+export function fileMoves(daemon: RcloneSupervisor, directories: ReturnType<typeof openDirectories>) {
+  return {
+    async moveFile(entry: EntryRef, destination: string, recheck?: () => Promise<unknown>): Promise<void> {
+      const { remote } = entry.parent;
+      await moveFile(daemon, remote, directories.entryPath(entry), remote, destination, recheck);
+    },
+    async moveDirectory(entry: EntryRef, destination: string, recheck?: () => Promise<unknown>): Promise<void> {
+      await moveDirectory(daemon, entry.parent.remote, directories.entryPath(entry), destination, recheck);
+    },
+  };
+}
 
 export function pathKey(path: string, caseInsensitive: boolean): string {
   const normalized = path.normalize('NFC');

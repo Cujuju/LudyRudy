@@ -48,6 +48,17 @@ export async function smoke(): Promise<string[]> {
     await verifyTransfers(ui, app.daemon);
     await verifyLogs(ui);
     await verifySettings(ui);
+    const created = await page.eval<boolean>(`window.api.createRemote({ name: 'smoke-files', type: 'memory', parameters: {} })
+      .then(({ state }) => state === 'complete')`);
+    if (!created) throw new Error('Could not create the smoke file remote.');
+    for (const name of ['copy.pdf', 'occupied.pdf']) {
+      const response = await fetch(new URL('/operations/copyfile', app.daemon.endpoint), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Basic ${Buffer.from(app.daemon.auth).toString('base64')}` },
+        body: JSON.stringify({ srcFs: 'gdrive:', srcRemote: 'schedule.pdf', dstFs: 'smoke-files:', dstRemote: `folder/${name}` }),
+      });
+      if (!response.ok) throw new Error(`Could not seed ${name} for smoke.`);
+    }
     const verified = await page.eval<boolean>(`(async () => {
       const api = window.api;
       const { sessionId, configId } = (await api.initialize()).snapshot.daemon;
@@ -58,34 +69,35 @@ export async function smoke(): Promise<string[]> {
       const badOverride = await api.updateDaemon({ binaryPath: ${JSON.stringify(import.meta.dirname)} })
         .then(() => false, (error) => error.message.includes('executable rclone binary'));
       if (!badOverride || (await api.initialize()).settings.daemon.binaryPath) return false;
-      const vaultFiles = await api.browse('gdrive-vault', '');
+      const vaultFiles = await api.browse({ remote: 'gdrive-vault', path: '' });
       if (vaultFiles.find(({ name }) => name === 'journal.txt')?.encrypted !== 'encrypted-journal') return false;
       const mountPoint = '${process.platform === 'win32' ? 'Z:/' : '/demo/smoke'}';
       const options = { name: 'Smoke', remote: 'smoke-files', remotePath: '', mountPoint, autoMount: false,
         vfsCacheMaxSize: '', vfsCacheMaxAge: '', readOnly: true, extraFlags: [] };
-      if ((await api.createRemote({ name: 'smoke-files', type: 'memory', parameters: {} })).state !== 'complete') return false;
+      const root = { remote: 'smoke-files', path: '' };
+      const folder = { remote: root.remote, path: 'folder' };
+      const has = async (dir, name) => (await api.browse(dir)).some((entry) => entry.name === name);
       if (${process.platform !== 'win32'}) {
         const literal = ${JSON.stringify('literal\\name\r\n')};
-        await api.mkdir(scope, 'smoke-files', literal);
-        if (!(await api.browse('smoke-files', '')).some((entry) => entry.path === literal)) return false;
-        await api.purge(scope, 'smoke-files', literal);
-        if ((await api.browse('smoke-files', '')).some((entry) => entry.path === literal)) return false;
+        await api.mkdir(scope, root, literal);
+        if (!(await has(root, literal))) return false;
+        await api.purge(scope, { parent: root, name: literal });
+        if (await has(root, literal)) return false;
       }
       if ((await api.createCryptRemote({ name: 'smoke-vault', targetRemote: 'smoke-files', targetPath: 'vault',
         password: await api.generateSecret(), filenameEncryption: 'standard', directoryNameEncryption: true })).state !== 'complete') return false;
       if ((await api.updateRemote({ name: 'smoke-vault', type: 'crypt', parameters: { directory_name_encryption: false } })).state !== 'complete') return false;
       await api.testRemote('smoke-files');
-      await api.mkdir(scope, 'smoke-files', 'folder');
-      await api.copyFile(scope, 'gdrive', 'schedule.pdf', 'smoke-files', 'folder/copy.pdf');
-      await api.copyFile(scope, 'gdrive', 'schedule.pdf', 'smoke-files', 'folder/occupied.pdf');
-      const collidingMove = await api.moveFile(scope, 'smoke-files', 'folder/copy.pdf', 'smoke-files', 'folder/occupied.pdf')
+      await api.mkdir(scope, root, 'folder');
+      const source = { parent: folder, name: 'copy.pdf' };
+      const collidingMove = await api.moveFile(scope, source, 'folder/occupied.pdf')
         .then(() => false, (error) => error.message.includes('destination already exists'));
-      if (!collidingMove || !(await api.stat('smoke-files', 'folder/copy.pdf'))) return false;
-      await api.moveFile(scope, 'smoke-files', 'folder/copy.pdf', 'smoke-files', 'folder/moved.pdf');
-      if (!(await api.stat('smoke-files', 'folder/moved.pdf')) || (await api.stat('smoke-files', 'folder/copy.pdf'))) return false;
-      await api.deleteFile(scope, 'smoke-files', 'folder/moved.pdf');
-      await api.purge(scope, 'smoke-files', 'folder');
-      if (await api.stat('smoke-files', 'folder')) return false;
+      if (!collidingMove || !(await has(folder, source.name))) return false;
+      await api.moveFile(scope, source, 'folder/moved.pdf');
+      if (!(await has(folder, 'moved.pdf')) || (await has(folder, source.name))) return false;
+      await api.deleteFile(scope, { parent: folder, name: 'moved.pdf' });
+      await api.purge(scope, { parent: root, name: 'folder' });
+      if (await has(root, 'folder')) return false;
       const profile = await api.saveMountProfile(scope, options);
       const mounted = await api.mountProfile(scope, profile.id);
       if (!(await api.listVfs()).includes('smoke-files:')) return false;

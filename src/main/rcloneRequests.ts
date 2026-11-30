@@ -1,7 +1,8 @@
 import type { MountProfile, RemoteParameters } from '@shared/types';
 
 type NoParams = Record<string, never>;
-export interface RcFile { fs: string; remote: string }
+export type RcFs = string | ({ _name: string } & Record<string, string>);
+export interface RcFile { fs: RcFs; remote: string }
 export interface RcListRequest extends RcFile { _config?: { UseServerModTime?: boolean }; opt?: { showEncrypted?: boolean; recurse?: boolean } }
 // Clear inherited settings to force comparison and preserve destination names.
 // rclone checks Immutable before transfer. A destination created during transfer can be replaced without an atomic create-only write.
@@ -11,7 +12,7 @@ export const NO_CLOBBER = {
 } as const;
 // Allow explicit replacement while retaining the settings that force a copy to the requested name.
 export const REPLACE_EXISTING = { ...NO_CLOBBER, Immutable: false } as const;
-export interface RcCopyFile { srcFs: string; srcRemote: string; dstFs: string; dstRemote: string; _config?: typeof NO_CLOBBER }
+export interface RcCopyFile { srcFs: RcFs; srcRemote: string; dstFs: RcFs; dstRemote: string; _config?: typeof NO_CLOBBER }
 export interface RcMountOptions {
   fs: string;
   mountPoint: string;

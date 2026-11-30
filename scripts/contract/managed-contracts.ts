@@ -14,6 +14,15 @@ import {
 import { moveDaemon } from './file-contracts';
 
 export function registerManagedContracts(target: () => ContractTarget, fixtureTimeoutMs: number) {
+  it('operations/list accepts a structured Fs object', async () => {
+    const { rc, localDir } = target();
+    const remote = 'contract-local';
+    await createConfig(rc, remote, 'local');
+    const expected = await rc.call('operations/list', { fs: remoteFs(remote, localDir), remote: '' });
+    expect(expected.list).toContainEqual(expect.objectContaining({ Path: SEEDS.original.path }));
+    await expect(rc.call('operations/list', { fs: { _name: remote, _root: localDir }, remote: '' })).resolves.toEqual(expected);
+  });
+
   it('operations/copyfile only replaces an occupied file with explicit replacement', async () => {
     const { rc, localDir } = target();
     const destination = 'occupied.txt';

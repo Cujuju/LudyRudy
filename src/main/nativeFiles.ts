@@ -3,10 +3,10 @@ import { basename, dirname, isAbsolute, posix } from 'node:path';
 import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import type { UploadResult } from '@shared/ipc';
-import { remotePath } from '@shared/remotePath';
-import type { RemoteEntry } from '@shared/types';
+import type { DirectoryRef, EntryRef, RemoteEntry } from '@shared/types';
+import type { openDirectories } from './directories';
 import { errorMessage, managedPaths, type RcloneSupervisor } from './rcloneSupervisor';
-import { emptyIfPathMissing, NO_CLOBBER, REPLACE_EXISTING, remoteFs } from './rcloneClient';
+import { emptyIfPathMissing, NO_CLOBBER, REPLACE_EXISTING } from './rcloneClient';
 import { pathKey } from './fileMoves';
 import { profileFile } from './paths';
 import { mainWindow } from './window';
@@ -43,10 +43,9 @@ async function directoryDialogPath(defaultPath?: string): Promise<string> {
   return homedir();
 }
 
-export function nativeFiles(daemon: RcloneSupervisor) {
-  function localTransfer(remote: string) {
+export function nativeFiles(daemon: RcloneSupervisor, directories: ReturnType<typeof openDirectories>) {
+  function requireManaged(): void {
     if (daemon.current().daemon.mode !== 'managed') throw new Error('Native file transfers require the managed daemon.');
-    return daemon.forRemote(remote);
   }
 
   return {
@@ -62,15 +61,16 @@ export function nativeFiles(daemon: RcloneSupervisor) {
       });
       return canceled ? null : filePaths[0] ?? null;
     },
-    async uploadFiles(remote: string, directory: string, recheck?: () => Promise<unknown>): Promise<UploadResult> {
-      const path = remotePath(directory, true, daemon.current().daemon.hostPlatform);
-      const rc = localTransfer(remote);
+    async uploadFiles(dir: DirectoryRef, recheck?: () => Promise<unknown>): Promise<UploadResult> {
+      requireManaged();
+      const { rc, request, requireCurrent } = directories.directoryFs(dir);
       const { filePaths, canceled } = await openDialog({ properties: ['openFile', 'multiSelections'] });
       const uploaded: string[] = [];
       if (canceled) return { uploaded };
-      if (rc !== localTransfer(remote)) throw new Error('The rclone daemon changed while choosing files.');
-      const { caseInsensitive } = await rc.fsFeatures(remote);
-      const entries = await rc.list(remote, path).catch(emptyIfPathMissing);
+      requireCurrent('The rclone daemon changed while choosing files.');
+      const { caseInsensitive } = await rc.fsFeatures(dir.remote);
+      requireCurrent('The rclone daemon changed during upload.');
+      const entries = await rc.listAt(request).catch(emptyIfPathMissing);
       const nameKey = (name: string) => pathKey(name, caseInsensitive);
       const entriesByKey = new Map<string, RemoteEntry[]>();
       for (const entry of entries) {
@@ -105,7 +105,7 @@ export function nativeFiles(daemon: RcloneSupervisor) {
         const { response } = await withDialogFocus((parent) =>
           parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
         if (buttons[response] === 'Cancel') return { uploaded };
-        if (rc !== localTransfer(remote)) throw new Error('The rclone daemon changed while resolving upload conflicts.');
+        requireCurrent('The rclone daemon changed while resolving upload conflicts.');
         replace = buttons[response] === 'Replace';
       }
       // Reserve the names kept by first occurrences before choosing any suffixes.
@@ -123,9 +123,9 @@ export function nativeFiles(daemon: RcloneSupervisor) {
         }
         try {
           if (recheck) await recheck();
-          if (rc !== localTransfer(remote)) throw new Error('The rclone daemon changed during upload.');
+          requireCurrent('The rclone daemon changed during upload.');
           await rc.call('operations/copyfile', {
-            srcFs: dirname(file), srcRemote: name, dstFs: remoteFs(remote), dstRemote: posix.join(path, destination),
+            srcFs: dirname(file), srcRemote: name, dstFs: request.fs, dstRemote: posix.join(request.remote, destination),
             _config: replacement ? REPLACE_EXISTING : NO_CLOBBER,
           });
           uploaded.push(destination);
@@ -138,10 +138,10 @@ export function nativeFiles(daemon: RcloneSupervisor) {
       }
       return { uploaded };
     },
-    async downloadFile(remote: string, source: string, suggestedName?: string, recheck?: () => Promise<unknown>): Promise<boolean> {
-      const path = remotePath(source, false, daemon.current().daemon.hostPlatform);
-      const rc = localTransfer(remote);
-      const fallback = posix.basename(path);
+    async downloadFile(entry: EntryRef, suggestedName?: string, recheck?: () => Promise<unknown>): Promise<boolean> {
+      requireManaged();
+      const { rc, request, requireCurrent } = directories.entryFs(entry);
+      const fallback = entry.name;
       const suggested = basename(suggestedName || fallback);
       const clean = (value: string) => process.platform === 'win32'
         ? value.replace(/[<>:"/\\|?*\x00-\x1f]/g, '') : value.replace(/\0/g, '');
@@ -151,8 +151,10 @@ export function nativeFiles(daemon: RcloneSupervisor) {
         parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options));
       if (canceled || !filePath) return false;
       if (recheck) await recheck();
-      if (rc !== localTransfer(remote)) throw new Error('The rclone daemon changed while choosing where to save the file.');
-      await rc.call('operations/copyfile', { srcFs: remoteFs(remote), srcRemote: path, dstFs: dirname(filePath), dstRemote: basename(filePath) });
+      requireCurrent('The rclone daemon changed while choosing where to save the file.');
+      await rc.call('operations/copyfile', {
+        srcFs: request.fs, srcRemote: request.remote, dstFs: dirname(filePath), dstRemote: basename(filePath),
+      });
       return true;
     },
     async openExternal(value: string): Promise<void> {

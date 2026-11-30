@@ -270,6 +270,8 @@ export function openDaemon(hooks: Hooks = {}) {
         || !snapshot.remotes.some((remote) => remote.name === name)) throw new Error('Unknown rclone remote.');
       return requireClient();
     },
+    remoteInventoryEpoch: data.remoteInventoryEpoch,
+    remoteConfigIdentity: data.remoteConfigIdentity,
     refresh: data.refresh,
     refreshInventory: data.refreshInventory,
     refreshTelemetry: data.refreshTelemetry,

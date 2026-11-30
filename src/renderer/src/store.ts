@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
-import { LOG_CAPACITY, type AuthSession, type DaemonScope, type DaemonStatus, type LogLine } from '@shared/types';
+import { LOG_CAPACITY, type AuthSession, type DaemonScope, type DaemonStatus, type DirectoryRef, type LogLine } from '@shared/types';
 import type { Page } from './components/Sidebar';
 import type { BuildInfo } from '@shared/buildInfo';
 import type { AppSnapshot } from '@shared/ipc';
@@ -31,7 +31,7 @@ export function createAppStore() {
   });
   const [logs, setLogs] = createSignal<LogLine[]>([]);
   const [auth, setAuth] = createSignal<AuthSession>();
-  const [browserTarget, setBrowserTarget] = createSignal<{ remote: string; path: string; filename?: string }>();
+  const [browserTarget, setBrowserTarget] = createSignal<DirectoryRef & { filename?: string }>();
   const [launchAtLoginSupported, setLaunchAtLoginSupported] = createSignal(false);
   const [maximized, setMaximized] = createSignal(false);
   const [settingsProblem, setSettingsProblem] = createSignal<string | null>(null);
@@ -49,11 +49,12 @@ export function createAppStore() {
     if (nextKey !== untrack(browserKey)) {
       browserCache.clear();
       if (nextKey !== undefined) {
-        const target = untrack(browserTarget) ?? readView<BrowserView | undefined>(BROWSER_VIEW_KEY, undefined, isBrowserView);
+        const target: DirectoryRef | undefined = untrack(browserTarget) ?? readView<BrowserView | undefined>(BROWSER_VIEW_KEY, undefined, isBrowserView);
         const location = browserLocation(target, value.remotes);
         if (location) {
           const { remote, path } = location;
-          browserCache.prefetchDirectory(remote, path, (signal) => browseDirectory(remote, path, signal));
+          const id = target?.remote === remote && target.path === path ? target.id : undefined;
+          browserCache.prefetchDirectory(remote, path, (signal) => browseDirectory({ remote, path, id }, signal));
         }
       }
     }

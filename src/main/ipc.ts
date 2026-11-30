@@ -4,9 +4,10 @@ import { appNotice } from '@shared/notice';
 import type { startNotices } from './notifier';
 import { INVOKE, SEND, type DesktopApi } from '@shared/ipc';
 import { parseBuildInfo } from '@shared/buildInfo';
-import type { DaemonScope } from '@shared/types';
+import type { DaemonScope, DirectoryRef, EntryRef } from '@shared/types';
 import { setConfigPassword } from './configPassword';
-import { moveDirectory, moveFile } from './fileMoves';
+import { openDirectories } from './directories';
+import { fileMoves } from './fileMoves';
 import type { openJobManager } from './jobManager';
 import { supportsLaunchAtLogin } from './loginItem';
 import type { openMountManager } from './mountManager';
@@ -196,16 +197,14 @@ export function registerIpc({ daemon, mounts, jobs, auth, remotes, current, refr
   invoke('deleteJob', (id) => Promise.resolve(jobs.delete(id)));
   invoke('runJob', scoped((identity, id: string, options?: Parameters<typeof jobs.runJob>[1]) => jobs.runJob(id, options, identity)));
   invoke('stopJob', scoped((_, runId: string) => jobs.stopJob(runId)));
+  const directories = openDirectories(daemon);
   const browseRequests = new Map<string, AbortController>();
-  invoke('browse', async (remote, path, requestId) => {
-    const rc = daemon.forRemote(remote);
-    const isCrypt = daemon.current().remotes.some((item) => item.name === remote && item.isCrypt);
-    const list = (signal?: AbortSignal) => rc.list(remote, browserPath(path, true), isCrypt, signal);
-    if (typeof requestId !== 'string') return list();
+  invoke('browse', async (dir, requestId) => {
+    if (typeof requestId !== 'string') return directories.browse(dir);
     const controller = new AbortController();
     browseRequests.set(requestId, controller);
     try {
-      return await list(controller.signal);
+      return await directories.browse(dir, controller.signal);
     } finally {
       browseRequests.delete(requestId);
     }
@@ -215,26 +214,15 @@ export function registerIpc({ daemon, mounts, jobs, auth, remotes, current, refr
     browseRequests.delete(requestId);
   });
   invoke('quota', (remote) => daemon.forRemote(remote).quota(remote));
-  invoke('stat', (remote, path) => daemon.forRemote(remote).stat(remote, browserPath(path, true)));
-  for (const [method, command] of [['mkdir', 'operations/mkdir'], ['deleteFile', 'operations/deletefile'], ['purge', 'operations/purge']] as const) {
-    invoke(method, scoped(async (_, remote: string, path: string) => {
-      await daemon.forRemote(remote).call(command, { fs: remoteFs(remote), remote: browserPath(path) });
-    }));
-  }
-  invoke('copyFile', scoped(async (_, src: string, srcPath: string, dst: string, dstPath: string) => {
-    const rc = daemon.forRemote(src);
-    daemon.forRemote(dst);
-    await rc.call('operations/copyfile', {
-      srcFs: remoteFs(src), srcRemote: browserPath(srcPath), dstFs: remoteFs(dst), dstRemote: browserPath(dstPath),
-    });
-  }));
-  invoke('moveFile', scoped(({ recheck }, src: string, srcPath: string, dst: string, dstPath: string) =>
-    moveFile(daemon, src, srcPath, dst, dstPath, recheck)));
-  invoke('moveDirectory', scoped(({ recheck }, remote: string, source: string, destination: string) =>
-    moveDirectory(daemon, remote, source, destination, recheck)));
-  const native = nativeFiles(daemon);
-  invoke('uploadFiles', scoped(({ recheck }, remote: string, path: string) => native.uploadFiles(remote, path, recheck)));
-  invoke('downloadFile', scoped(({ recheck }, remote: string, path: string, name?: string) => native.downloadFile(remote, path, name, recheck)));
+  invoke('mkdir', scoped(({ recheck }, base: DirectoryRef, path: string) => directories.mkdir(base, path, recheck)));
+  invoke('deleteFile', scoped(({ recheck }, entry: EntryRef) => directories.deleteFile(entry, recheck)));
+  invoke('purge', scoped(({ recheck }, entry: EntryRef) => directories.purge(entry, recheck)));
+  const moves = fileMoves(daemon, directories);
+  invoke('moveFile', scoped(({ recheck }, entry: EntryRef, destination: string) => moves.moveFile(entry, destination, recheck)));
+  invoke('moveDirectory', scoped(({ recheck }, entry: EntryRef, destination: string) => moves.moveDirectory(entry, destination, recheck)));
+  const native = nativeFiles(daemon, directories);
+  invoke('uploadFiles', scoped(({ recheck }, dir: DirectoryRef) => native.uploadFiles(dir, recheck)));
+  invoke('downloadFile', scoped(({ recheck }, entry: EntryRef, name?: string) => native.downloadFile(entry, name, recheck)));
   for (const method of ['pickDirectory', 'pickRcloneBinary', 'openExternal', 'openPath'] as const) {
     invoke(method, native[method]);
   }

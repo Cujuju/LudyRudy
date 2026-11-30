@@ -1,0 +1,165 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { openDirectories } from './directories';
+import { RcloneClient, type RcFile } from './rcloneClient';
+import type { RcItem } from './rcloneResponses';
+import { openDaemon, type RcloneSupervisor } from './rcloneSupervisor';
+
+const root = { remote: 'cloud', path: '' };
+const docs = { ...root, path: 'Docs', id: 'docs-id' };
+const fsFor = (id: string) => ({
+  _name: root.remote, root_folder_id: id, shared_with_me: 'false', starred_only: 'false',
+});
+const folder = (name: string, ID: string): RcItem => ({ Name: name, Path: name, ID, Size: -1, IsDir: true });
+const docsListing = () => Response.json({ list: [folder(docs.path, docs.id)] });
+
+vi.mock('./paths', () => ({ argument: () => undefined, resolveRclone: () => ({ binaryPath: null, binarySource: null }) }));
+vi.mock('./prereqs', () => ({ mountBackend: () => ({ available: false }) }));
+vi.mock('./settingsStore', () => ({ getSettings: () => ({ daemon: { endpoint: 'http://localhost:5572' }, mounts: [] }) }));
+
+afterEach(() => vi.unstubAllGlobals());
+
+function fakeRc(type = 'drive') {
+  const rc = new RcloneClient('http://localhost:5572');
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  vi.stubGlobal('fetch', fetch);
+  const config = { fingerprint: 'fixture', appDataRoot: false, hasResourceKey: false };
+  const daemon = {
+    current: () => ({ daemon: { state: 'running', hostPlatform: 'linux', pid: 1 },
+      remotes: [{ name: root.remote, type, isCrypt: type === 'crypt' }] }),
+    forRemote: () => rc,
+    isCurrentClient: (client: RcloneClient) => client === rc,
+    remoteInventoryEpoch: () => 0,
+    remoteConfigIdentity: () => config,
+  } as unknown as RcloneSupervisor;
+  const requests = () => fetch.mock.calls.map(([url, options]) => [
+    new URL(String(url)).pathname, JSON.parse(String(options?.body)) as unknown,
+  ]);
+  return { directories: openDirectories(daemon), fetch, requests };
+}
+
+async function attachedRc(config: Record<string, string> = {}) {
+  const { fetch, requests } = fakeRc();
+  const inventory: Record<string, Record<string, string>> = { [root.remote]: { type: 'drive', ...config } };
+  fetch.mockImplementation(async (url, options) => {
+    switch (new URL(String(url)).pathname) {
+      case '/core/version': return Response.json({ version: 'v1.76.0', os: 'linux' });
+      case '/core/pid': return Response.json({ pid: 1 });
+      case '/config/listremotes': return Response.json({ remotes: Object.keys(inventory) });
+      case '/config/dump': return Response.json(inventory);
+      case '/mount/listmounts': return Response.json({ mountPoints: [] });
+      case '/operations/list': {
+        const { fs } = JSON.parse(String(options?.body)) as RcFile;
+        const name = typeof fs === 'string' && inventory.extra ? 'Replacement' : 'Original';
+        return Response.json({ list: [folder(name, 'child-id')] });
+      }
+      default: return Response.json({}, { status: 501 });
+    }
+  });
+  const daemon = openDaemon();
+  await daemon.start();
+  return { directories: openDirectories(daemon), fetch, requests, daemon, inventory };
+}
+
+const listRequest = (fs: unknown, remote: string, showEncrypted = false) => [
+  '/operations/list', { fs, remote, _config: { UseServerModTime: true }, ...(showEncrypted ? { opt: { showEncrypted } } : {}) },
+];
+
+it('lists issued Drive folder IDs and rebases paths under the display path', async () => {
+  const { directories, fetch, requests } = fakeRc();
+  fetch.mockResolvedValueOnce(docsListing()).mockResolvedValueOnce(Response.json({ list: [
+    folder('Nested', 'nested-id'), { Name: 'report.txt', Path: 'report.txt', Size: 3, IsDir: false },
+  ] }));
+
+  await directories.browse(root);
+  expect(await directories.browse(docs)).toMatchObject([
+    { path: 'Docs/Nested', id: 'nested-id' }, { path: 'Docs/report.txt' },
+  ]);
+  expect(requests()).toEqual([listRequest('cloud:', ''), listRequest(fsFor(docs.id), '')]);
+});
+
+it.each([
+  { type: 'drive', issueId: false },
+  { type: 'onedrive', issueId: true },
+  { type: 'crypt', issueId: true },
+])('uses the path Fs for $type with previously listed ID $issueId', async ({ type, issueId }) => {
+  const { directories, fetch, requests } = fakeRc(type);
+  if (issueId) {
+    fetch.mockResolvedValueOnce(docsListing());
+    await directories.browse(root);
+  }
+  fetch.mockResolvedValueOnce(Response.json({ list: [] }));
+  await directories.browse(docs);
+  expect(requests().at(-1)).toEqual(listRequest('cloud:', docs.path, type === 'crypt'));
+});
+
+it.each([
+  { option: 'root_folder_id', value: 'appDataFolder' },
+  { option: 'resource_key', value: crypto.randomUUID() },
+])('uses the path Fs for Drive with $option', async ({ option, value }) => {
+  const { directories, fetch, requests } = await attachedRc({ [option]: value });
+  fetch.mockResolvedValueOnce(docsListing());
+  await directories.browse(root);
+  await directories.browse(docs);
+  expect(requests().at(-1)).toEqual(listRequest('cloud:', docs.path));
+});
+
+it('keeps the issued folder ID when adding an unrelated remote', async () => {
+  const { directories, fetch, daemon, inventory } = await attachedRc();
+  fetch.mockResolvedValueOnce(docsListing());
+  await directories.browse(root);
+  await directories.browse(docs);
+  inventory.extra = { type: 'memory' };
+  await daemon.refreshInventory();
+  expect(await directories.browse(docs)).toMatchObject([{ path: 'Docs/Original' }]);
+});
+
+it('refuses to purge the first of two Drive folders with the same name at the root', async () => {
+  const { directories, fetch, requests } = fakeRc();
+  const listing = () => Response.json({ list: [folder(docs.path, docs.id), folder(docs.path, 'another-id')] });
+  fetch.mockResolvedValueOnce(listing()).mockResolvedValueOnce(listing());
+  await directories.browse(root);
+  await expect(directories.purge({ parent: root, name: docs.path, id: docs.id }))
+    .rejects.toThrow('More than one folder named Docs. Rename one in the provider and try again.');
+  expect(requests()).toEqual([listRequest('cloud:', ''), listRequest('cloud:', '')]);
+});
+
+it.each([
+  { children: [folder('old', 'another-id')], id: 'old-id', error: 'This folder changed on the remote. Refresh and try again.' },
+  { children: [], id: 'old-id', error: 'This folder changed on the remote. Refresh and try again.' },
+  { children: [folder('old', 'old-id')], id: undefined, error: 'This folder changed on the remote. Refresh and try again.' },
+  { children: [folder('old', 'old-id'), folder('old', 'another-id')], id: 'old-id',
+    error: 'More than one folder named old. Rename one in the provider and try again.' },
+])('refuses purge with child IDs $children and requested ID $id', async ({ children, id, error }) => {
+  const { directories, fetch, requests } = fakeRc();
+  fetch.mockResolvedValueOnce(docsListing()).mockResolvedValueOnce(Response.json({ list: children }));
+
+  await directories.browse(root);
+  await expect(directories.purge({ parent: docs, name: 'old', id })).rejects.toThrow(error);
+  expect(requests()).toEqual([listRequest('cloud:', ''), listRequest(fsFor(docs.id), '')]);
+});
+
+it('creates the remaining path under the deepest existing pinned folder', async () => {
+  const { directories, fetch, requests } = fakeRc();
+  fetch.mockResolvedValueOnce(docsListing())
+    .mockResolvedValueOnce(Response.json({ list: [folder('Nested', 'nested-id')] }))
+    .mockResolvedValueOnce(Response.json({ list: [] })).mockResolvedValueOnce(Response.json({}));
+
+  await directories.browse(root);
+  await directories.mkdir(docs, 'Docs/Nested/New/Child');
+  expect(requests()).toEqual([
+    listRequest('cloud:', ''), listRequest(fsFor(docs.id), ''), listRequest(fsFor('nested-id'), ''),
+    ['/operations/mkdir', { fs: fsFor('nested-id'), remote: 'New/Child' }],
+  ]);
+});
+
+it('refuses mkdir through a duplicate folder name', async () => {
+  const { directories, fetch, requests } = fakeRc();
+  fetch.mockResolvedValueOnce(docsListing()).mockResolvedValueOnce(Response.json({
+    list: [folder('Nested', 'nested-id'), folder('Nested', 'another-id')],
+  }));
+
+  await directories.browse(root);
+  await expect(directories.mkdir(docs, 'Docs/Nested/New'))
+    .rejects.toThrow('More than one folder named Nested. Rename one in the provider and try again.');
+  expect(requests()).toEqual([listRequest('cloud:', ''), listRequest(fsFor(docs.id), '')]);
+});

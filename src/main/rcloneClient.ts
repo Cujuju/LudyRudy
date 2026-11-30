@@ -5,12 +5,13 @@ import { remotePath } from '@shared/remotePath';
 import { daemonPath, isDaemonAbsolute, isWindowsDrivePath } from './daemonPaths';
 import { fileSystemDiagnostic, rcFailureDiagnostic } from './rcloneErrors';
 import { decodeRcResponse, type RcItem, type RcResponse } from './rcloneResponses';
-import { NO_CLOBBER, type RcRequests } from './rcloneRequests';
+import { NO_CLOBBER, type RcFile, type RcRequests } from './rcloneRequests';
 
-export { NO_CLOBBER, REPLACE_EXISTING, type RcCopyFile, type RcFile, type RcListRequest, type RcMountOptions } from './rcloneRequests';
+export { NO_CLOBBER, REPLACE_EXISTING, type RcCopyFile, type RcFile, type RcFs, type RcListRequest, type RcMountOptions } from './rcloneRequests';
 export type { RcItem } from './rcloneResponses';
 export interface ObservedMount { source: string; view: ActiveMount }
 export type BandwidthLimit = Pick<TransferStats, 'bwLimitTx' | 'bwLimitRx'> & { bwLimit: string };
+export interface RemoteConfigIdentity { fingerprint: string; appDataRoot: boolean; hasResourceKey: boolean }
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const REMOTE_OPERATION_TIMEOUT_MS = 30_000;
@@ -179,14 +180,20 @@ export class RcloneClient {
     return (await this.remoteInventory(windows)).remotes;
   }
 
-  async remoteInventory(windows = false): Promise<{ remotes: RemoteSummary[]; fingerprint: string }> {
+  async remoteInventory(windows = false): Promise<{ remotes: RemoteSummary[]; fingerprint: string; configs: Map<string, RemoteConfigIdentity> }> {
     const [{ remotes }, dump] = await Promise.all([this.call('config/listremotes'), this.call('config/dump')]);
     const names = remotes ?? [];
     const rawConfig = (name: string) => Object.hasOwn(dump, name) ? dump[name] ?? {} : {};
+    const configs = new Map<string, RemoteConfigIdentity>();
     const inventory = [...names].sort().map((name) => {
       const raw = rawConfig(name);
       const token = raw.token === undefined ? undefined : inventoryToken(raw.token);
-      return [name, Object.keys(raw).sort().map((key) => [key, key === 'token' ? token : raw[key]])];
+      const options = Object.keys(raw).sort().map((key) => [key, key === 'token' ? token : raw[key]]);
+      configs.set(name, {
+        fingerprint: createHash('sha256').update(JSON.stringify(options)).digest('hex'),
+        appDataRoot: raw.root_folder_id === 'appDataFolder', hasResourceKey: !!raw.resource_key,
+      });
+      return [name, options];
     });
     // Keep the config fingerprint in main; the renderer receives only a revision counter.
     const fingerprint = createHash('sha256').update(JSON.stringify(inventory)).digest('hex');
@@ -204,7 +211,7 @@ export class RcloneClient {
         config,
       };
     });
-    return { remotes: summaries, fingerprint };
+    return { remotes: summaries, fingerprint, configs };
   }
 
   async bandwidthLimit(rate?: string): Promise<BandwidthLimit> {
@@ -251,8 +258,12 @@ export class RcloneClient {
   }
 
   async list(remote: string, path: string, showEncrypted = false, signal?: AbortSignal): Promise<RemoteEntry[]> {
+    return this.listAt({ fs: remoteFs(remote), remote: path }, showEncrypted, signal);
+  }
+
+  async listAt(target: RcFile, showEncrypted = false, signal?: AbortSignal): Promise<RemoteEntry[]> {
     const { list } = await this.request('operations/list', {
-      fs: remoteFs(remote), remote: path, _config: { UseServerModTime: true },
+      ...target, _config: { UseServerModTime: true },
       ...(showEncrypted ? { opt: { showEncrypted } } : {}),
     }, signal);
     return (list ?? []).map(toRemoteEntry);

@@ -24,7 +24,8 @@ export const REMOTES = {
 };
 
 export function item(path: string, type?: string, size = 0): RcItem {
-  return { Path: path, Name: path.split('/').at(-1)!, Size: type ? size : -1, MimeType: type ?? 'inode/directory', ModTime: DEMO_TIMESTAMP, IsDir: !type };
+  return { Path: path, Name: path.split('/').at(-1)!, Size: type ? size : -1, MimeType: type ?? 'inode/directory', ModTime: DEMO_TIMESTAMP, IsDir: !type,
+    ...(!type ? { ID: randomUUID() } : {}) };
 }
 
 export const LISTINGS: Record<string, Record<string, RcItem[]>> = {

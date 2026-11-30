@@ -1,7 +1,7 @@
 import type { AppSnapshot } from '@shared/ipc';
 import type { DaemonScope } from '@shared/types';
 import { associateMounts } from './mountIdentity';
-import { RcloneUnavailableError, type BandwidthLimit, type ObservedMount, type RcloneClient } from './rcloneClient';
+import { RcloneUnavailableError, type BandwidthLimit, type ObservedMount, type RcloneClient, type RemoteConfigIdentity } from './rcloneClient';
 import { configIdentity, readSession } from './rcloneIdentity';
 import { snapshotChanged } from './rclonePolling';
 import { createSerialQueue } from './serialQueue';
@@ -31,6 +31,8 @@ export function observeDaemonData({
   current, client: currentClient, requireClient, managedPid, managedConfigPath, probeIdentity, prepareRunning, onUnavailable, change, publish,
 }: DaemonAccess) {
   let remoteFingerprint: string | undefined;
+  let remoteConfigs = new Map<string, RemoteConfigIdentity>();
+  let remoteConfigsPid: number | null = null;
   let inventoryEpoch = 0;
   let inventoryInvalidated = false;
   let inventoryRequest: Promise<boolean> | undefined;
@@ -47,6 +49,8 @@ export function observeDaemonData({
 
   function reset(): Pick<AppSnapshot, 'remotes' | 'mounts' | 'stats' | 'dataError'> {
     invalidateInventory();
+    remoteConfigs.clear();
+    remoteConfigsPid = null;
     bandwidthEpoch += 1;
     oldestValidMountsEpoch = ++mountsEpoch;
     telemetryRequest = undefined;
@@ -176,6 +180,16 @@ export function observeDaemonData({
     const markReady = prepareRunning(attached, wasRunning);
     const invalidated = inventoryInvalidated || replaced;
     inventoryInvalidated = false;
+    if (replaced || config.configId !== current().daemon.configId ||
+      (daemonPid !== null && remoteConfigsPid !== null && daemonPid !== remoteConfigsPid)) remoteConfigs.clear();
+    remoteConfigsPid = daemonPid ?? remoteConfigsPid;
+    if (remotes.status === 'fulfilled') {
+      const { configs } = remotes.value;
+      for (const [name, config] of remoteConfigs) {
+        if (configs.get(name)?.fingerprint === config.fingerprint) configs.set(name, config);
+      }
+      remoteConfigs = configs;
+    }
     if (inventoryChanged) remoteFingerprint = fingerprint;
     inventoryError = remotes.status === 'rejected' ? errorMessage(remotes.reason) : null;
     if (limitEpoch === bandwidthEpoch) {
@@ -218,6 +232,8 @@ export function observeDaemonData({
 
   return {
     reset,
+    remoteInventoryEpoch: () => inventoryEpoch,
+    remoteConfigIdentity: (name: string) => remoteConfigs.get(name),
     async refresh(): Promise<AppSnapshot> {
       await Promise.all([refreshInventory(), refreshTelemetry()]);
       return current();

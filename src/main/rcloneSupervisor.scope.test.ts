@@ -119,7 +119,7 @@ describe('RcloneSupervisor daemon scope', () => {
     const rejected = 'The rclone daemon changed. Reopen this view and try again.';
     fetch.mockClear();
     const attempts = [
-      [INVOKE.deleteFile, 'drive', 'photos/a'], [INVOKE.unmount, 'mount'],
+      [INVOKE.deleteFile, { parent: { remote: 'drive', path: 'photos' }, name: 'a' }], [INVOKE.unmount, 'mount'],
       [INVOKE.saveMountProfile, draft], [INVOKE.bindProfile, 'mount', 'mount'],
     ] as const;
     for (const [channel, ...args] of attempts) await expect(invoke(channel, stale, ...args)).rejects.toThrow(rejected);
@@ -141,8 +141,13 @@ describe('RcloneSupervisor daemon scope', () => {
   it('allows in-memory Browser writes and offline job edits while guarding new bindings', async () => {
     const fetch = fixture(undefined, 'linux');
     const fallback = fetch.getMockImplementation()!;
-    fetch.mockImplementation((url, init) => String(url).endsWith('/config/paths')
-      ? Promise.resolve(Response.json({ config: '' })) : fallback(url, init));
+    fetch.mockImplementation(async (url, init) => {
+      switch (new URL(String(url)).pathname) {
+        case '/config/paths': return Response.json({ config: '' });
+        case '/operations/list': return Response.json({ list: [] });
+        default: return fallback(url, init);
+      }
+    });
     const daemon = attachedDaemon();
     await daemon.start();
     const { sessionId, configId } = daemon.current().daemon;
@@ -151,7 +156,7 @@ describe('RcloneSupervisor daemon scope', () => {
     const { invoke, saveJobs } = registerDaemonIpc(daemon, settings);
     const { id, ...draft } = settings.jobs[0]!;
     const scope = { sessionId, configId };
-    await expect(invoke(INVOKE.mkdir, scope, 'drive', 'folder')).resolves.toBeUndefined();
+    await expect(invoke(INVOKE.mkdir, scope, { remote: 'drive', path: '' }, 'folder')).resolves.toBeUndefined();
     expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/operations/mkdir'))).toBe(true);
     const noConfig = 'This rclone daemon has no saved configuration to bind to.';
     await expect(invoke(INVOKE.bindProfile, scope, 'job', id)).rejects.toThrow(noConfig);
