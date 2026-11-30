@@ -1,0 +1,113 @@
+import { randomUUID } from 'node:crypto';
+import { expect, it } from 'vitest';
+import { remoteFs } from '../../src/main/rcloneClient';
+import {
+  BUCKET, CRYPT_REMOTE, MEMORY_REMOTE, WRITE_OPTIONS, createConfig, createCrypt,
+  remoteService, type ContractTarget,
+} from './harness';
+
+export function registerConfigContracts(target: () => ContractTarget) {
+  const drive = { name: 'contract-offline-drive', type: 'drive', parameters: { scope: 'drive.readonly' } };
+
+  it('config/providers exposes memory and the crypt password schema', async () => {
+    const providers = await remoteService(target().rc).listProviders();
+    expect(providers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'memory', prefix: 'memory', isCrypt: false }),
+      expect.objectContaining({ name: 'crypt', isCrypt: true, options: expect.arrayContaining([
+        expect.objectContaining({ name: 'password', input: 'password', sensitive: true }),
+      ]) }),
+    ]));
+  });
+
+  it('config/create, update, get, dump, listremotes, and delete agree on persisted values', async () => {
+    const { rc } = target();
+    await createConfig(rc, MEMORY_REMOTE, 'memory');
+    const password = randomUUID();
+    await expect(createCrypt(rc, password)).resolves.toEqual({ state: 'complete' });
+    const parameters = { directory_name_encryption: false };
+    await rc.call('config/update', { name: CRYPT_REMOTE, parameters, opt: WRITE_OPTIONS });
+    const saved = await rc.call('config/get', { name: CRYPT_REMOTE });
+    expect(saved).toMatchObject({
+      type: 'crypt', remote: remoteFs(MEMORY_REMOTE, BUCKET), filename_encryption: 'standard', directory_name_encryption: 'false',
+      password: expect.stringMatching(/\S/),
+    });
+    expect(saved.password).not.toBe(password);
+    await expect(rc.call('config/dump')).resolves.toMatchObject({ [MEMORY_REMOTE]: { type: 'memory' }, [CRYPT_REMOTE]: saved });
+    expect((await rc.call('config/listremotes')).remotes).toEqual(expect.arrayContaining([MEMORY_REMOTE, CRYPT_REMOTE]));
+    await rc.call('config/delete', { name: CRYPT_REMOTE });
+    await rc.call('config/delete', { name: MEMORY_REMOTE });
+    const { remotes } = await rc.call('config/listremotes');
+    const dump = await rc.call('config/dump');
+    for (const name of [MEMORY_REMOTE, CRYPT_REMOTE]) {
+      expect(remotes ?? []).not.toContain(name);
+      expect(dump).not.toHaveProperty(name);
+    }
+  });
+
+  it('remoteInventory redacts passwords but fingerprints changes to them', async () => {
+    const { rc } = target();
+    await createConfig(rc, MEMORY_REMOTE, 'memory');
+    await createCrypt(rc);
+    const windows = process.platform === 'win32';
+    const before = await rc.remoteInventory(windows);
+    expect(before.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(before.remotes.find(({ name }) => name === CRYPT_REMOTE)).toEqual({
+      name: CRYPT_REMOTE, type: 'crypt', isCrypt: true, targetRemote: MEMORY_REMOTE, targetPath: BUCKET,
+      filenameEncryption: 'standard', directoryNameEncryption: true,
+      config: { type: 'crypt', remote: remoteFs(MEMORY_REMOTE, BUCKET), filename_encryption: 'standard', directory_name_encryption: 'true' },
+    });
+    await expect(rc.remoteInventory(windows)).resolves.toEqual(before);
+    await rc.call('config/update', { name: CRYPT_REMOTE, parameters: { password: randomUUID() }, opt: WRITE_OPTIONS });
+    const after = await rc.remoteInventory(windows);
+    expect(after.remotes).toEqual(before.remotes);
+    expect(after.fingerprint).not.toBe(before.fingerprint);
+  });
+
+  it.each(['create', 'update'] as const)('remoteService resumes %s configuration prompts without cloud OAuth', async (action) => {
+    const { rc } = target();
+    const { name, type } = drive;
+    const token = JSON.stringify({ access_token: randomUUID() });
+    const service = remoteService(rc);
+    if (action === 'update') await createConfig(rc, name, type, { token });
+    let result = action === 'create'
+      ? await service.createRemote({ ...drive, parameters: { ...drive.parameters, token } })
+      : await service.updateRemote(drive);
+    for (const [question, answer] of [['shared-client', true], ['refresh-token', false], ['shared-drive', false]] as const) {
+      expect(result).toMatchObject({ state: 'pending', question, id: expect.stringMatching(/\S/) });
+      if (result.state !== 'pending') throw new Error(`Missing ${question} continuation.`);
+      await expect(service.remoteEditor(drive)).resolves.toMatchObject({ configuration: result });
+      const { id } = result;
+      result = await service.continueRemoteConfig(id, answer);
+      await expect(service.continueRemoteConfig(id, answer)).resolves.toMatchObject({ state: 'incomplete', message: expect.stringContaining('expired') });
+    }
+    expect(result).toEqual({ state: 'complete' });
+    await expect(rc.call('config/get', { name })).resolves.toMatchObject({ type, token, ...drive.parameters });
+    expect(await service.remoteEditor(drive)).not.toHaveProperty('configuration');
+  });
+
+  it('Drive with custom OAuth credentials starts at token refresh on create and update', async () => {
+    const { rc } = target();
+    const { name, type } = drive;
+    const parameters = { ...drive.parameters, client_id: randomUUID(), client_secret: randomUUID(), token: JSON.stringify({ access_token: randomUUID() }) };
+    const prompt = { State: '*oauth-confirm,teamdrive,oauth,', Option: { Name: 'config_refresh_token', Type: 'bool' } };
+    await expect(createConfig(rc, name, type, parameters)).resolves.toMatchObject(prompt);
+    await expect(rc.call('config/update', { name, parameters: drive.parameters, opt: WRITE_OPTIONS })).resolves.toMatchObject(prompt);
+  });
+
+  it('config/update stops at an unsupported continuation without changing the saved remote', async () => {
+    const { rc } = target();
+    const { name, type } = drive;
+    await createConfig(rc, name, type);
+    const service = remoteService(rc);
+    const step = await service.updateRemote(drive);
+    expect(step).toMatchObject({ state: 'pending', question: 'shared-client' });
+    if (step.state !== 'pending') throw new Error('Missing shared client continuation.');
+    const saved = await rc.call('config/get', { name });
+    expect(saved).toEqual({ type, ...drive.parameters });
+    await expect(service.continueRemoteConfig(step.id, true)).resolves.toMatchObject({
+      state: 'incomplete', message: expect.stringContaining('cannot display'),
+    });
+    await expect(rc.call('config/get', { name })).resolves.toEqual(saved);
+    await expect(service.remoteEditor(drive)).resolves.not.toHaveProperty('configuration');
+  });
+}

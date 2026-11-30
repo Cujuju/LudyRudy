@@ -1,0 +1,245 @@
+import { until } from './cdp.mts';
+import type { launchDemo } from './launch.mts';
+import { openPage } from './pages.mts';
+import { CDP_SHIFT_MODIFIER, type SmokeDriver } from './smokeDriver.mts';
+
+const flyout = ':popover-open .cujuju-select-flyout-panel';
+type DemoDaemon = Awaited<ReturnType<typeof launchDemo>>['daemon'];
+
+export async function verifyDashboard({ page, abort, click, contains, escape }: SmokeDriver) {
+  await openPage(page, 'Dashboard', abort);
+  const sidebarExpanded = (value: boolean) => until('sidebar toggle', async () => (await page.eval<boolean>(
+    `document.querySelector('.sidebar-toggle').getAttribute('aria-expanded') === "${value}"`,
+  )) || null, abort);
+  await page.eval("document.querySelector('.sidebar-toggle').click()");
+  await sidebarExpanded(false);
+  await page.eval(`document.querySelector('.nav-btn[aria-label="Dashboard"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  await sidebarExpanded(true);
+  await page.eval("document.querySelector('.build-card').click()");
+  await contains('Check automatically');
+  await openPage(page, 'Dashboard', abort);
+  await click('New mount');
+  await contains('VFS cache mode', 'dialog[open]');
+  const selectPlaceholderVisible = await page.eval<boolean>(`(() => {
+    const placeholder = document.querySelector('dialog[open] .cujuju-select-flyout-placeholder');
+    if (!placeholder) return false;
+    const style = getComputedStyle(placeholder);
+    return style.fontStyle === 'italic' && style.opacity === '1';
+  })()`);
+  if (!selectPlaceholderVisible) throw new Error('Select placeholder did not use readable placeholder styling.');
+  await click('Cache max size', 'dialog[open]');
+  await contains('10 GiB', flyout);
+  await escape();
+  await until('Escape closes only the flyout', async () => (await page.eval<boolean>(
+    `!document.querySelector('${flyout}') && !!document.querySelector('dialog[open]')`,
+  )) || null, abort);
+  await escape();
+  await until('mount drawer dismissal', async () => (await page.eval<boolean>('!document.querySelector("dialog[open]")')) || null, abort);
+  await click('Check quota');
+  await contains('42 GiB used');
+}
+
+export async function verifyMounts({ page, abort, click, contains, input }: SmokeDriver) {
+  await openPage(page, 'Mounts', abort);
+  const archive = '[data-mount="archive-bucket"]';
+  const personalVault = '[data-mount="personal-vault"]';
+  await contains('Path on', personalVault);
+  if (await page.eval(`[...document.querySelectorAll('${personalVault} button')].some((button) => button.textContent === 'Open folder')`)) {
+    throw new Error('Attached mount exposed the local Open folder action.');
+  }
+  await click('Edit', archive);
+  if (await page.eval(`!!document.querySelector('dialog [aria-label="Choose folder"]')`)) {
+    throw new Error('Attached mount profile exposed the local folder picker.');
+  }
+  await input('dialog input', 'Unsaved archive');
+  await click('Close drawer', 'dialog[open]');
+  await contains('Archive Bucket', archive);
+  await click('Edit', archive);
+  const customSize = await page.eval<string>(`document.querySelector('dialog [aria-label="Custom cache max size"]')?.value`);
+  if (customSize !== '4G') throw new Error('Custom cache max size did not initialize.');
+  await click('Cache max size', 'dialog[open]');
+  await contains('10 GiB', flyout);
+  await click('10 GiB', flyout);
+  await contains('10 GiB', 'dialog [aria-label="Cache max size"]');
+  await click('Advanced options', 'dialog[open]');
+  await contains('--direct-io', flyout);
+  await click('Mount · --direct-io — Bypass kernel data caching', flyout);
+  await click('Advanced options', 'dialog[open]');
+  await contains('--dir-cache-time', flyout);
+  await click('VFS · --dir-cache-time — Time to cache directory entries', flyout);
+  const editedOptions = await page.eval<boolean>(`(() => {
+    const drawer = document.querySelector('dialog[open]');
+    const picker = drawer.querySelector('[aria-label="Advanced options"]');
+    if (!picker.textContent.includes('Add a mount or VFS option…') || !drawer.querySelector('[aria-label="--direct-io"]')?.checked) return false;
+    drawer.querySelector('[aria-label="Remove --direct-io"]').click();
+    return !drawer.querySelector('[aria-label="--direct-io"]') && drawer.querySelector('[aria-label="--dir-cache-time"]')?.value === '5m';
+  })()`);
+  if (!editedOptions) throw new Error('Mount pickers did not initialize or update as expected.');
+  await input('dialog [aria-label="--dir-cache-time"]', '10m');
+  await click('Save profile', 'dialog[open]');
+  await until('mount options saved', async () => (await page.eval<boolean>(`window.api.initialize().then(({settings}) =>
+    settings.mounts.some((mount) => mount.id === 'archive-bucket' && mount.vfsCacheMaxSize === '10G' &&
+      mount.vfsOpts?.DirCacheTime === '10m' && !mount.mountOpts))`)) || null, abort);
+  await click('Mount drive', archive);
+  await contains('Drive mounted.', archive);
+  await click('Refresh VFS cache', archive);
+  await contains('VFS cache refreshed.', archive);
+  await click('Unmount', archive);
+  await contains('Drive unmounted.', archive);
+}
+
+export async function verifyRemotes({ page, abort, click, contains, escape, key }: SmokeDriver) {
+  await openPage(page, 'Remotes', abort);
+  await click('Test connection');
+  await contains('Connection passed.');
+  await click('Wrap with encryption');
+  await contains('Vault password', 'dialog[open]');
+  await click('Generate password', 'dialog[open]');
+  await until('generated password', async () => (await page.eval<boolean>('document.querySelector("dialog input[type=password]")?.value.length === 64')) || null, abort);
+  await click('Close drawer', 'dialog[open]');
+  await click('Add remote');
+  await until('provider picker', async () => (await page.eval<boolean>(`!!document.querySelector('dialog [aria-label="Popular providers"]')`)) || null, abort);
+  const catalogTrigger = `Array.from(document.querySelectorAll('dialog.drawer button')).find((button) => button.textContent.trim() === 'More…')`;
+  await page.eval(`${catalogTrigger}.focus()`);
+  await click('More…', 'dialog[open]');
+  await until('provider catalog dialog', async () => (await page.eval<boolean>(`(() => {
+    const catalog = document.querySelector('.modal-dialog:modal');
+    if (document.activeElement !== catalog?.querySelector('input[type=search]')) return false;
+    const items = [...catalog.querySelectorAll('[role=group] .provider-catalog-item strong')].map((el) => el.textContent.trim());
+    return items.length >= 13 && items.every((label, i) => i === 0 || items[i - 1].localeCompare(label, undefined, { sensitivity: 'base' }) <= 0);
+  })()`)) || null, abort);
+  for (let tab = 0; tab < 2; tab += 1) {
+    await key('Tab', CDP_SHIFT_MODIFIER);
+    if (await page.eval<boolean>(`document.activeElement?.closest('dialog') !== document.querySelector('.modal-dialog')`)) {
+      throw new Error('Reverse Tab moved focus outside the provider catalog.');
+    }
+  }
+  await escape();
+  await until('Escape closes only provider catalog', async () => (await page.eval<boolean>(
+    `!document.querySelector('.modal-dialog') && document.activeElement === ${catalogTrigger}`,
+  )) || null, abort);
+  const selectCatalogProvider = (name: string) => page.eval(`[...document.querySelectorAll('.modal-dialog .provider-catalog-item')]
+    .find((button) => button.querySelector('strong')?.textContent === ${JSON.stringify(name)}).click()`);
+  await click('More…', 'dialog[open]');
+  await selectCatalogProvider('Memory');
+  await page.eval(`[...document.querySelectorAll('dialog.drawer .provider-picker button')]
+    .find((button) => button.textContent.trim() === 'Memory').focus()`);
+  await click('Memory', 'dialog[open]');
+  await selectCatalogProvider('SFTP');
+  await until('provider selection restores focus when its trigger disappears', async () => (await page.eval<boolean>(
+    `!document.querySelector('.modal-dialog') && document.activeElement === ${catalogTrigger}`,
+  )) || null, abort);
+  await contains('Advanced options', 'dialog[open]');
+  await until('SFTP endpoint row', async () => (await page.eval<boolean>(
+    `document.querySelectorAll('dialog .endpoint-row input').length === 3 && document.querySelector('dialog .endpoint-row')?.textContent.includes('@') && document.querySelector('dialog .endpoint-row')?.textContent.includes(':')`,
+  )) || null, abort);
+  await until('masked SFTP credential', async () => (await page.eval<boolean>('!!document.querySelector("dialog input[type=password]")')) || null, abort);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 520, deviceScaleFactor: 1, mobile: false });
+  const drawerScrolls = await page.eval<boolean>(`(() => {
+    const dialog = document.querySelector('dialog[open]');
+    const inner = dialog?.querySelector('.drawer-inner');
+    const submit = dialog?.querySelector('button[type=submit]');
+    const advanced = dialog?.querySelector('details.advanced');
+    if (advanced) advanced.open = true;
+    if (!dialog || !inner || !submit) return false;
+    const fits = dialog.getBoundingClientRect().bottom <= window.innerHeight;
+    if (inner.scrollHeight <= inner.clientHeight) return false;
+    inner.scrollTop = inner.scrollHeight;
+    const innerRect = inner.getBoundingClientRect();
+    const submitRect = submit.getBoundingClientRect();
+    return fits && inner.scrollTop > 0 && submitRect.top >= innerRect.top && submitRect.bottom <= innerRect.bottom;
+  })()`);
+  await page.send('Emulation.clearDeviceMetricsOverride');
+  if (!drawerScrolls) throw new Error('Drawer overflowed the viewport or failed to scroll.');
+  await click('Close drawer', 'dialog[open]');
+  const editRemote = (name: string) => page.eval(`[...document.querySelectorAll('.ledger-row .remote-actions button')]
+    .find((button) => button.textContent === 'Edit' && button.closest('.ledger-row').querySelector('strong')?.textContent === ${JSON.stringify(name)}).click()`);
+  await editRemote('nas-sftp');
+  await until('SFTP edit projects configured port and boolean while keeping its host write-only', async () => (await page.eval<boolean>(`(() => {
+    const drawer = document.querySelector('dialog[aria-label="Edit remote"]');
+    return drawer?.querySelector('.endpoint-row input.numeric')?.value === '2222'
+      && drawer.querySelector('.endpoint-row input.path')?.value === ''
+      && [...drawer.querySelectorAll('label')].find((label) => label.textContent === 'key_use_agent')?.querySelector('input')?.checked;
+  })()`)) || null, abort);
+  await click('Close drawer', 'dialog[open]');
+
+  await editRemote('gdrive');
+  await contains('Reconnect account', 'dialog[open]');
+  await click('Save remote', 'dialog[open]');
+  await contains('Use the shared OAuth client?', 'dialog[open]');
+  await click('Close', 'dialog[open]');
+  await editRemote('gdrive');
+  await contains('Use the shared OAuth client?', 'dialog[open]');
+  await click('Use shared client', 'dialog[open]');
+  await contains('Keep current authorization', 'dialog[open]');
+  await click('Keep current authorization', 'dialog[open]');
+  await contains('Skip shared drive', 'dialog[open]');
+  await click('Skip shared drive', 'dialog[open]');
+  await until('completed remote configuration closes the editor', async () =>
+    (await page.eval<boolean>(`!document.querySelector('dialog[open]')`)) || null, abort);
+}
+
+export async function verifyTransfers({ page, abort, click, contains }: SmokeDriver, daemon: DemoDaemon) {
+  await openPage(page, 'Transfers', abort);
+  daemon.replaceTransferHistory('replacement-history.zip');
+  await page.eval('window.api.stopDaemon().then(() => window.api.startDaemon())');
+  await contains('rclone core/transferred returned an invalid response.');
+  await contains('Retry');
+  if (await page.eval("document.querySelector('main')?.textContent?.includes('Documents/reports.zip')")) {
+    throw new Error('Transfer history from the previous connection is still visible.');
+  }
+  await click('Retry');
+  await contains('replacement-history.zip');
+  await click('5M');
+  await until('5M bandwidth preset selected', async () => (await page.eval<boolean>(`
+    [...document.querySelectorAll('[aria-label="Bandwidth presets"] button')].some(
+      (button) => button.textContent.trim() === '5M' && button.getAttribute('aria-pressed') === 'true')
+  `)) || null, abort);
+  await click('25M');
+  await until('bandwidth cap', async () => (await page.eval<boolean>(`document.querySelector('.bandwidth-controls button[aria-pressed=true]')?.textContent === '25M'`)) || null, abort);
+  await click('Run dry run');
+  await contains('Finished (dry run)');
+  await click('New job');
+  await contains('Use remote:folder or an absolute path.', 'dialog[open]');
+  const excludeHint = await page.eval<string>(`(() => {
+    const input = document.querySelector('dialog[open] textarea');
+    return document.getElementById(input.getAttribute('aria-describedby'))?.textContent;
+  })()`);
+  if (excludeHint !== 'One rclone pattern per line.') throw new Error('Job exclusions need a persistent accessible description.');
+  await until('source folder picker', async () => (await page.eval<boolean>(`!!document.querySelector('dialog[open] button[aria-label="Choose source folder"]')`)) || null, abort);
+  await click('Close drawer', 'dialog[open]');
+}
+
+export async function verifyLogs({ page, abort, click, contains }: SmokeDriver) {
+  await openPage(page, 'Logs', abort);
+  await click('Pause');
+  await contains('Resume');
+  await click('Clear view');
+  await contains('No log entries in this view.');
+}
+
+export async function verifySettings({ page, abort, click, contains }: SmokeDriver) {
+  await openPage(page, 'Settings', abort);
+  await click('General');
+  await contains('Start minimized');
+  if (await page.eval("document.querySelector('main')?.textContent?.includes('Launch at login')")) {
+    throw new Error('Launch at login is unavailable in the demo profile.');
+  }
+  await click('Appearance');
+  await contains('System', '.theme-grid');
+  await click('Daemon & Security');
+  await contains('rclone.conf encryption');
+  await click('Notifications');
+  await contains('Daemon error alerts');
+  await click('Send test notice');
+  await contains('Test notice requested.');
+  await click('Updates');
+  await contains('Check automatically');
+  await click('At a set time');
+  await contains('Install at');
+  await click('Off');
+  await click('About');
+  await contains('About LudyRudy');
+  await page.eval("document.querySelector('.build-card').click()");
+  await contains('Check automatically');
+}
