@@ -64,7 +64,7 @@ export function MountButton(props: Pick<PageProps, 'store'> & { profile: MountPr
     onClick={() => void props.action.run(() => untrack(() => window.api.mountProfile(scope()!, props.profile.id)))}>{props.label ?? 'Mount drive'}</button>;
 }
 
-function MountRow(props: MountProps & { profile?: MountProfile; external?: ActiveMount }) {
+export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfile; external?: ActiveMount }) {
   const action = useAction();
   const mount = () => props.external ?? props.store.snapshot()?.mounts.find(({ profileId }) => profileId === props.profile?.id);
   const mounted = createMemo(() => !!mount());
@@ -83,8 +83,12 @@ function MountRow(props: MountProps & { profile?: MountProfile; external?: Activ
   let row!: HTMLElement;
   const bind = async (scope: DaemonScope) => {
     const hadFocus = row.contains(document.activeElement);
-    await window.api.bindProfile(scope, 'mount', props.profile!.id);
-    if (hadFocus && document.activeElement === document.body) row.focus({ preventScroll: true });
+    const id = props.profile!.id;
+    await window.api.bindProfile(scope, 'mount', id);
+    if (hadFocus && document.activeElement === document.body) {
+      const target = row.isConnected ? row : document.querySelector<HTMLElement>(`[data-mount="${CSS.escape(id)}"]`);
+      target?.focus({ preventScroll: true });
+    }
   };
   return (
     <article ref={row} tabIndex={-1} class="ledger-row" classList={{ 'compact-mount': !props.detailed }} data-mount={props.profile?.id}>
@@ -149,7 +153,7 @@ function MountRow(props: MountProps & { profile?: MountProfile; external?: Activ
   );
 }
 
-export function MountLedger(props: MountProps) {
+export function MountLedger(props: PageProps & { add: () => void }) {
   const external = () => props.store.snapshot()?.mounts.filter(({ profileId }) => !profileId) ?? [];
   const connected = () => props.store.snapshot()?.daemon.state === 'running';
   const dataError = () => !!props.store.snapshot()?.dataError;
@@ -158,29 +162,22 @@ export function MountLedger(props: MountProps) {
   return (
     <>
       <section class="panel">
-        <SectionHeader title={props.detailed ? 'Saved mount profiles' : 'Active drive bay'}>
+        <SectionHeader title="Active drive bay">
           <button type="button" class="button primary" disabled={!hasRemotes()}
             title={hasRemotes() ? undefined : emptyRemotes() ? 'Connect a remote first.' : dataError() ? 'Remote list could not be verified.' : 'Connect to rclone first.'}
-            onClick={() => props.add()}><Plus size={15} />{props.detailed ? 'New mount profile' : 'New mount'}</button>
+            onClick={() => props.add()}><Plus size={15} />New mount</button>
         </SectionHeader>
         <For each={props.store.settings().mounts.map(({ id }) => id)} fallback={<Empty>
           {emptyRemotes() ? 'Connect a remote before creating a mount profile.' : connected() && dataError() && !hasRemotes() ? 'Some rclone data could not be loaded.' : 'No saved mount profiles.'}
         </Empty>}>{(id) => (
-          <MountRow store={props.store} navigate={props.navigate} detailed={props.detailed} edit={props.edit} add={props.add}
+          <MountRow store={props.store} navigate={props.navigate}
             profile={props.store.settings().mounts.find((profile) => profile.id === id)} />
         )}</For>
-        <Show when={!props.detailed}><For each={external()}>{(mount) => (
-          <MountRow store={props.store} navigate={props.navigate} edit={props.edit} add={props.add} external={mount} />
-        )}</For></Show>
+        <For each={external()}>{(mount) => (
+          <MountRow store={props.store} navigate={props.navigate} external={mount} />
+        )}</For>
       </section>
-      <Show when={props.detailed && external().length}>
-        <section class="panel">
-          <SectionHeader title="External active mounts" />
-          <For each={external()}>{(mount) => (
-            <MountRow store={props.store} navigate={props.navigate} edit={props.edit} add={props.add} external={mount} />
-          )}</For>
-        </section>
-      </Show>
+
     </>
   );
 }

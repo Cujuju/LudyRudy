@@ -96,7 +96,7 @@ export function Dashboard(props: PageProps) {
       <div class="dashboard-split">
         <section class="panel">
           <SectionHeader title="Remotes and storage">
-            <button type="button" class="text-button" onClick={() => props.navigate('Remotes')}>View remotes</button>
+            <button type="button" class="text-button" onClick={() => props.navigate('Storage')}>View storage</button>
           </SectionHeader>
           <For each={remotes().map(({ name }) => name)} fallback={
             <Show when={connected()} fallback={<Empty>Connect to rclone to see configured remotes.</Empty>}>

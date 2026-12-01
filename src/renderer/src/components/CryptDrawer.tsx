@@ -23,7 +23,7 @@ export function CryptDrawer(props: { remotes: RemoteSummary[]; template?: Remote
     };
   }
   const [draft, setDraft] = createStore<CryptDraft & { mount: boolean }>({
-    name: '', mount: untrack(() => !!props.target), ...untrack(() => templateSettings(props.template)),
+    name: '', mount: false, ...untrack(() => templateSettings(props.template)),
   });
   const templates = () => props.remotes.filter((remote) => remote.isCrypt);
   const secretHint = () => draft.template ? 'Leave blank to reuse the saved value' : undefined;
