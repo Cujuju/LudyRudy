@@ -10,6 +10,7 @@ import { mountPrerequisitesMet, mountTypeAdvertised } from '@shared/mountCapabil
 import { isDaemonAbsolute } from './daemonPaths';
 import { mountIdentity, mountPath } from './mountIdentity';
 import { remoteFs, validRemoteName, type RcMountOptions, type RcloneClient } from './rcloneClient';
+import { configHost } from './rcloneIdentity';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 import { createSerialQueue } from './serialQueue';
 
@@ -120,8 +121,11 @@ export function openMountManager(context: MountContext) {
       const mountPoint = mountPath(draft.mountPoint, platform);
       const configId = draft.id !== undefined ? profileFor(draft.id).configId
         : verifiedConfigId ?? (await context.verifyIdentity()).configId;
+      const host = configHost(configId);
       if (context.profiles().some((entry) => {
         if (entry.id === draft.id) return false;
+        const entryHost = configHost(entry.configId);
+        if (host !== null && entryHost !== null && host !== entryHost) return false;
         try { return mountPath(entry.mountPoint, platform) === mountPoint; } catch { return false; }
       })) {
         throw new Error('A profile already uses that mount point.');
