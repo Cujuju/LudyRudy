@@ -133,8 +133,9 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
     const nodes = [...(card?.querySelectorAll('.conduit-node') ?? [])];
     return card?.querySelector('.vault-route .chip.encrypted')?.textContent === 'Encrypted'
       && card.querySelector('.conduit-cipher .cipher-details')?.textContent.includes('standard filenames')
-      && card.querySelectorAll('.remote-heading').length === 1 && !card.querySelector('.mount-route, [popovertarget]') && nodes.length === 3 && nodes.every((node) => node.clientHeight === nodes[0].clientHeight);
-  })()`)) throw new Error('Vault must be nested under its storage remote with its badge and equal-height route cards.');
+      && card.querySelectorAll('.remote-heading').length === 1 && !card.querySelector('.mount-route, [popovertarget]') && nodes.length === 3
+      && nodes.every((node) => node.clientHeight === nodes[0].clientHeight && Math.abs(node.clientWidth - nodes[0].clientWidth) <= 1);
+  })()`)) throw new Error('Vault must be nested under its storage remote with its badge and equal-sized route cards.');
   const profile = vault + ' > [data-profile="personal-vault"]';
   await click('Edit mount profile', profile);
   if (!await page.eval(`document.querySelector('dialog[open] input')?.value === 'Personal Vault'`)) throw new Error('Wrong mount profile opened.');

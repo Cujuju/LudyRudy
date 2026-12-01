@@ -16,7 +16,7 @@
 .vault-settings .actions { margin-top: var(--spacing-2); }
 .remote-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--spacing-2); }
 .remote-heading strong, .mount-route strong { overflow-wrap: anywhere; }
-.remote-well .conduit { padding: 0; background: transparent; grid-template-columns: minmax(0,1fr) var(--spacing-4) minmax(0,1.5fr) var(--spacing-4) minmax(0,1fr); }
+.remote-well .conduit { padding: 0; background: transparent; grid-template-columns: minmax(0,1fr) var(--spacing-4) minmax(0,1fr) var(--spacing-4) minmax(0,1fr); }
 .remote-well .conduit-node {
   display: grid;
   grid-template-columns: auto minmax(0,1fr);
