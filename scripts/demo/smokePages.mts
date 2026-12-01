@@ -131,9 +131,9 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
   if (!await page.eval(`(() => {
     const card = document.querySelector('${vault}');
     const nodes = [...(card?.querySelectorAll('.conduit-node') ?? [])];
-    return card?.querySelector('.mount-route .chip.encrypted')?.textContent === 'Encrypted'
+    return card?.querySelector('.vault-route .chip.encrypted')?.textContent === 'Encrypted'
       && card.querySelector('.conduit-cipher .cipher-details')?.textContent.includes('standard filenames')
-      && !card.querySelector('[popovertarget]') && nodes.length === 3 && nodes.every((node) => node.clientHeight === nodes[0].clientHeight);
+      && card.querySelectorAll('.remote-heading').length === 1 && !card.querySelector('.mount-route, [popovertarget]') && nodes.length === 3 && nodes.every((node) => node.clientHeight === nodes[0].clientHeight);
   })()`)) throw new Error('Vault must be nested under its storage remote with its badge and equal-height route cards.');
   const profile = vault + ' > [data-profile="personal-vault"]';
   await click('Edit mount profile', profile);
@@ -155,7 +155,8 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
   await click('Generate password', 'dialog[open]');
   await until('generated password', async () => (await page.eval<boolean>('document.querySelector("dialog input[type=password]")?.value.length === 64')) || null, abort);
   await click('Close drawer', 'dialog[open]');
-  await click('Use as template');
+  await page.eval(`document.querySelector('${vault} .vault-settings summary').click()`);
+  await click('Use as template', vault);
   await contains('gdrive-vault (encrypted)', 'dialog[open]');
   if (!await page.eval<boolean>(`document.querySelector('dialog input.path')?.value === 'vault' &&
     [...document.querySelectorAll('dialog input[type=password]')].every((field) => field.value === '')`)) {
