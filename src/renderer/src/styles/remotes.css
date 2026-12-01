@@ -14,10 +14,9 @@
 .vault-route + .vault-route { border-top: var(--border-width) solid var(--color-border); padding-top: var(--spacing-3); }
 .vault-settings summary { cursor: pointer; color: var(--color-text-secondary); }
 .vault-settings .actions { margin-top: var(--spacing-2); }
-.remote-well > :is(.remote-well, .mount-route) { margin-inline-start: var(--spacing-3); }
 .remote-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--spacing-2); }
 .remote-heading strong, .mount-route strong { overflow-wrap: anywhere; }
-.remote-well .conduit { padding: 0; background: transparent; grid-template-columns: minmax(0,1fr) var(--spacing-4) minmax(0,1fr) var(--spacing-4) minmax(0,1.35fr); }
+.remote-well .conduit { padding: 0; background: transparent; grid-template-columns: minmax(0,1fr) var(--spacing-4) minmax(0,1.5fr) var(--spacing-4) minmax(0,1fr); }
 .remote-well .conduit-node {
   display: grid;
   grid-template-columns: auto minmax(0,1fr);
@@ -31,7 +30,8 @@
 .remote-well .conduit-node > div > span { grid-area: 1 / 1 / 2 / 3; }
 .remote-well .conduit-node > :is(svg,.provider-icon) { grid-area: 2 / 1; }
 .remote-well .conduit-node strong { grid-area: 2 / 2; overflow-wrap: anywhere; }
-.remote-well .cipher-details { grid-column: 1 / -1; color: var(--color-text-secondary); }
+.remote-well .conduit-cipher.encrypted { grid-template-columns: auto auto minmax(0,1fr); }
+.remote-well .cipher-details { grid-area: 1 / 3 / 3 / 4; align-self: center; justify-self: end; text-align: end; color: var(--color-text-secondary); }
 .remote-well .conduit-rail::after { left: auto; right: 0; border-radius: 0; transform: translateY(-50%) rotate(45deg); }
 .remote-mount-menu {
   position: fixed;

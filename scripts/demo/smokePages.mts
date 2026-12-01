@@ -147,10 +147,10 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
   await click('Add mount', '[data-remote="gdrive"]');
   if (!await page.eval(`(() => {
     const options = [...document.querySelectorAll('.remote-mount-menu:popover-open button')];
-    return options.length > 1 && options.slice(1).every((button, index) =>
+    return options.length === 2 && options.slice(1).every((button, index) =>
       button.getBoundingClientRect().top > options[index].getBoundingClientRect().bottom);
   })()`)) throw new Error('Mount menu choices must have visible space between them.');
-  await click('New encrypted mount', '[data-remote="gdrive"]');
+  await click('Encrypted mount', '[data-remote="gdrive"]');
   await contains('Vault password', 'dialog[open]');
   await click('Generate password', 'dialog[open]');
   await until('generated password', async () => (await page.eval<boolean>('document.querySelector("dialog input[type=password]")?.value.length === 64')) || null, abort);

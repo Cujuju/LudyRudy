@@ -3,6 +3,7 @@ import { createMemo, createSignal, createUniqueId, For, Show, untrack } from 'so
 import { Activity, ArrowLeftRight, ChevronDown, Copy, FolderOpen, HardDrive, LockKeyhole, Pencil, Plus, Trash2 } from 'lucide-solid';
 import type { MountProfile, RemoteSummary } from '@shared/types';
 import { CryptDrawer } from '../components/CryptDrawer';
+import { MountButton } from '../components/MountLedger';
 import { MountDrawer } from '../components/MountDrawer';
 import { ProviderIcon } from '../components/ProviderIcon';
 import { RemoteDrawer } from '../components/RemoteDrawer';
@@ -58,14 +59,10 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; open: (d
     }
     return routes;
   });
-  const vaultChoices = (): string[] => {
-    const descendants = (name: string): string[] => (props.tree.children.get(name) ?? []).flatMap((child) => [child, ...descendants(child)]);
-    return descendants(props.name);
-  };
   const menuId = createUniqueId();
   let menu!: HTMLDivElement;
   const choose = (drawer: DrawerState) => { menu.hidePopover(); props.open(drawer); };
-  const mountedVault = () => remote().isCrypt && routes().size > 0 && !props.tree.roots.includes(props.name);
+  const mountedVault = () => remote().isCrypt && routes().size > 0;
   const testConnection = () => (<button class="icon-button" aria-label="Test connection" title="Test connection" disabled={action.pending()}
     onClick={() => void action.run(() => untrack(() => window.api.testRemote(props.name)), 'Connection passed.')}><Activity size={16} /></button>);
   const configurationActions = () => <>
@@ -86,13 +83,15 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; open: (d
             </div>
           </div></div>
           <div class="actions remote-actions">
-            <Show when={props.tree.roots.includes(props.name)}>
+            <Show when={!remote().isCrypt}>
               <button class="button" popovertarget={menuId}><HardDrive size={15} /> Add mount <ChevronDown size={13} /></button>
               <div class="remote-mount-menu" id={menuId} popover="auto" ref={menu}>
-                <button class="button" onClick={() => choose({ kind: 'mount', remote: props.name })}><Show when={remote().isCrypt} fallback={<><ArrowLeftRight size={15} /> Direct mount</>}><LockKeyhole size={15} /> Mount vault</Show></button>
-                <For each={vaultChoices()}>{(name) => <button class="button" onClick={() => choose({ kind: 'mount', remote: name })}><LockKeyhole size={15} /> Mount {name}</button>}</For>
-                <button class="button" onClick={() => choose({ kind: 'crypt', target: props.name })}><LockKeyhole size={15} /> New encrypted mount</button>
+                <button class="button" onClick={() => choose({ kind: 'mount', remote: props.name })}><ArrowLeftRight size={15} /> Direct mount</button>
+                <button class="button" onClick={() => choose({ kind: 'crypt', target: props.name })}><LockKeyhole size={15} /> Encrypted mount</button>
               </div>
+            </Show>
+            <Show when={remote().isCrypt && !routes().size}>
+              <button class="button" onClick={() => props.open({ kind: 'mount', remote: props.name })}><HardDrive size={15} /> Set up mount</button>
             </Show>
             {configurationActions()}
           </div>
@@ -104,6 +103,9 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; open: (d
           <div class="remote-heading">
             <div class="row"><HardDrive size={16} /><strong>{route().name}</strong><Show when={remote().isCrypt}><span class="chip encrypted">Encrypted</span></Show><Show when={mountedVault()}>{testConnection()}</Show></div>
             <div class="actions">
+              <Show when={!route().mounted && route().profile}>{(profile) =>
+                <MountButton store={props.store} profile={profile()} remoteAvailable action={action} label="Mount" />
+              }</Show>
               <button class="button" onClick={() => { props.store.setBrowserTarget({ remote: props.name, path: route().remotePath }); props.navigate('Browser'); }}>
                 <FolderOpen size={15} /> Browse</button>
               <Show when={route().profile}>{(profile) => <>

@@ -34,13 +34,13 @@ export function Prerequisites(props: PageProps & { mountingOnly?: boolean }) {
   const binaryMissing = () => !props.mountingOnly && prereqs()?.rcloneInstalled === false;
   const backendMissing = () => backend()?.available === false && !builtInNfs();
   return (
-    <Show when={prereqs() && !(props.mountingOnly && prereqs()?.platform === 'win32' && backend()?.available)}>
+    <Show when={prereqs() && (binaryMissing() || prereqs()?.platform !== 'win32' || !backend()?.available)}>
       <div class="prerequisites" classList={{ warning: binaryMissing() || backendMissing() }}>
         <div>
           <strong>{binaryMissing() || backendMissing() ? 'Local setup' : 'Local prerequisites ready'}</strong>
           <p class="secondary">{[
             !props.mountingOnly && (binaryMissing() ? 'rclone binary missing' : 'rclone installed'),
-            backend()?.available ? `${backend()?.name} detected`
+            backend()?.available ? prereqs()?.platform !== 'win32' && `${backend()?.name} detected`
               : builtInNfs() ? 'Built-in NFS is available in the mount profile' : `${backend()?.name} missing`,
           ].filter(Boolean).join('. ')}.</p>
         </div>
@@ -53,6 +53,15 @@ export function Prerequisites(props: PageProps & { mountingOnly?: boolean }) {
       </div>
     </Show>
   );
+}
+
+export function MountButton(props: Pick<PageProps, 'store'> & { profile: MountProfile; remoteAvailable: boolean; action: ReturnType<typeof useAction>; label?: string }) {
+  const scope = () => props.store.daemonScope();
+  const daemon = () => props.store.snapshot()?.daemon;
+  const canMount = () => !!scope() && daemon()?.state === 'running' && !!daemon()?.hostPlatform && props.remoteAvailable
+    && mountTypeAvailable(daemon(), props.store.snapshot()?.prereqs.mountBackend.available ?? false, props.profile.mountType);
+  return <button type="button" class="button" disabled={props.action.pending() || !canMount()}
+    onClick={() => void props.action.run(() => untrack(() => window.api.mountProfile(scope()!, props.profile.id)))}>{props.label ?? 'Mount drive'}</button>;
 }
 
 function MountRow(props: MountProps & { profile?: MountProfile; external?: ActiveMount }) {
@@ -77,8 +86,6 @@ function MountRow(props: MountProps & { profile?: MountProfile; external?: Activ
     await window.api.bindProfile(scope, 'mount', props.profile!.id);
     if (hadFocus && document.activeElement === document.body) row.focus({ preventScroll: true });
   };
-  const canMount = () => !!scope() && daemon()?.state === 'running' && !!daemon()?.hostPlatform && !!remote()
-    && mountTypeAvailable(daemon(), props.store.snapshot()?.prereqs.mountBackend.available ?? false, props.profile?.mountType);
   return (
     <article ref={row} tabIndex={-1} class="ledger-row" classList={{ 'compact-mount': !props.detailed }} data-mount={props.profile?.id}>
       <div class="ledger-heading">
@@ -111,8 +118,7 @@ function MountRow(props: MountProps & { profile?: MountProfile; external?: Activ
         ? 'Not bound to a configuration' : 'Saved for another rclone configuration'}</small></Show>
       <div class="actions mount-actions">
         <Show when={mount()} fallback={
-          <Show when={needsBinding()} fallback={<button type="button" class="button" disabled={action.pending() || !canMount()}
-            onClick={() => void action.run(() => untrack(() => window.api.mountProfile(scope()!, props.profile!.id)))}>Mount drive</button>}>
+          <Show when={needsBinding()} fallback={<Show when={props.profile}>{(profile) => <MountButton store={props.store} profile={profile()} remoteAvailable={!!remote()} action={action} />}</Show>}>
             <For each={[scope()]}>{(target) => <Show when={props.profile?.configId !== null} fallback={
               <button type="button" class="button" disabled={action.pending() || !target?.configId}
                 onClick={() => void action.run(() => untrack(() => bind(target!)))}>Bind to this configuration</button>
