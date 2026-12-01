@@ -75,13 +75,14 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible:
     <article class="remote-well" classList={{ 'vault-well': remote().isCrypt }} aria-label={props.name} data-remote={props.name}>
 
         <div class="remote-heading">
-          <div class="row"><ProviderIcon type={remote().type} /><div>
-            <Show when={!remote().isCrypt}><small class="secondary">{providerName(remote().type)}</small></Show>
-            <div class="row"><strong>{props.name}</strong>
-              {testConnection()}
-              <Show when={remote().isCrypt}><span class="chip encrypted">Encrypted</span></Show>
+          <div class="row"><ProviderIcon type={remote().type} />
+            <div class="remote-name">
+              <Show when={!remote().isCrypt}><small class="secondary">{providerName(remote().type)}</small></Show>
+              <strong>{props.name}</strong>
             </div>
-          </div></div>
+            {testConnection()}
+            <Show when={remote().isCrypt}><span class="chip encrypted">Encrypted</span></Show>
+          </div>
           <div class="actions remote-actions">
             <Show when={!routes().size}>{browse('')}</Show>
             <Show when={!remote().isCrypt}><button class="button" onClick={() => props.open({ kind: 'crypt', target: props.name })}><LockKeyhole size={15} /> Create vault</button></Show>

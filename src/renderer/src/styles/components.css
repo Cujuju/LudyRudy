@@ -85,6 +85,10 @@
 }
 
 .panel { min-width: 0; background: var(--color-surface); border: var(--border-width) solid var(--color-border); border-radius: var(--radius-card); }
+.remote-well, .page:is([aria-label='Dashboard'], [aria-label='Transfers']) :is(.panel, .telemetry) {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--well-tint, var(--color-accent-light)) 8%, var(--color-surface)), var(--color-surface));
+}
+
 .section-header {
   min-height: var(--section-header-height);
   display: flex;

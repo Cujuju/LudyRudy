@@ -1,12 +1,11 @@
+.remote-name { display: grid; line-height: 1.2; }
 .remote-well {
-  --well-tint: var(--color-accent-light);
   min-width: 0;
   display: grid;
-  gap: var(--spacing-3);
-  padding: var(--spacing-4);
-  border: var(--border-width) solid color-mix(in srgb, var(--well-tint) 32%, var(--color-border));
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+  border: var(--border-width) solid color-mix(in srgb, var(--well-tint, var(--color-accent-light)) 32%, var(--color-border));
   border-radius: var(--radius-card);
-  background: linear-gradient(110deg, color-mix(in srgb, var(--well-tint) 8%, var(--color-surface)), var(--color-surface));
 }
 .remote-well.vault-well { --well-tint: var(--color-accent); }
 .vault-route { display: grid; gap: var(--spacing-3); min-width: 0; }
@@ -29,7 +28,7 @@
 .remote-well .conduit-node strong { grid-area: 2 / 2; overflow-wrap: anywhere; }
 .remote-well .conduit-cipher.encrypted { grid-template-columns: auto auto minmax(0,1fr); }
 .remote-well .cipher-details { grid-area: 1 / 3 / 3 / 4; align-self: center; justify-self: end; text-align: end; color: var(--color-text-secondary); }
-.remote-well .conduit-rail::after { left: auto; right: 0; border-radius: 0; transform: translateY(-50%) rotate(45deg); }
+.remote-well .conduit-rail::after { content: none; }
 .remote-well .conduit-node:has(> .button) { position: relative; grid-template-columns: auto minmax(0,1fr) auto; }
 .remote-well .conduit-node > .button { grid-area: 2 / 3; justify-self: end; }
 .route-menu { grid-area: 1 / 3; justify-self: end; }
