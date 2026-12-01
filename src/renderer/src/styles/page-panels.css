@@ -1,12 +1,26 @@
 .telemetry.transfer-telemetry { display: grid; grid-template-columns: auto minmax(0,1fr) auto; }
 .transfer-telemetry .banner { grid-column: 1 / -1; }
 .transfer-telemetry .bandwidth-controls {
+  border-inline-start: var(--border-width) solid var(--color-border-strong);
+  padding-inline-start: var(--spacing-4);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-2);
 }
-.bandwidth-controls .input-group > input { width: 95px; }
+.bandwidth-editor {
+  position: fixed;
+  position-area: bottom span-left;
+  position-try-fallbacks: flip-block, flip-inline;
+  margin: var(--spacing-1) 0;
+  padding: var(--spacing-3);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-btn);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+}
+.bandwidth-editor:popover-open { display: grid; gap: var(--spacing-2); }
+.bandwidth-editor .button { justify-self: end; }
 .job-route {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -100,6 +114,7 @@
 
 @media (max-width: 850px) {
   .telemetry.transfer-telemetry { grid-template-columns: minmax(0,1fr) auto; }
-  .transfer-telemetry .bandwidth-controls { grid-column: 1 / -1; grid-row: 2; }
+  .transfer-telemetry .bandwidth-controls { grid-column: 1 / -1; grid-row: 2; border-inline-start: 0; padding-inline-start: 0;
+    border-top: var(--border-width) solid var(--color-border-strong); padding-top: var(--spacing-2); }
   .transfer-telemetry .telemetry-actions { grid-column: 2; grid-row: 1; }
 }

@@ -1,4 +1,4 @@
-import { createMemo, createResource, createSignal, For, Index, Show, untrack } from 'solid-js';
+import { createMemo, createResource, createSignal, createUniqueId, For, Index, Show, untrack } from 'solid-js';
 import { Activity, Gauge, Plus, RotateCcw } from 'lucide-solid';
 import type { DaemonScope, SyncJob, SyncJobRun } from '@shared/types';
 import { JobDrawer } from '../components/JobDrawer';
@@ -14,6 +14,8 @@ const BANDWIDTH_PRESETS = Object.keys(PRESET_RATES) as (keyof typeof PRESET_RATE
 function Throughput(props: PageProps) {
   const stats = () => props.store.snapshot()?.stats;
   const action = useAction();
+  const editorId = createUniqueId();
+  let editor!: HTMLFormElement;
   const [rate, setRate] = createSignal('');
   const limit = (value: string) => window.api.bandwidthLimit(value);
   const bandwidth = () => stats()?.bwLimit ?? '';
@@ -39,12 +41,18 @@ function Throughput(props: PageProps) {
         </div>
         <Segmented label="Bandwidth presets" options={BANDWIDTH_PRESETS} value={preset() ?? ''} disabled={!stats() || action.pending()}
           onChange={(value) => void action.run(() => limit(value))} />
-        <form class="input-group" onSubmit={(event) => {
+        <button type="button" class="button" popovertarget={editorId} disabled={!stats() || action.pending()}
+          onClick={() => setRate(preset() === 'off' ? '' : bandwidth())}>Custom</button>
+        <form ref={editor} id={editorId} popover="auto" class="bandwidth-editor" onSubmit={(event) => {
           event.preventDefault();
-          if (rate().trim()) void action.run(() => untrack(() => limit(rate().trim())));
+          const value = rate().trim();
+          if (value) void action.run(async () => { await limit(value); editor.hidePopover(); });
         }}>
-          <input aria-label="Custom bandwidth rate" placeholder="e.g. 10M" value={rate()} onInput={(event) => setRate(event.currentTarget.value)} />
-          <button type="submit" class="button input-addon" disabled={!stats() || !rate().trim() || action.pending()}>Apply</button>
+          <label class="field">Custom bandwidth limit
+            <input autofocus placeholder="10M" aria-describedby={editorId + '-hint'} value={rate()} onInput={(event) => setRate(event.currentTarget.value)} />
+          </label>
+          <small id={editorId + '-hint'} class="secondary">For example, 10M limits transfers to 10 MiB/s.</small>
+          <button type="submit" class="button primary" disabled={!stats() || !rate().trim() || action.pending()}>Apply limit</button>
         </form>
       </div>
       <button type="button" class="button telemetry-actions" disabled={!stats() || action.pending()} onClick={() => void action.run(window.api.resetStats, 'Transfer stats reset.')}>
