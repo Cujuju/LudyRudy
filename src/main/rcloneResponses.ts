@@ -62,6 +62,7 @@ const jobStarted = shape({ jobid: id, executeId: optional(nonEmptyString) });
 const responses = {
   'rc/noop': isRecord,
   'core/version': shape({ version: nonEmptyString, os: optional(string) }),
+  'core/obscure': shape({ obscured: nonEmptyString }),
   'core/pid': shape({ pid: id }),
   'core/quit': isRecord,
   'core/stats': shape({

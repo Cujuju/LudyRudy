@@ -110,7 +110,7 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   await contains('Drive unmounted.', archive);
 }
 
-export async function verifyRemotes({ page, abort, click, contains, escape, key }: SmokeDriver) {
+export async function verifyRemotes({ page, abort, click, contains, escape, input, key }: SmokeDriver) {
   await openPage(page, 'Remotes', abort);
   await click('Test connection');
   await contains('Connection passed.');
@@ -119,6 +119,16 @@ export async function verifyRemotes({ page, abort, click, contains, escape, key 
   await click('Generate password', 'dialog[open]');
   await until('generated password', async () => (await page.eval<boolean>('document.querySelector("dialog input[type=password]")?.value.length === 64')) || null, abort);
   await click('Close drawer', 'dialog[open]');
+  await click('Use as template');
+  await contains('gdrive-vault (encrypted)', 'dialog[open]');
+  if (!await page.eval<boolean>(`document.querySelector('dialog input.path')?.value === 'vault' &&
+    [...document.querySelectorAll('dialog input[type=password]')].every((field) => field.value === '')`)) {
+    throw new Error('Template settings did not initialize correctly.');
+  }
+  await input('dialog input[name=vaultName]', 'smoke-vault-copy');
+  await input('dialog input.path', 'copied-folder');
+  await click('Create vault', 'dialog[open]');
+  await contains('smoke-vault-copy');
   await click('Add remote');
   await until('provider picker', async () => (await page.eval<boolean>(`!!document.querySelector('dialog [aria-label="Popular providers"]')`)) || null, abort);
   const catalogTrigger = `Array.from(document.querySelectorAll('dialog.drawer button')).find((button) => button.textContent.trim() === 'More…')`;

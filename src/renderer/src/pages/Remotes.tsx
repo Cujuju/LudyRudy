@@ -11,7 +11,7 @@ import { providerName } from '../lib/remotes';
 import { useAction } from '../lib/actions';
 import type { PageProps } from '../store';
 
-type DrawerState = { kind: 'add' } | { kind: 'edit'; remote: RemoteSummary } | { kind: 'crypt'; target?: string } | { kind: 'mount'; remote: string };
+type DrawerState = { kind: 'add' } | { kind: 'edit'; remote: RemoteSummary } | { kind: 'crypt'; template?: RemoteSummary } | { kind: 'mount'; remote: string };
 
 function RemoteRow(props: PageProps & { remote: RemoteSummary; open: (drawer: DrawerState) => void }) {
   const action = useAction();
@@ -37,6 +37,9 @@ function RemoteRow(props: PageProps & { remote: RemoteSummary; open: (drawer: Dr
         <button type="button" class="button" onClick={() => props.open({ kind: 'mount', remote: name() })}>Mount</button>
         <button type="button" class="button quiet" disabled={action.pending()} onClick={() => void action.run(() => untrack(() => window.api.testRemote(name())), 'Connection passed.')}>Test connection</button>
         <button type="button" class="button quiet" onClick={() => props.open({ kind: 'edit', remote: props.remote })}>Edit</button>
+        <Show when={props.remote.isCrypt}>
+          <button type="button" class="button quiet" onClick={() => props.open({ kind: 'crypt', template: props.remote })}>Use as template</button>
+        </Show>
         <div class="action-danger"><Confirm label="Delete" question={`Delete ${name()} from rclone configuration?`} disabled={action.pending()}
           action={() => window.api.deleteRemote(name())} /></div>
       </div>
@@ -72,7 +75,7 @@ export function Remotes(props: PageProps) {
         switch (current.kind) {
           case 'add': return <RemoteDrawer store={props.store} close={close} />;
           case 'edit': return <RemoteDrawer store={props.store} remote={current.remote} close={close} />;
-          case 'crypt': return <CryptDrawer remotes={remotes()} target={current.target} close={close} saved={(remote, mount) => {
+          case 'crypt': return <CryptDrawer remotes={remotes()} template={current.template} close={close} saved={(remote, mount) => {
             if (mount) setDrawer({ kind: 'mount', remote });
             else close();
           }} />;

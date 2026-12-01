@@ -24,7 +24,7 @@ export interface RcMountOptions {
 interface RcConfig {
   name: string;
   parameters: RemoteParameters;
-  opt: { obscure: boolean; nonInteractive?: boolean; continue?: boolean; state?: string; result?: string };
+  opt: { obscure?: boolean; noObscure?: boolean; nonInteractive?: boolean; continue?: boolean; state?: string; result?: string };
 }
 interface RcSync { srcFs: string; dstFs: string; _async: true; _config: { DryRun: boolean }; _filter: { ExcludeRule: string[] } }
 type VfsTarget = { fs?: string };
@@ -33,6 +33,7 @@ type VfsPaths = VfsTarget & Record<string, string | boolean | undefined>;
 export interface RcRequests {
   'rc/noop': Record<string, unknown>;
   'core/version': NoParams;
+  'core/obscure': { clear: string };
   'core/pid': NoParams;
   'core/quit': NoParams;
   'core/stats': NoParams;

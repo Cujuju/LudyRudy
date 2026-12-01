@@ -11,11 +11,22 @@ import { Drawer, Feedback, FormActions, SecretInput, Select, Segmented, Toggle }
 const CIPHER_MODES = ['standard', 'obfuscate', 'off'] as const;
 const VAULT_SECRET_BITS = 256;
 
-export function CryptDrawer(props: { remotes: RemoteSummary[]; target?: string; close: () => void; saved: (remote: string, mount: boolean) => void }) {
+export function CryptDrawer(props: { remotes: RemoteSummary[]; template?: RemoteSummary; close: () => void; saved: (remote: string, mount: boolean) => void }) {
+  function templateSettings(remote?: RemoteSummary) {
+    const firstTarget = props.remotes[0]?.name ?? '';
+    const savedTarget = remote?.targetPath != null && remote.targetRemote;
+    return {
+      template: remote?.name, targetRemote: remote ? savedTarget || '' : firstTarget,
+      targetPath: remote?.targetPath ?? '', password: '', salt: '',
+      filenameEncryption: CIPHER_MODES.find((mode) => mode === remote?.filenameEncryption) ?? 'standard',
+      directoryNameEncryption: remote?.directoryNameEncryption ?? true,
+    };
+  }
   const [draft, setDraft] = createStore<CryptDraft & { mount: boolean }>({
-    name: '', targetRemote: untrack(() => props.target ?? props.remotes[0]?.name ?? ''), targetPath: '', password: '', salt: '',
-    filenameEncryption: 'standard', directoryNameEncryption: true, mount: false,
+    name: '', mount: false, ...untrack(() => templateSettings(props.template)),
   });
+  const templates = () => props.remotes.filter((remote) => remote.isCrypt);
+  const secretHint = () => draft.template ? 'Leave blank to reuse the saved value' : undefined;
   const { action, configuration, save: writeConfig } = useRemoteConfiguration(() => props.saved(draft.name.trim(), draft.mount));
   const tools = useAction();
   const selectedRemote = () => props.remotes.find(({ name }) => name === draft.targetRemote);
@@ -36,6 +47,12 @@ export function CryptDrawer(props: { remotes: RemoteSummary[]; target?: string; 
     <Drawer title="Wrap with encryption" description="Create a vault backed by an existing remote." busy={action.pending()} close={props.close}>
       <form class="form-stack" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <fieldset disabled={action.pending() || !!configuration()}>
+          <Show when={templates().length}>
+            <label class="field">Template vault
+              <Select label="Template vault" disabled={tools.pending()} value={draft.template ?? ''} options={[{ value: '', label: 'Start from scratch' }, ...remoteOptions(templates())]}
+                onChange={(name) => setDraft(templateSettings(templates().find((remote) => remote.name === name)))} />
+            </label>
+          </Show>
           <label class="field">Storage remote
             <span class="row provider-select">
               <Show when={selectedRemote()}>{(remote) => <ProviderIcon type={remote().type} size="sm" />}</Show>
@@ -45,22 +62,23 @@ export function CryptDrawer(props: { remotes: RemoteSummary[]; target?: string; 
           </label>
           <label class="field">Storage subfolder<input class="path" placeholder="Remote root" value={draft.targetPath}
             onInput={(event) => setDraft('targetPath', event.currentTarget.value)} /></label>
-          <label class="field">Vault name<input required value={draft.name} onInput={(event) => setDraft('name', event.currentTarget.value)} /></label>
-          <SecretInput label="Vault password" value={draft.password} required onInput={(value) => setDraft('password', value)}>
+          <label class="field">Vault name<input required name="vaultName" value={draft.name} onInput={(event) => setDraft('name', event.currentTarget.value)} /></label>
+          <SecretInput label="Vault password" value={draft.password} required={!draft.template} placeholder={secretHint()} onInput={(value) => setDraft('password', value)}>
             <button type="button" class="button input-addon" aria-label="Generate password" title={`Generate ${VAULT_SECRET_BITS}-bit password`}
               disabled={tools.pending()} onClick={() => generate('password')}>Generate</button>
             <button type="button" class="button input-addon" aria-label="Copy password" title="Copy password"
               disabled={!draft.password || tools.pending()} onClick={() => void tools.run(
                 () => untrack(() => navigator.clipboard.writeText(draft.password)), 'Password copied.')}><Copy size={14} aria-hidden="true" /></button>
           </SecretInput>
-          <SecretInput label="Salt (optional)" value={draft.salt ?? ''} onInput={(value) => setDraft('salt', value)}>
+          <SecretInput label="Salt (optional)" value={draft.salt ?? ''} placeholder={secretHint()} onInput={(value) => setDraft('salt', value)}>
             <button type="button" class="button input-addon" aria-label="Generate salt" title={`Generate ${VAULT_SECRET_BITS}-bit salt`}
               disabled={tools.pending()} onClick={() => generate('salt')}>Generate</button>
             <button type="button" class="button input-addon" aria-label="Copy salt" title="Copy salt"
               disabled={!draft.salt || tools.pending()} onClick={() => void tools.run(
                 () => untrack(() => navigator.clipboard.writeText(draft.salt ?? '')), 'Salt copied.')}><Copy size={14} aria-hidden="true" /></button>
           </SecretInput>
-          <p class="banner">Save the password and any salt somewhere safe. You’ll need them to recover the vault.</p>
+          <p class="banner">{draft.template ? 'Leave password and salt blank to reuse the template credentials. Files encrypted with the original credentials need those same credentials to open.' :
+            'Save the password and any salt somewhere safe. You’ll need them to recover the vault.'}</p>
           <div class="setting-row"><span>Filename encryption</span>
             <Segmented label="Filename encryption" options={CIPHER_MODES} value={draft.filenameEncryption} onChange={(value) => setDraft('filenameEncryption', value)} />
           </div>
