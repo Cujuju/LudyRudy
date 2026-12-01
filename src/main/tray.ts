@@ -5,7 +5,7 @@ import type { MountProfile } from '@shared/types';
 import type { openMountManager } from './mountManager';
 import { appIconPath } from './paths';
 import type { RcloneSupervisor } from './rcloneSupervisor';
-import { enableTrayHiding, showMainWindow } from './window';
+import { enableTrayHiding, isQuitting, showMainWindow } from './window';
 
 const TRAY_IMAGE_WIDTH = 18;
 
@@ -47,7 +47,15 @@ export function createTray(daemon: RcloneSupervisor, mounts: ReturnType<typeof o
         }),
       })),
       { type: 'separator' },
-      { label: `Quit ${APP_NAME}`, click: () => app.quit() },
+      {
+        label: `Restart ${APP_NAME}`,
+        click: () => {
+          if (isQuitting()) return;
+          app.relaunch();
+          app.quit();
+        },
+      },
+      { label: `Quit ${APP_NAME}`, click: () => { if (!isQuitting()) app.quit(); } },
     ]));
   };
 }
