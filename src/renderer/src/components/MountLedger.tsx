@@ -34,7 +34,7 @@ export function Prerequisites(props: PageProps & { mountingOnly?: boolean }) {
   const binaryMissing = () => !props.mountingOnly && prereqs()?.rcloneInstalled === false;
   const backendMissing = () => backend()?.available === false && !builtInNfs();
   return (
-    <Show when={prereqs()}>
+    <Show when={prereqs() && !(props.mountingOnly && prereqs()?.platform === 'win32' && backend()?.available)}>
       <div class="prerequisites" classList={{ warning: binaryMissing() || backendMissing() }}>
         <div>
           <strong>{binaryMissing() || backendMissing() ? 'Local setup' : 'Local prerequisites ready'}</strong>
