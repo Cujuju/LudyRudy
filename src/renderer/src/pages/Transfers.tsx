@@ -33,9 +33,6 @@ function Throughput(props: PageProps) {
         <div class="telemetry-unit"><div><strong>{formatBytes(stats()?.bytes ?? null)}</strong><span>Transferred</span></div></div>
         <div class="telemetry-unit"><div><strong>{stats()?.errors ?? 'Unavailable'}</strong><span>Errors</span></div></div>
       </div>
-      <button type="button" class="button telemetry-actions" disabled={!stats() || action.pending()} onClick={() => void action.run(window.api.resetStats, 'Transfer stats reset.')}>
-        <RotateCcw size={14} /> Reset stats
-      </button>
       <div class="bandwidth-controls">
         <div class="row"><Gauge size={17} /> <strong>Bandwidth limit</strong>
           <Show when={!preset()}><span class="chip">{bandwidth() || 'Unavailable'}</span></Show>
@@ -50,6 +47,9 @@ function Throughput(props: PageProps) {
           <button type="submit" class="button input-addon" disabled={!stats() || !rate().trim() || action.pending()}>Apply</button>
         </form>
       </div>
+      <button type="button" class="button telemetry-actions" disabled={!stats() || action.pending()} onClick={() => void action.run(window.api.resetStats, 'Transfer stats reset.')}>
+        <RotateCcw size={14} /> Reset stats
+      </button>
       <Feedback action={action} />
     </div>
   );

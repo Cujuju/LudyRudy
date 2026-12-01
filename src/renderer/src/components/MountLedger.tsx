@@ -1,5 +1,5 @@
-import { createMemo, For, on, Show, untrack } from 'solid-js';
-import { Activity, ExternalLink, HardDrive, Plus } from 'lucide-solid';
+import { For, Show, untrack } from 'solid-js';
+import { Activity, Ellipsis, FolderOpen, ExternalLink, HardDrive, Plus } from 'lucide-solid';
 import type { ActiveMount, DaemonScope, MountProfile } from '@shared/types';
 import { mountTypeAvailable, NFS_MOUNT } from '@shared/mountCapabilities';
 import type { PageProps } from '../store';
@@ -67,8 +67,6 @@ export function MountButton(props: Pick<PageProps, 'store'> & { profile: MountPr
 export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfile; external?: ActiveMount }) {
   const action = useAction();
   const mount = () => props.external ?? props.store.snapshot()?.mounts.find(({ profileId }) => profileId === props.profile?.id);
-  const mounted = createMemo(() => !!mount());
-  const justMounted = createMemo(on(mounted, (active, previous) => active && previous === false));
   const path = () => mount()?.mountPoint ?? props.profile?.mountPoint ?? '';
   const spec = () => mount()?.fs ?? `${props.profile?.remote}:${props.profile?.remotePath}`;
   const remotes = () => props.store.snapshot()?.remotes ?? [];
@@ -91,14 +89,10 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
     }
   };
   return (
-    <article ref={row} tabIndex={-1} class="ledger-row" classList={{ 'compact-mount': !props.detailed }} data-mount={props.profile?.id}>
+    <article ref={row} tabIndex={-1} class="ledger-row" data-mount={props.profile?.id}>
       <div class="ledger-heading">
         <div class="row"><HardDrive size={17} /><strong>{props.profile?.name ?? 'External mount'}</strong>
-          <Show when={props.profile}>
-            <span role="status" class="chip" classList={{ positive: mounted(), 'mount-confirmed': justMounted() }}>
-              {mounted() ? 'Mounted' : 'Unmounted'}
-            </span>
-          </Show>
+          <Show when={remote()?.isCrypt}><span class="chip encrypted">Encrypted</span></Show>
           <Show when={activeTransfers().length}>
             <button type="button" class="transfer-pill" onClick={() => props.navigate('Transfers')}>
               <Activity size={13} aria-hidden="true" /> {activeTransfers().length} active <span>{formatSpeed(transferSpeed())}</span>
@@ -116,13 +110,12 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
           </div>
         )}</Show>
       </div>
-      <VolumeConduit mountPoint={path()} spec={spec()} remote={remote()} remotes={remotes()} />
-      <Show when={daemon()?.mode === 'attached'}><small class="secondary">Path on {daemonHostLabel(daemon())}</small></Show>
-      <Show when={needsBinding()}><small class="secondary">{props.profile?.configId === null
-        ? 'Not bound to a configuration' : 'Saved for another rclone configuration'}</small></Show>
-      <div class="actions mount-actions">
-        <Show when={mount()} fallback={
-          <Show when={needsBinding()} fallback={<Show when={props.profile}>{(profile) => <MountButton store={props.store} profile={profile()} remoteAvailable={!!remote()} action={action} />}</Show>}>
+      <VolumeConduit remoteLayout mountPoint={path()} spec={spec()} remote={remote()} remotes={remotes()}
+        browseAction={<Show when={!needsBinding() && remote()}>{(source) => <button class="button route-button" title={`Browse ${spec()}`}
+          onClick={() => { props.store.setBrowserTarget({ remote: source().name, path: parseSpec(spec())?.path ?? '' }); props.navigate('Browser'); }}>
+          <FolderOpen size={14} />Browse</button>}</Show>}
+        mountAction={<Show when={mount()} fallback={
+          <Show when={needsBinding()} fallback={<Show when={props.profile}>{(profile) => <MountButton store={props.store} profile={profile()} remoteAvailable={!!remote()} label="Mount" action={action} />}</Show>}>
             <For each={[scope()]}>{(target) => <Show when={props.profile?.configId !== null} fallback={
               <button type="button" class="button" disabled={action.pending() || !target?.configId}
                 onClick={() => void action.run(() => untrack(() => bind(target!)))}>Bind to this configuration</button>
@@ -134,20 +127,25 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
           </Show>
         }>
           <button type="button" class="button" disabled={action.pending() || !scope()} onClick={() => void action.run(() => untrack(() => window.api.unmount(scope()!, mount()!.id)), 'Drive unmounted.')}>Unmount</button>
-          <Show when={daemon()?.mode === 'managed'}>
-            <button type="button" class="button quiet" disabled={action.pending()} onClick={() => void action.run(() => untrack(() => window.api.revealMount(mount()!.id)))}>Open folder</button>
-          </Show>
-        </Show>
-        <Show when={props.detailed && props.profile}>{(profile) => (
-          <>
-            <Show when={mount()}><button type="button" class="button quiet" disabled={action.pending() || !scope()} onClick={() => void action.run(
-              () => untrack(() => window.api.vfsRefresh(scope()!, profile().remote, profile().remotePath)), 'VFS cache refreshed.')}>Refresh VFS cache</button></Show>
-            <button type="button" class="button quiet" disabled={action.pending()} onClick={() => props.edit?.(profile())}>Edit</button>
-            <div class="action-danger"><Confirm label="Delete profile" question={mount() ? 'Delete the profile? The drive will stay mounted.' : 'Delete this mount profile?'}
-              disabled={action.pending()} action={() => window.api.deleteMountProfile(profile().id)} /></div>
-          </>
-        )}</Show>
-      </div>
+        </Show>}
+        mountMenu={<Show when={(mount() && daemon()?.mode === 'managed') || (props.detailed && props.profile)}>
+          <details class="route-menu"><summary aria-label="Mount options" title="Mount options"><Ellipsis size={15} /></summary><div class="route-options">
+            <Show when={mount() && daemon()?.mode === 'managed'}>
+              <button type="button" class="button quiet" disabled={action.pending()} onClick={() => void action.run(() => untrack(() => window.api.revealMount(mount()!.id)))}>Open folder</button>
+            </Show>
+            <Show when={props.detailed && props.profile}>{(profile) => (
+              <>
+                <Show when={mount()}><button type="button" class="button quiet" disabled={action.pending() || !scope()} onClick={() => void action.run(
+                  () => untrack(() => window.api.vfsRefresh(scope()!, profile().remote, profile().remotePath)), 'VFS cache refreshed.')}>Refresh VFS cache</button></Show>
+                <button type="button" class="button quiet" disabled={action.pending()} onClick={() => props.edit?.(profile())}>Edit</button>
+                <div class="action-danger"><Confirm label="Delete profile" question={mount() ? 'Delete the profile? The drive will stay mounted.' : 'Delete this mount profile?'}
+                  disabled={action.pending()} action={() => window.api.deleteMountProfile(profile().id)} /></div>
+              </>
+            )}</Show>
+          </div></details></Show>} />
+      <Show when={daemon()?.mode === 'attached'}><small class="secondary">Path on {daemonHostLabel(daemon())}</small></Show>
+      <Show when={needsBinding()}><small class="secondary">{props.profile?.configId === null
+        ? 'Not bound to a configuration' : 'Saved for another rclone configuration'}</small></Show>
       <Feedback action={action} />
     </article>
   );

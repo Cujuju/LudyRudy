@@ -6,7 +6,7 @@ import { ProviderIcon } from './ProviderIcon';
 
 export function VolumeConduit(props: { remoteLayout?: boolean; mountAction?: JSX.Element; mountMenu?: JSX.Element; browseAction?: JSX.Element; mountPoint?: string; spec: string; remote?: RemoteSummary; remotes: readonly RemoteSummary[] }) {
   return (
-    <div class="conduit">
+    <div class="conduit" classList={{ 'storage-conduit': props.remoteLayout }}>
       <div class="conduit-node">
         <ProviderIcon type={props.mountPoint ? 'local' : props.remote?.type ?? 'local'} />
         <div><span>{props.mountPoint ? 'Mount point' : 'Remote path'}</span><strong class="path selectable">{props.mountPoint || props.spec}</strong></div>
