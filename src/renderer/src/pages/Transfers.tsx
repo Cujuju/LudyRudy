@@ -125,8 +125,10 @@ function JobRow(props: PageProps & { job: SyncJob; onEdit: () => void }) {
   );
 }
 
-function CompletedTransfers(props: Pick<PageProps, 'store'>) {
+function CompletedTransfers(props: PageProps) {
   const stats = () => props.store.snapshot()?.stats;
+  const available = (target?: { remote: string; path: string } | null) =>
+    target && props.store.snapshot()?.remotes.some(({ name }) => name === target.remote) ? target : null;
   const completedSource = createMemo(() => stats() ? `${stats()?.transfers}:${stats()?.checks}:${stats()?.errors}` : false);
   const [completed, { refetch }] = createResource(completedSource, async () => {
     try {
@@ -139,8 +141,29 @@ function CompletedTransfers(props: Pick<PageProps, 'store'>) {
     <>
       <Show when={completed()?.error}>{(error) => <div class="banner error" role="alert">{error()} <button type="button" class="button" disabled={completed.loading} onClick={() => void refetch()}>Retry</button></div>}</Show>
       <For each={completed()?.items} fallback={<Empty>{completed.loading ? 'Loading history…' : 'No completed transfers.'}</Empty>}>{(item) => (
-        <div class="compact-ledger"><strong class="path">{item.name}</strong>
-          <span class="secondary numeric">{item.failed ? 'Failed / ' : ''}{formatBytes(item.bytes)} / {formatTime(item.completedAt)}</span></div>
+        <article class="compact-ledger">
+          <div class="ledger-heading">
+            <strong class="path"><Show when={available(item.source?.target)} fallback={item.name}>{(target) =>
+              <button class="text-button path" title="Find source file in Browser" onClick={() => {
+                const parts = target().path.split('/');
+                const filename = parts.pop();
+                props.store.setBrowserTarget({ remote: target().remote, path: parts.join('/'), filename });
+                props.navigate('Browser');
+              }}>{item.name}</button>
+            }</Show></strong>
+            <span class={item.failed ? 'danger-text' : 'secondary'}>{item.failed ? 'Failed' : item.checked ? 'Checked' : 'Transferred'}</span>
+          </div>
+          <dl class="transfer-route">
+            <dt>From</dt><dd>{item.source?.display || 'Unrecorded'}<Show when={item.source?.currentMount}>{(point) => <> · Current mount {point()}</>}</Show></dd>
+            <dt>To</dt><dd><Show when={available(item.destination?.target)} fallback={item.destination?.display || 'Unrecorded'}>{(target) =>
+              <button class="text-button path" title="Browse destination folder" onClick={() => {
+                props.store.setBrowserTarget(target());
+                props.navigate('Browser');
+              }}>{item.destination?.display}</button>
+            }</Show><Show when={item.destination?.currentMount}>{(point) => <> · Current mount {point()}</>}</Show></dd>
+          </dl>
+          <span class="secondary numeric">{formatBytes(item.bytes)} of {formatBytes(item.size)} · {formatDuration((Date.parse(item.completedAt) - Date.parse(item.startedAt)) / 1000)} · {formatTime(item.completedAt)}</span>
+        </article>
       )}</For>
     </>
   );
@@ -182,7 +205,7 @@ export function Transfers(props: PageProps) {
         <section class="panel">
           <SectionHeader title="Recent completed transfers" />
           <Show when={historySession()} keyed fallback={<Empty>Connect to rclone to view completed transfers.</Empty>}>
-            <CompletedTransfers store={props.store} />
+            <CompletedTransfers {...props} />
           </Show>
         </section>
         <section class="panel">

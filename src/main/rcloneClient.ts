@@ -1,7 +1,8 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { ActiveMount, CompletedTransfer, RemoteEntry, RemoteQuota, RemoteSummary, TransferStats } from '@shared/types';
-import { isWindowsDrivePath } from './daemonPaths';
+import { remotePath } from '@shared/remotePath';
+import { daemonPath, isDaemonAbsolute, isWindowsDrivePath } from './daemonPaths';
 import { fileSystemDiagnostic, rcFailureDiagnostic } from './rcloneErrors';
 import { decodeRcResponse, type RcItem, type RcResponse } from './rcloneResponses';
 import { NO_CLOBBER, type RcRequests } from './rcloneRequests';
@@ -36,6 +37,39 @@ export function describeFs(fs: string, windows: boolean): { remote: string | nul
   if (inline || fs.startsWith(':')) return { remote: inline ?? null, path: null, display: inline ?? 'Inline backend' };
   return { remote: null, path: fs || null, display: fs };
 }
+function transferLocation(fs: string | null | undefined, file: string, platform: string | null, mounts: ActiveMount[]) {
+  if (!fs) return null;
+  const windows = platform === 'win32';
+  const { display, remote, path } = describeFs(fs, windows);
+  let currentMount: string | null = null;
+  let target = null;
+  if (remote && path !== null && validRemoteName(remote, windows)) {
+    try {
+      const root = remotePath(path, true, platform);
+      const relative = remotePath(file, true, platform);
+      target = { remote, path: [root, relative].filter(Boolean).join('/') };
+    } catch {
+      // The Browser only accepts paths relative to a configured remote.
+    }
+  } else if (!remote && path && isDaemonAbsolute(path, platform)) {
+    const paths = daemonPath(platform);
+    const normalize = (value: string) => windows
+      ? paths.normalize(value).replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '')
+      : paths.normalize(value);
+    const location = normalize(paths.join(path, file));
+    let depth = -1;
+    for (const mount of mounts) {
+      const point = normalize(windows && /^[A-Z]:$/i.test(mount.mountPoint) ? mount.mountPoint + '/' : mount.mountPoint);
+      if (mount.status !== 'mounted' || !isDaemonAbsolute(point, platform)) continue;
+      const relative = paths.relative(point, location);
+      if (relative === '..' || relative.startsWith('..' + paths.sep) || paths.isAbsolute(relative) || point.length <= depth) continue;
+      depth = point.length;
+      currentMount = mount.mountPoint;
+    }
+  }
+  return { display, currentMount, target };
+}
+
 export const remoteFs = (remote: string, path = '') => `${remote}:${path}`;
 
 function inventoryToken(value: string): string | Record<string, unknown> {
@@ -238,9 +272,10 @@ export class RcloneClient {
     }
   }
 
-  async transferred(): Promise<CompletedTransfer[]> {
+  async transferred(platform: string | null = null, mounts: ActiveMount[] = []): Promise<CompletedTransfer[]> {
     const { transferred } = await this.call('core/transferred');
-    return (transferred ?? []).map(({ name, size, bytes, checked, started_at, completed_at, error }) => ({
+    return (transferred ?? []).map(({ name, size, bytes, checked, started_at, completed_at, error, srcFs, dstFs }) => ({
+      source: transferLocation(srcFs, name, platform, mounts), destination: transferLocation(dstFs, '', platform, mounts),
       name, size, bytes, checked, startedAt: started_at, completedAt: completed_at, failed: !!error,
     }));
   }

@@ -136,7 +136,10 @@ export function registerIpc({ daemon, mounts, jobs, auth, remotes, current, refr
     }
     return value;
   });
-  invoke('completedTransfers', () => daemon.client().transferred());
+  invoke('completedTransfers', () => {
+    const { daemon: status, mounts } = daemon.current();
+    return daemon.client().transferred(status.hostPlatform, mounts);
+  });
   invoke('resetStats', async () => { await daemon.resetStats(); publish(); });
   invoke('remoteEditor', remotes.remoteEditor);
   invoke('createRemote', mutate(remotes.createRemote, refreshRemotes));

@@ -6,7 +6,7 @@ const LIVE_CONTENT: Record<typeof PAGES[number], string[]> = {
   Dashboard: ['Active drive bay', 'Personal Vault', '768 MiB'],
   Storage: ['gdrive-vault', 'gdrive:vault', 'standard filenames'],
   Browser: ['schedule.pdf', '42 GiB used'],
-  Transfers: ['Photos/field-trip.zip', 'Photos to Encrypted Vault', 'Work Mirror', 'Documents/reports.zip'],
+  Transfers: ['Photos/field-trip.zip', 'Photos to Encrypted Vault', 'Work Mirror', 'Photos/reports.zip'],
   Logs: ['Attached to rclone'],
   Settings: ['Window behavior', 'Start minimized'],
 };

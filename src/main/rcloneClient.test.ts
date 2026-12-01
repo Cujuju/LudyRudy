@@ -137,11 +137,27 @@ describe('expanded RC transport', () => {
     await expect(client.bandwidthLimit()).resolves.toEqual({ bwLimit: '5Mi:off', bwLimitTx: 5 * 1024 ** 2, bwLimitRx: -1 });
   });
 
+  it('matches local history to the most specific current mount on the daemon host', async () => {
+    const record = { name: 'clip.bin', size: 10, bytes: 10, checked: false, started_at: '', completed_at: '' };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ transferred: [
+      { ...record, srcFs: '//?/R:/photos/sub', dstFs: 'drive:archive' },
+      { ...record, srcFs: 'r:/photos-old' }, record,
+    ] })));
+    const mount = (mountPoint: string) => ({
+      id: mountPoint, profileId: null, mountPoint, fs: 'drive:', mountedOn: null, status: 'mounted' as const,
+    });
+    const result = await new RcloneClient('http://localhost:5572').transferred('win32', [mount('R:'), mount('R:/Photos')]);
+    expect(result).toMatchObject([
+      { source: { currentMount: 'R:/Photos' }, destination: { target: { remote: 'drive', path: 'archive' } } },
+      { source: { currentMount: 'R:' }, destination: null }, { source: null, destination: null },
+    ]);
+  });
+
   it('omits transfer engine errors and inline FS parameters from projections', async () => {
     const secret = crypto.randomUUID();
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json({ transferred: [{
-        name: 'file.txt', size: 10, bytes: 0, checked: false, error: secret, srcFs: `:s3,token=${secret}:.`,
+        name: 'file.txt', size: 10, bytes: 0, checked: false, error: secret, srcFs: `:s3,token=${secret}:.`, dstFs: 'vault:archive',
         started_at: '2026-11-20T18:45:00Z', completed_at: '2026-11-20T18:45:00Z',
       }] }))
       .mockResolvedValueOnce(Response.json({ mountPoints: [{ Fs: `:s3,token=${secret}:.`, MountPoint: '/mnt/s3' }] }))
@@ -151,7 +167,7 @@ describe('expanded RC transport', () => {
       })));
     const client = new RcloneClient('http://localhost:5572');
     const data = [await client.transferred(), await client.mounts(), await client.stats()];
-    expect(data).toMatchObject([[{ name: 'file.txt', failed: true }], [{ fs: ':s3' }], {
+    expect(data).toMatchObject([[{ name: 'file.txt', failed: true, source: { display: ':s3', target: null }, destination: { target: { remote: 'vault', path: 'archive' } } }], [{ fs: ':s3' }], {
       transferring: [{ name: 'clip.bin', srcFs: ':s3', dstFs: 'vault:media' }],
     }]);
     expect(JSON.stringify(data)).not.toContain(secret);

@@ -50,6 +50,7 @@ const transfer = shape({
 const completed = shape({
   name: string, size: number, bytes: number, checked: boolean,
   started_at: string, completed_at: string, error: optional(string),
+  srcFs: optional(nullable(string)), dstFs: optional(nullable(string)),
 });
 const config = recordOf(string);
 const provider = shape({
