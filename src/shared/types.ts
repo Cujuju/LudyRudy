@@ -225,7 +225,15 @@ export interface CryptDraft {
   directoryNameEncryption: boolean;
 }
 
+export interface TransferLocation {
+  display: string;
+  currentMount: string | null;
+  target: { remote: string; path: string } | null;
+}
+
 export interface CompletedTransfer {
+  source: TransferLocation | null;
+  destination: TransferLocation | null;
   name: string;
   size: number;
   bytes: number;

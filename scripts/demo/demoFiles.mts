@@ -50,7 +50,7 @@ function configPrompt(config: Record<string, unknown>, opt: unknown) {
   return {};
 }
 
-export function createDemoFiles(recordCopy: (name: string, bytes: number) => void, runJob: ReturnType<typeof createDemoJobs>['run']) {
+export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs: string, dstFs: string) => void, runJob: ReturnType<typeof createDemoJobs>['run']) {
   const remotes: Record<string, Record<string, unknown>> = Object.assign(Object.create(null), structuredClone(REMOTES));
   const listings = new Map(Object.entries(structuredClone(LISTINGS)).map(([name, dirs]) => [
     name, new Map(Object.values(dirs).flatMap((entries) => entries.map((entry) => [entry.Path, entry] as const))),
@@ -147,7 +147,7 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number) => voi
     if (source.entries === target.entries && source.key === target.key) return {};
     writeEntry(target, entry);
     if (move) deleteEntry(source, false);
-    else recordCopy(asString(input.srcRemote), entry.Size);
+    else recordCopy(asString(input.srcRemote), entry.Size, asString(input.srcFs), asString(input.dstFs));
     return {};
   }
 

@@ -30,7 +30,7 @@ export function createAppStore() {
   });
   const [logs, setLogs] = createSignal<LogLine[]>([]);
   const [auth, setAuth] = createSignal<AuthSession>();
-  const [browserTarget, setBrowserTarget] = createSignal<{ remote: string; path: string }>();
+  const [browserTarget, setBrowserTarget] = createSignal<{ remote: string; path: string; filename?: string }>();
   const [launchAtLoginSupported, setLaunchAtLoginSupported] = createSignal(false);
   const [maximized, setMaximized] = createSignal(false);
   const [settingsProblem, setSettingsProblem] = createSignal<string | null>(null);

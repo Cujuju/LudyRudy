@@ -78,7 +78,7 @@ export async function startDemoRclone() {
     transfers: 2, totalTransfers: 3, checks: 12, transferring: [TRANSFER],
   } as RcResponse<'core/stats'>;
   const demoCompleted = {
-    name: 'Documents/reports.zip', size: 512 * MIB, bytes: 512 * MIB, checked: false,
+    name: 'Photos/reports.zip', srcFs: 'gdrive:', dstFs: 'gdrive-vault:Archive', size: 512 * MIB, bytes: 512 * MIB, checked: false,
     started_at: DEMO_TIMESTAMP, completed_at: DEMO_TIMESTAMP,
   };
   const history = [demoCompleted];
@@ -102,13 +102,13 @@ export async function startDemoRclone() {
     return name;
   }
 
-  function recordCopy(name: string, bytes: number): void {
+  function recordCopy(name: string, bytes: number, srcFs: string, dstFs: string): void {
     const timestamp = new Date().toISOString();
     stats.bytes += bytes;
     stats.totalBytes += bytes;
     stats.transfers++;
     stats.totalTransfers++;
-    history.push({ name, size: bytes, bytes, checked: false, started_at: timestamp, completed_at: timestamp });
+    history.push({ name, srcFs, dstFs, size: bytes, bytes, checked: false, started_at: timestamp, completed_at: timestamp });
   }
 
   const methods: DemoRcMethods = {

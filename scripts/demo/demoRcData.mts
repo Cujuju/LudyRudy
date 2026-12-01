@@ -30,6 +30,7 @@ export function item(path: string, type?: string, size = 0): RcItem {
 export const LISTINGS: Record<string, Record<string, RcItem[]>> = {
   gdrive: {
     '': [item('Documents'), item('Photos'), item('schedule.pdf', 'application/pdf', 850_000)],
+    Photos: [item('Photos/reports.zip', 'application/zip', 512 * MIB)],
     Documents: [item('Documents/field-notes.txt', 'text/plain', 12_000)],
   },
   'gdrive-vault': { '': [item('Archive'), item('Private'), item(JOURNAL.name, 'text/plain', 14_100)] },

@@ -27,7 +27,7 @@ export function Browser(props: PageProps) {
 
 function BrowserSession(props: PageProps) {
   const initialView = readView<BrowserView | undefined>(BROWSER_VIEW_KEY, undefined, isBrowserView);
-  const [filter, setFilter] = createSignal('');
+  const [filter, setFilter] = createSignal(untrack(() => props.store.browserTarget()?.filename) ?? '');
   const [sort, setSort] = createSignal<SortState>({ key: 'name', direction: 'asc' });
   const [columns, setColumns] = createSignal<BrowserColumnKey[]>(
     readView('browser.columns', [...DEFAULT_BROWSER_COLUMNS], isBrowserColumnList),

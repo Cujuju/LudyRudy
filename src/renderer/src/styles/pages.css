@@ -131,6 +131,9 @@
 .dashboard-split, .history-split { display: grid; align-items: start; gap: var(--spacing-4); grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 .history-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .compact-ledger { display: grid; gap: var(--spacing-1); padding: var(--spacing-2) var(--spacing-4); border-bottom: var(--border-width) solid var(--color-border); overflow-wrap: anywhere; }
+.transfer-route { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--spacing-1) var(--spacing-2); margin: 0; }
+.transfer-route dt { color: var(--color-text-secondary); }
+.transfer-route dd { margin: 0; }
 .compact-ledger svg:not(.provider-icon svg) { color: var(--color-accent-light); flex-shrink: 0; }
 .ledger-subhead {
   font-size: var(--text-sm);

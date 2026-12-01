@@ -246,11 +246,19 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
 
 export async function verifyTransfers({ page, abort, click, contains, input, escape }: SmokeDriver, daemon: DemoDaemon) {
   await openPage(page, 'Transfers', abort);
+  await contains('Photos/reports.zip');
+  await click('Photos/reports.zip');
+  await contains('reports.zip', 'table');
+  await openPage(page, 'Transfers', abort);
+  await contains('gdrive-vault:Archive', '.transfer-route');
+  await click('gdrive-vault:Archive', '.transfer-route');
+  await contains('Archive');
+  await openPage(page, 'Transfers', abort);
   daemon.replaceTransferHistory('replacement-history.zip');
   await page.eval('window.api.stopDaemon().then(() => window.api.startDaemon())');
   await contains('rclone core/transferred returned an invalid response.');
   await contains('Retry');
-  if (await page.eval("document.querySelector('main')?.textContent?.includes('Documents/reports.zip')")) {
+  if (await page.eval("document.querySelector('main')?.textContent?.includes('Photos/reports.zip')")) {
     throw new Error('Transfer history from the previous connection is still visible.');
   }
   await click('Retry');
