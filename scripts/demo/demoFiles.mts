@@ -58,10 +58,11 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number) => voi
   let failedListingPath: string | undefined;
   let largeListing: { path: string; count: number } | undefined;
 
-  function configValues(parameters: unknown): Record<string, string> {
+  function configValues(parameters: unknown, opt: unknown): Record<string, string> {
     if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) throw new Error('Expected config parameters.');
+    const noObscure = opt && typeof opt === 'object' && 'noObscure' in opt && opt.noObscure === true;
     return Object.fromEntries(Object.entries(parameters).map(([key, value]) => [
-      key, /^(password2?|pass)$/.test(key) ? hash('sha256', String(value)) : String(value),
+      key, !noObscure && /^(password2?|pass)$/.test(key) ? hash('sha256', String(value)) : String(value),
     ]));
   }
 
@@ -194,6 +195,7 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number) => voi
   }
 
   const methods: DemoRcMethods = {
+    '/core/obscure': ({ clear }) => ({ obscured: hash('sha256', asString(clear)) }),
     '/config/listremotes': () => ({ remotes: Object.keys(remotes) }),
     '/config/dump': () => remotes,
     '/config/get': ({ name }) => remotes[asString(name)] ?? {},
@@ -202,14 +204,14 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number) => voi
     '/config/create': ({ name: value, type, parameters, opt }) => {
       const name = asString(value);
       if (listings.has(name) || !PROVIDERS.some(({ Name }) => Name === type)) throw new Error('Invalid remote configuration.');
-      remotes[name] = { ...configValues(parameters), type };
+      remotes[name] = { ...configValues(parameters, opt), type };
       listings.set(name, new Map());
       return configPrompt(remotes[name], opt);
     },
     '/config/update': ({ name: value, parameters, opt }) => {
       const name = asString(value);
       if (!listings.has(name)) throw new Error('Unknown remote.');
-      remotes[name] = { ...remotes[name], ...configValues(parameters) };
+      remotes[name] = { ...remotes[name], ...configValues(parameters, opt) };
       return configPrompt(remotes[name], opt);
     },
     '/config/delete': ({ name }) => {

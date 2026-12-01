@@ -17,7 +17,7 @@ export const RELEASE_MOUNTS: Partial<Record<string, string[]>> = {
 };
 export const REMOTES = {
   gdrive: { type: 'drive', token: JSON.stringify({ access_token: randomUUID() }) },
-  'gdrive-vault': { type: 'crypt', remote: 'gdrive:vault', filename_encryption: 'standard', directory_name_encryption: 'true' },
+  'gdrive-vault': { type: 'crypt', remote: 'gdrive:vault', password: randomUUID(), filename_encryption: 'standard', directory_name_encryption: 'true' },
   'b2-backups': { type: 'b2' },
   's3-media': { type: 's3', provider: 'AWS', region: 'us-west-2' },
   'nas-sftp': { type: 'sftp', host: 'nas.example.test', port: '2222', key_use_agent: 'true' },

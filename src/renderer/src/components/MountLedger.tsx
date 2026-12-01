@@ -1,4 +1,4 @@
-import { For, Show, untrack } from 'solid-js';
+import { createMemo, For, on, Show, untrack } from 'solid-js';
 import { Activity, ExternalLink, HardDrive, Plus } from 'lucide-solid';
 import type { ActiveMount, DaemonScope, MountProfile } from '@shared/types';
 import { mountTypeAvailable, NFS_MOUNT } from '@shared/mountCapabilities';
@@ -58,6 +58,8 @@ export function Prerequisites(props: PageProps & { mountingOnly?: boolean }) {
 function MountRow(props: MountProps & { profile?: MountProfile; external?: ActiveMount }) {
   const action = useAction();
   const mount = () => props.external ?? props.store.snapshot()?.mounts.find(({ profileId }) => profileId === props.profile?.id);
+  const mounted = createMemo(() => !!mount());
+  const justMounted = createMemo(on(mounted, (active, previous) => active && previous === false));
   const path = () => mount()?.mountPoint ?? props.profile?.mountPoint ?? '';
   const spec = () => mount()?.fs ?? `${props.profile?.remote}:${props.profile?.remotePath}`;
   const remotes = () => props.store.snapshot()?.remotes ?? [];
@@ -81,7 +83,11 @@ function MountRow(props: MountProps & { profile?: MountProfile; external?: Activ
     <article ref={row} tabIndex={-1} class="ledger-row" classList={{ 'compact-mount': !props.detailed }} data-mount={props.profile?.id}>
       <div class="ledger-heading">
         <div class="row"><HardDrive size={17} /><strong>{props.profile?.name ?? 'External mount'}</strong>
-          <Show when={props.detailed}><span class="chip" classList={{ positive: !!mount() }}>{mount() ? 'Mounted' : 'Unmounted'}</span></Show>
+          <Show when={props.profile}>
+            <span role="status" class="chip" classList={{ positive: mounted(), 'mount-confirmed': justMounted() }}>
+              {mounted() ? 'Mounted' : 'Unmounted'}
+            </span>
+          </Show>
           <Show when={activeTransfers().length}>
             <button type="button" class="transfer-pill" onClick={() => props.navigate('Transfers')}>
               <Activity size={13} aria-hidden="true" /> {activeTransfers().length} active <span>{formatSpeed(transferSpeed())}</span>
@@ -106,7 +112,7 @@ function MountRow(props: MountProps & { profile?: MountProfile; external?: Activ
       <div class="actions mount-actions">
         <Show when={mount()} fallback={
           <Show when={needsBinding()} fallback={<button type="button" class="button" disabled={action.pending() || !canMount()}
-            onClick={() => void action.run(() => untrack(() => window.api.mountProfile(scope()!, props.profile!.id)), 'Drive mounted.')}>Mount drive</button>}>
+            onClick={() => void action.run(() => untrack(() => window.api.mountProfile(scope()!, props.profile!.id)))}>Mount drive</button>}>
             <For each={[scope()]}>{(target) => <Show when={props.profile?.configId !== null} fallback={
               <button type="button" class="button" disabled={action.pending() || !target?.configId}
                 onClick={() => void action.run(() => untrack(() => bind(target!)))}>Bind to this configuration</button>

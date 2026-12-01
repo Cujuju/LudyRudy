@@ -156,7 +156,7 @@ export function openRemotes({ client, isCurrentClient, platform }: RemoteContext
     return config;
   }
 
-  function createRemote(draft: RemoteDraft): Promise<RemoteConfigResult> {
+  function createRemote(draft: RemoteDraft, template?: string): Promise<RemoteConfigResult> {
     return write(async () => {
       const windows = usesWindowsPaths();
       requireRemoteName(draft?.name, windows);
@@ -166,11 +166,25 @@ export function openRemotes({ client, isCurrentClient, platform }: RemoteContext
       const provider = (await listProviders(rc)).find(({ name }) => name === draft.type);
       if (!provider) throw new Error('Unknown rclone provider.');
       const identity = await configIdentity(rc);
-      const config = await configFor(rc, draft, identity, false, provider);
+      let config = await configFor(rc, draft, identity, false, provider);
+      if (template !== undefined) {
+        requireRemoteName(template, windows);
+        const { type, ...saved } = await rc.call('config/get', { name: template });
+        if (type !== 'crypt' || !provider.isCrypt) throw new Error('The template vault is unavailable.');
+        for (const key of ['password', 'password2']) {
+          const replacement = config[key];
+          if (typeof replacement === 'string' && replacement) {
+            config[key] = (await rc.call('core/obscure', { clear: replacement })).obscured;
+          }
+        }
+        config = { ...saved, ...config };
+        if (!config.password) throw new Error('Enter a vault password. The template has no saved password.');
+      }
       if (provider.isCrypt) validateCryptParameters(remotes, draft.name, config, windows);
       if (!isCurrentClient(rc)) throw new Error('The rclone connection changed.');
       continuations.delete(draft.name);
-      const result = await rc.call('config/create', { name: draft.name, type: provider.name, parameters: config, opt: WRITE_OPTIONS });
+      const result = await rc.call('config/create', { name: draft.name, type: provider.name, parameters: config,
+        opt: template === undefined ? WRITE_OPTIONS : { nonInteractive: true, noObscure: true } });
       return configResult(rc, draft.name, provider.name, identity, result);
     });
   }
@@ -200,19 +214,19 @@ export function openRemotes({ client, isCurrentClient, platform }: RemoteContext
       }
       return data;
     },
-    createRemote,
+    createRemote: (draft: RemoteDraft) => createRemote(draft),
     createCryptRemote(draft: CryptDraft): Promise<RemoteConfigResult> {
       requireRemoteName(draft?.targetRemote, usesWindowsPaths());
-      if (typeof draft.targetPath !== 'string' || typeof draft.password !== 'string' || !draft.password ||
+      if (typeof draft.targetPath !== 'string' || typeof draft.password !== 'string' || (!draft.password && draft.template === undefined) ||
         (draft.salt !== undefined && typeof draft.salt !== 'string') ||
         !['standard', 'obfuscate', 'off'].includes(draft.filenameEncryption) || typeof draft.directoryNameEncryption !== 'boolean') {
         throw new Error('Invalid crypt remote settings.');
       }
       return createRemote({ name: draft.name, type: 'crypt', parameters: {
-        remote: remoteFs(draft.targetRemote, draft.targetPath), password: draft.password,
+        remote: remoteFs(draft.targetRemote, draft.targetPath), ...(draft.password ? { password: draft.password } : {}),
         ...(draft.salt ? { password2: draft.salt } : {}), filename_encryption: draft.filenameEncryption,
         directory_name_encryption: draft.directoryNameEncryption,
-      } });
+      } }, draft.template);
     },
     updateRemote(draft: RemoteDraft): Promise<RemoteConfigResult> {
       return write(async () => {

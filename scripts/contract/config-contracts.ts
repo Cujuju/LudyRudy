@@ -44,6 +44,31 @@ export function registerConfigContracts(target: () => ContractTarget) {
     }
   });
 
+  it('creates an edited crypt template with inherited or replaced credentials', async () => {
+    const { rc } = target();
+    const service = remoteService(rc);
+    await createConfig(rc, MEMORY_REMOTE, 'memory');
+    await createCrypt(rc);
+    await rc.call('config/update', { name: CRYPT_REMOTE, parameters: { password2: randomUUID(), suffix: '.vault' }, opt: WRITE_OPTIONS });
+    const source = await rc.call('config/get', { name: CRYPT_REMOTE });
+    const draft = {
+      name: 'template-copy', template: CRYPT_REMOTE, targetRemote: MEMORY_REMOTE, targetPath: 'new-folder',
+      password: '', filenameEncryption: 'off' as const, directoryNameEncryption: false,
+    };
+    await service.createCryptRemote(draft);
+    const copy = await rc.call('config/get', { name: draft.name });
+    expect(copy).toEqual({ ...source, remote: remoteFs(MEMORY_REMOTE, draft.targetPath), filename_encryption: 'off', directory_name_encryption: 'false' });
+    const replacement = randomUUID();
+    await service.createCryptRemote({ ...draft, name: 'another-copy', password: replacement });
+    const changed = await rc.call('config/get', { name: 'another-copy' });
+    expect(changed.password).toBeTruthy();
+    expect(changed.password).not.toBe(replacement);
+    expect(changed.password).not.toBe(copy.password);
+    expect(changed.password2).toBe(copy.password2);
+    await expect(service.createCryptRemote({ ...draft, name: CRYPT_REMOTE })).rejects.toThrow('already exists');
+    await expect(rc.call('config/get', { name: CRYPT_REMOTE })).resolves.toEqual(source);
+  });
+
   it('remoteInventory redacts passwords but fingerprints changes to them', async () => {
     const { rc } = target();
     await createConfig(rc, MEMORY_REMOTE, 'memory');

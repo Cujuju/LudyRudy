@@ -215,6 +215,7 @@ export interface RemoteDraft {
 }
 
 export interface CryptDraft {
+  template?: string;
   name: string;
   targetRemote: string;
   targetPath: string;

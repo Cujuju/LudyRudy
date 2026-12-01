@@ -58,6 +58,9 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   const archive = '[data-mount="archive-bucket"]';
   const personalVault = '[data-mount="personal-vault"]';
   await contains('Path on', personalVault);
+  if (await page.eval(`getComputedStyle(document.querySelector('${personalVault} .chip.positive')).animationName !== 'none'`)) {
+    throw new Error('Opening Mounts replayed a confirmation for an active drive.');
+  }
   if (await page.eval(`[...document.querySelectorAll('${personalVault} button')].some((button) => button.textContent === 'Open folder')`)) {
     throw new Error('Attached mount exposed the local Open folder action.');
   }
@@ -103,14 +106,26 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
     settings.mounts.some((mount) => mount.id === 'archive-bucket' && mount.vfsCacheMaxSize === '10G' &&
       mount.vfsOpts?.DirCacheTime === '10m' && !mount.mountOpts))`)) || null, abort);
   await click('Mount drive', archive);
-  await contains('Drive mounted.', archive);
+  await contains('Mounted', archive + ' .chip.positive');
+  const confirmed = await page.eval<boolean>(`(() => {
+    const row = document.querySelector('${archive}');
+    const badge = row.querySelector('.chip[role=status]');
+    const motion = matchMedia('(prefers-reduced-motion: no-preference)').matches;
+    return getComputedStyle(badge).animationName === (motion ? 'mount-confirmation' : 'none') && !row.querySelector('.banner');
+  })()`);
+  if (!confirmed) throw new Error('Mount confirmation should appear on the badge.');
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  if (await page.eval(`getComputedStyle(document.querySelector('${archive} .chip.positive')).animationName !== 'none'`)) {
+    throw new Error('The mount badge animated with reduced motion enabled.');
+  }
   await click('Refresh VFS cache', archive);
   await contains('VFS cache refreshed.', archive);
   await click('Unmount', archive);
   await contains('Drive unmounted.', archive);
+  await page.send('Emulation.setEmulatedMedia', { features: [] });
 }
 
-export async function verifyRemotes({ page, abort, click, contains, escape, key }: SmokeDriver) {
+export async function verifyRemotes({ page, abort, click, contains, escape, input, key }: SmokeDriver) {
   await openPage(page, 'Remotes', abort);
   await click('Test connection');
   await contains('Connection passed.');
@@ -119,6 +134,16 @@ export async function verifyRemotes({ page, abort, click, contains, escape, key 
   await click('Generate password', 'dialog[open]');
   await until('generated password', async () => (await page.eval<boolean>('document.querySelector("dialog input[type=password]")?.value.length === 64')) || null, abort);
   await click('Close drawer', 'dialog[open]');
+  await click('Use as template');
+  await contains('gdrive-vault (encrypted)', 'dialog[open]');
+  if (!await page.eval<boolean>(`document.querySelector('dialog input.path')?.value === 'vault' &&
+    [...document.querySelectorAll('dialog input[type=password]')].every((field) => field.value === '')`)) {
+    throw new Error('Template settings did not initialize correctly.');
+  }
+  await input('dialog input[name=vaultName]', 'smoke-vault-copy');
+  await input('dialog input.path', 'copied-folder');
+  await click('Create vault', 'dialog[open]');
+  await contains('smoke-vault-copy');
   await click('Add remote');
   await until('provider picker', async () => (await page.eval<boolean>(`!!document.querySelector('dialog [aria-label="Popular providers"]')`)) || null, abort);
   const catalogTrigger = `Array.from(document.querySelectorAll('dialog.drawer button')).find((button) => button.textContent.trim() === 'More…')`;
