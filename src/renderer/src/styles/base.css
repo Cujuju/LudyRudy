@@ -112,8 +112,8 @@ button:disabled { opacity: var(--opacity-disabled); cursor: default; }
   color: var(--color-text-secondary);
 }
 .sidebar-toggle:hover { border-color: var(--color-border-strong); color: var(--color-text); }
-.page { min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-gutter: stable; padding: var(--page-pad); }
+.page { min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-gutter: stable; padding: var(--spacing-4) var(--page-pad) var(--page-pad); }
 .page:focus { outline: none; }
-.page-content { width: 100%; min-height: 100%; max-width: var(--page-max); margin: auto; display: grid; align-content: start; gap: var(--spacing-4); }
-.page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--spacing-3); padding-bottom: var(--spacing-1); }
+.page-content { width: 100%; min-height: 100%; max-width: var(--page-max); margin: auto; display: grid; align-content: start; gap: var(--spacing-3); }
+.page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--spacing-3); }
 .page-header p { margin-top: var(--spacing-1); }
