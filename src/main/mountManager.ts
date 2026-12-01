@@ -118,8 +118,10 @@ export function openMountManager(context: MountContext) {
       if (!validRemoteName(draft?.remote, platform === 'win32')) throw new Error('Invalid rclone remote name.');
       if (typeof draft.name !== 'string' || !draft.name.trim() || typeof draft.remotePath !== 'string' ||
         (draft.vfsCacheMode !== undefined && !VFS_CACHE_MODES.includes(draft.vfsCacheMode))) throw new Error('Invalid mount profile.');
-      const mountPoint = mountPath(draft.mountPoint, platform);
-      const configId = draft.id !== undefined ? profileFor(draft.id).configId
+      const existing = draft.id !== undefined ? profileFor(draft.id) : undefined;
+      const mountPoint = platform === null && existing?.mountPoint === draft.mountPoint ? existing.mountPoint
+        : mountPath(draft.mountPoint, platform);
+      const configId = existing ? existing.configId
         : verifiedConfigId ?? (await context.verifyIdentity()).configId;
       const host = configHost(configId);
       if (context.profiles().some((entry) => {

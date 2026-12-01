@@ -86,6 +86,22 @@ describe('JobManager', () => {
     expect(manager.list()).toHaveLength(saved - 1);
   });
 
+  it('renames an existing job with its saved absolute paths while offline', async () => {
+    const job = { ...draft, source: '/srv/photos', destination: '/srv/backup' };
+    const { manager } = fixture([job], null);
+    const renamed = { ...job, name: 'Renamed backup' };
+    await expect(manager.save(renamed)).resolves.toEqual(renamed);
+    expect(manager.list()).toEqual([renamed]);
+  });
+
+  it.each(['source', 'destination'] as const)('rejects changing an existing job %s to a new absolute path while offline', async (field) => {
+    const job = { ...draft, source: '/srv/photos', destination: '/srv/backup' };
+    const { manager } = fixture([job], null);
+    await expect(manager.save({ ...job, name: 'Renamed backup', [field]: '/srv/new-location' }))
+      .rejects.toThrow('absolute path on the daemon host');
+    expect(manager.list()).toEqual([job]);
+  });
+
   it('dispatches async jobs, polls status and emits one completion notice', async () => {
     const { manager, fetch, status, notify, change } = fixture();
     await expect(manager.runJob(draft.id)).resolves.toMatchObject({ dryRun: true, state: 'running', rcloneJobId: 16 });

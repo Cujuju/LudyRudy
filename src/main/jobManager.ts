@@ -120,10 +120,13 @@ export function openJobManager(context: JobContext) {
     async save(draft: Parameters<DesktopApi['saveJob']>[1], verifiedConfigId?: string): Promise<SyncJob> {
       if (!draft || !['copy', 'sync'].includes(draft.mode) || typeof draft.name !== 'string' || !draft.name.trim()) throw new Error('Invalid sync job.');
       const platform = context.platform();
-      const source = normalizeTarget(draft.source, platform, context.hasRemote);
-      const destination = normalizeTarget(draft.destination, platform, context.hasRemote);
+      const existing = draft.id !== undefined ? jobFor(draft.id) : undefined;
+      const source = platform === null && existing?.source === draft.source ? existing.source
+        : normalizeTarget(draft.source, platform, context.hasRemote);
+      const destination = platform === null && existing?.destination === draft.destination ? existing.destination
+        : normalizeTarget(draft.destination, platform, context.hasRemote);
       if (source === destination) throw new Error('The source and destination are the same.');
-      const configId = draft.id !== undefined ? jobFor(draft.id).configId
+      const configId = existing ? existing.configId
         : verifiedConfigId ?? (await context.verifyIdentity()).configId;
       const job = { ...draft, id: draft.id ?? randomUUID(), configId, source, destination };
       context.save([...context.jobs().filter(({ id }) => id !== job.id), job]);
