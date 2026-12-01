@@ -5,6 +5,7 @@ import type { MountProfile } from '@shared/types';
 import { openMountManager, mountOptions } from './mountManager';
 import { associateMounts } from './mountIdentity';
 import { RcloneClient } from './rcloneClient';
+import { configIdentity } from './rcloneIdentity';
 
 const draft: MountProfile = {
   id: 'vault', configId: 'config', name: 'Vault', remote: 'vault', remotePath: 'subdir', mountPoint: resolve('out/test-mount'),
@@ -153,6 +154,31 @@ describe('MountManager', () => {
     const { mounts } = fixture([{ ...draft, mountPoint: '/mnt/vault' }], false, 'win32');
     await expect(mounts.save({ ...draft, id: undefined, mountPoint: 'X:' })).resolves.toMatchObject({ mountPoint: 'X:\\' });
     expect(mounts.list()).toHaveLength(2);
+  });
+
+  it('allows the same mount point on different attached endpoints', async () => {
+    const { mounts } = fixture([], false, 'win32');
+    const profile = { ...draft, id: undefined, mountPoint: 'X:\\' };
+    const first = configIdentity('attached', null, 'https://a.example/', 'C:\\rclone.conf')!;
+    const second = configIdentity('attached', null, 'https://b.example/', 'C:\\rclone.conf')!;
+    await mounts.save(profile, first);
+    await expect(mounts.save(profile, second)).resolves.toMatchObject({ configId: second, mountPoint: profile.mountPoint });
+    expect(mounts.list()).toHaveLength(2);
+  });
+
+  it.each([
+    { mode: 'managed', endpoint: null },
+    { mode: 'attached', endpoint: 'https://a.example/' },
+  ] as const)('rejects the same mount point across $mode configs on the same host', async ({ mode, endpoint }) => {
+    const { mounts } = fixture([], mode === 'managed', 'win32');
+    const profile = { ...draft, id: undefined, mountPoint: 'X:\\' };
+    const firstPath = 'C:\\first.conf';
+    const secondPath = 'C:\\second.conf';
+    const first = configIdentity(mode, firstPath, endpoint, firstPath)!;
+    const second = configIdentity(mode, secondPath, endpoint, secondPath)!;
+    await mounts.save(profile, first);
+    await expect(mounts.save(profile, second)).rejects.toThrow('A profile already uses that mount point.');
+    expect(mounts.list()).toHaveLength(1);
   });
 
   it('blocks local reveal even when an attached mount point matches an existing desktop directory', async () => {

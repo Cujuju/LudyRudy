@@ -21,6 +21,13 @@ export function configIdentity(
   return endpoint ? `attached:${JSON.stringify([endpoint, reportedConfigPath])}` : null;
 }
 
+export function configHost(configId: string | null): string | null {
+  if (configId?.startsWith('managed:')) return 'managed';
+  if (!configId?.startsWith('attached:')) return null;
+  const [endpoint] = JSON.parse(configId.slice('attached:'.length)) as [string, string];
+  return `attached:${endpoint}`;
+}
+
 /** The daemon's per-process session ID, or undefined when the probe fails. */
 export function readSession(client: RcloneClient): Promise<string | undefined> {
   return client.call('job/list').then(({ executeId }) => executeId, () => undefined);
