@@ -62,6 +62,14 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
     throw new Error('Attached mount exposed the local Open folder action.');
   }
   await click('Edit', archive);
+  const titleBarClear = await page.eval<boolean>(`(() => {
+    const title = document.querySelector('.titlebar');
+    const bar = title.getBoundingClientRect();
+    const drawer = document.querySelector('dialog[aria-label="Edit mount profile"]').getBoundingClientRect();
+    const hit = document.elementFromPoint(bar.right - 1, bar.bottom - 1);
+    return title.contains(hit) && drawer.top >= bar.bottom && document.querySelector('.shell-body').inert;
+  })()`);
+  if (!titleBarClear) throw new Error('Mount editor must leave the title bar accessible and the workspace inert.');
   if (await page.eval(`!!document.querySelector('dialog [aria-label="Choose folder"]')`)) {
     throw new Error('Attached mount profile exposed the local folder picker.');
   }

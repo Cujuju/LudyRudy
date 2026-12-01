@@ -62,18 +62,18 @@ export function Confirm(props: { label: string; question: string; icon?: JSX.Ele
 export function Drawer(props: { title: string; description?: string; busy?: boolean; close: () => void; children: JSX.Element }) {
   let panel!: HTMLDialogElement;
   let pressedBackdrop = false;
-  const root = document.getElementById('root');
+  const content = document.querySelector<HTMLElement>('.shell-body');
   const previousFocus = document.activeElement;
-  const wasInert = root?.inert ?? false;
+  const wasInert = content?.inert ?? false;
   const dismiss = () => { if (!props.busy) props.close(); };
   createEscapeOwner({ open: () => true, onDismiss: dismiss });
   onCleanup(() => {
-    if (root) root.inert = wasInert;
+    if (content) content.inert = wasInert;
     if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
   });
   return (
     <Portal ref={() => {
-      if (root) root.inert = true;
+      if (content) content.inert = true;
       panel.tabIndex = -1;
       panel.focus();
     }}>
