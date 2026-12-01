@@ -1,15 +1,16 @@
-import { Show } from 'solid-js';
+import { Show, type JSX } from 'solid-js';
 import { ArrowLeftRight, Plug } from 'lucide-solid';
 import type { RemoteSummary } from '@shared/types';
 import { storageProvider } from '../lib/remotes';
 import { ProviderIcon } from './ProviderIcon';
 
-export function VolumeConduit(props: { remoteLayout?: boolean; mountPoint?: string; spec: string; remote?: RemoteSummary; remotes: readonly RemoteSummary[] }) {
+export function VolumeConduit(props: { remoteLayout?: boolean; mountAction?: JSX.Element; mountMenu?: JSX.Element; browseAction?: JSX.Element; mountPoint?: string; spec: string; remote?: RemoteSummary; remotes: readonly RemoteSummary[] }) {
   return (
     <div class="conduit">
       <div class="conduit-node">
         <ProviderIcon type={props.mountPoint ? 'local' : props.remote?.type ?? 'local'} />
         <div><span>{props.mountPoint ? 'Mount point' : 'Remote path'}</span><strong class="path selectable">{props.mountPoint || props.spec}</strong></div>
+        {props.mountAction}{props.mountMenu}
       </div>
       <span class="conduit-rail" aria-hidden="true" />
       <div class="conduit-node conduit-cipher" classList={{ encrypted: !!props.remote?.isCrypt }}>
@@ -26,6 +27,7 @@ export function VolumeConduit(props: { remoteLayout?: boolean; mountPoint?: stri
         <div><span>{props.remoteLayout || props.remote?.isCrypt ? 'Storage target' : 'Storage remote'}</span>
           <strong class="path selectable">{props.remote?.isCrypt ? props.remote.config.remote || 'Unavailable' : props.spec}</strong>
         </div>
+        {props.browseAction}
       </div>
     </div>
   );

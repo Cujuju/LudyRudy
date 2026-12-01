@@ -41,13 +41,13 @@ export async function verifyDashboard({ page, abort, click, contains, escape }: 
 }
 
 export async function verifyMounts({ page, abort, click, contains, input, key }: SmokeDriver) {
-  await openPage(page, 'Mounts', abort);
+  await openPage(page, 'Storage', abort);
   const unbound = `[data-mount="${DEMO_UNBOUND_MOUNT}"]`;
   await contains('Not bound to a configuration', unbound);
   await page.eval(`[...document.querySelectorAll('${unbound} button')]
     .find((button) => button.textContent.trim() === 'Bind to this configuration').focus()`);
   await key('Enter');
-  await contains('Mount drive', unbound);
+  await contains('Mount', unbound);
   await until('bound mount retains row focus', async () => (await page.eval<boolean>(
     `document.activeElement?.matches('${unbound}')`,
   )) || null, abort);
@@ -57,14 +57,11 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   }
   const archive = '[data-mount="archive-bucket"]';
   const personalVault = '[data-mount="personal-vault"]';
-  await contains('Path on', personalVault);
-  if (await page.eval(`getComputedStyle(document.querySelector('${personalVault} .chip.positive')).animationName !== 'none'`)) {
-    throw new Error('Opening Mounts replayed a confirmation for an active drive.');
-  }
   if (await page.eval(`[...document.querySelectorAll('${personalVault} button')].some((button) => button.textContent === 'Open folder')`)) {
     throw new Error('Attached mount exposed the local Open folder action.');
   }
-  await click('Edit', archive);
+  await page.eval(`document.querySelector('${archive} details').open = true`);
+  await click('Edit mount profile', archive);
   const titleBarClear = await page.eval<boolean>(`(() => {
     const title = document.querySelector('.titlebar');
     const bar = title.getBoundingClientRect();
@@ -79,7 +76,8 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   await input('dialog input', 'Unsaved archive');
   await click('Close drawer', 'dialog[open]');
   await contains('Archive Bucket', archive);
-  await click('Edit', archive);
+  await page.eval(`document.querySelector('${archive} details').open = true`);
+  await click('Edit mount profile', archive);
   const customSize = await page.eval<string>(`document.querySelector('dialog [aria-label="Custom cache max size"]')?.value`);
   if (customSize !== '4G') throw new Error('Custom cache max size did not initialize.');
   await click('Cache max size', 'dialog[open]');
@@ -105,37 +103,39 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   await until('mount options saved', async () => (await page.eval<boolean>(`window.api.initialize().then(({settings}) =>
     settings.mounts.some((mount) => mount.id === 'archive-bucket' && mount.vfsCacheMaxSize === '10G' &&
       mount.vfsOpts?.DirCacheTime === '10m' && !mount.mountOpts))`)) || null, abort);
-  await click('Mount drive', archive);
-  await contains('Mounted', archive + ' .chip.positive');
-  const confirmed = await page.eval<boolean>(`(() => {
-    const row = document.querySelector('${archive}');
-    const badge = row.querySelector('.chip[role=status]');
-    const motion = matchMedia('(prefers-reduced-motion: no-preference)').matches;
-    return getComputedStyle(badge).animationName === (motion ? 'mount-confirmation' : 'none') && !row.querySelector('.banner');
-  })()`);
-  if (!confirmed) throw new Error('Mount confirmation should appear on the badge.');
-  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  if (await page.eval(`getComputedStyle(document.querySelector('${archive} .chip.positive')).animationName !== 'none'`)) {
-    throw new Error('The mount badge animated with reduced motion enabled.');
-  }
+  await click('Mount', archive);
+  await contains('Unmount', archive);
+  await page.eval(`document.querySelector('${archive} details').open = true`);
   await click('Refresh VFS cache', archive);
-  await contains('VFS cache refreshed.', archive);
+  await contains('VFS cache refreshed.');
   await click('Unmount', archive);
-  await contains('Drive unmounted.', archive);
+  await contains('Drive unmounted.');
   await page.send('Emulation.setEmulatedMedia', { features: [] });
 }
 
 export async function verifyRemotes({ page, abort, click, contains, escape, input, key }: SmokeDriver) {
-  await openPage(page, 'Remotes', abort);
+  await openPage(page, 'Storage', abort);
   const vault = '[data-remote="gdrive"] > [data-remote="gdrive-vault"]';
   if (!await page.eval(`(() => {
     const card = document.querySelector('${vault}');
     const nodes = [...(card?.querySelectorAll('.conduit-node') ?? [])];
-    return card?.querySelector('.mount-route .chip.encrypted')?.textContent === 'Encrypted'
+    return card?.querySelector('.remote-heading .chip.encrypted')?.textContent === 'Encrypted'
       && card.querySelector('.conduit-cipher .cipher-details')?.textContent.includes('standard filenames')
-      && !card.querySelector('[popovertarget]') && nodes.length === 3 && nodes.every((node) => node.clientHeight === nodes[0].clientHeight);
-  })()`)) throw new Error('Vault must be nested under its storage remote with its badge and equal-height route cards.');
+      && card.querySelectorAll('.remote-heading').length === 1 && !card.querySelector('.mount-route, [popovertarget]') && nodes.length === 3
+      && nodes.every((node) => node.clientHeight === nodes[0].clientHeight && Math.abs(node.clientWidth - nodes[0].clientWidth) <= 1);
+  })()`)) throw new Error('Vault must be nested under its storage remote with its badge and equal-sized route cards.');
+  const filterMounted = (value: string) => page.eval(`(() => {
+    const filter = document.querySelector('[aria-label="Filter storage"]');
+    filter.value = ${JSON.stringify(value)};
+    filter.dispatchEvent(new Event('change'));
+  })()`);
+  await filterMounted('mounted');
+  if (!await page.eval(`!!document.querySelector('${vault} .conduit-node:first-child button') &&
+    !!document.querySelector('${vault} .conduit-node:last-child [title^="Browse gdrive-vault:"]') &&
+    !document.querySelector('[data-profile="archive-bucket"]')`)) throw new Error('Mounted filter or route controls are misplaced.');
+  await filterMounted('all');
   const profile = vault + ' > [data-profile="personal-vault"]';
+  await page.eval(`document.querySelector('${profile} details').open = true`);
   await click('Edit mount profile', profile);
   if (!await page.eval(`document.querySelector('dialog[open] input')?.value === 'Personal Vault'`)) throw new Error('Wrong mount profile opened.');
   await click('Close drawer', 'dialog[open]');
@@ -145,17 +145,14 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
   await click('Test connection');
   await contains('Connection passed.');
   await click('Add mount', '[data-remote="gdrive"]');
-  if (!await page.eval(`(() => {
-    const options = [...document.querySelectorAll('.remote-mount-menu:popover-open button')];
-    return options.length > 1 && options.slice(1).every((button, index) =>
-      button.getBoundingClientRect().top > options[index].getBoundingClientRect().bottom);
-  })()`)) throw new Error('Mount menu choices must have visible space between them.');
-  await click('New encrypted mount', '[data-remote="gdrive"]');
+  await contains('Mount point', 'dialog[open]');
+  await click('Close drawer', 'dialog[open]');
+  await click('Create vault', '[data-remote="gdrive"]');
   await contains('Vault password', 'dialog[open]');
   await click('Generate password', 'dialog[open]');
   await until('generated password', async () => (await page.eval<boolean>('document.querySelector("dialog input[type=password]")?.value.length === 64')) || null, abort);
   await click('Close drawer', 'dialog[open]');
-  await click('Use as template');
+  await click('Use as template', vault);
   await contains('gdrive-vault (encrypted)', 'dialog[open]');
   if (!await page.eval<boolean>(`document.querySelector('dialog input.path')?.value === 'vault' &&
     [...document.querySelectorAll('dialog input[type=password]')].every((field) => field.value === '')`)) {

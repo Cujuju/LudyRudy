@@ -1,11 +1,10 @@
 import { type Cdp, until } from './cdp.mts';
 
-export const PAGES = ['Dashboard', 'Remotes', 'Mounts', 'Browser', 'Transfers', 'Logs', 'Settings'] as const;
+export const PAGES = ['Dashboard', 'Storage', 'Browser', 'Transfers', 'Logs', 'Settings'] as const;
 
 const LIVE_CONTENT: Record<typeof PAGES[number], string[]> = {
   Dashboard: ['Active drive bay', 'Personal Vault', '768 MiB'],
-  Remotes: ['gdrive-vault', 'gdrive:vault', 'standard filenames'],
-  Mounts: ['Saved mount profiles', 'Personal Vault', 'Archive Bucket'],
+  Storage: ['gdrive-vault', 'gdrive:vault', 'standard filenames'],
   Browser: ['schedule.pdf', '42 GiB used'],
   Transfers: ['Photos/field-trip.zip', 'Photos to Encrypted Vault', 'Work Mirror', 'Documents/reports.zip'],
   Logs: ['Attached to rclone'],

@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js';
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Cloud, FolderOpen, HardDrive, LayoutDashboard, ScrollText, Settings } from 'lucide-solid';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, FolderOpen, HardDrive, LayoutDashboard, ScrollText, Settings } from 'lucide-solid';
 import type { BuildInfo } from '@shared/buildInfo';
 import type { DaemonStatus, PrereqStatus } from '@shared/types';
 import { shortModifier } from '../lib/platform';
@@ -7,8 +7,7 @@ import { shortModifier } from '../lib/platform';
 const NAVIGATION = [
   { group: 'Storage', items: [
     { label: 'Dashboard', icon: LayoutDashboard },
-    { label: 'Remotes', icon: Cloud },
-    { label: 'Mounts', icon: HardDrive },
+    { label: 'Storage', icon: HardDrive },
     { label: 'Browser', icon: FolderOpen },
     { label: 'Transfers', icon: ArrowLeftRight },
   ] },
@@ -28,7 +27,7 @@ export function Sidebar(props: {
   page: Page; collapsed: boolean; daemon?: DaemonStatus; prereqs?: PrereqStatus; build?: BuildInfo; mounts: number; jobs: number;
   navigate: (page: Page) => void; openUpdates: () => void; toggle: () => void;
 }) {
-  const count = (page: Page) => page === 'Mounts' ? props.mounts : page === 'Transfers' ? props.jobs : 0;
+  const count = (page: Page) => page === 'Storage' ? props.mounts : page === 'Transfers' ? props.jobs : 0;
   const toggleLabel = () => `${props.collapsed ? 'Expand' : 'Collapse'} sidebar (${shortModifier}B)`;
   const rcloneStatus = () => {
     const daemon = props.daemon;

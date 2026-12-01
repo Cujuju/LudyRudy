@@ -8,20 +8,20 @@ import { readView, writeView } from './lib/persisted';
 import { Browser } from './pages/Browser';
 import { Dashboard } from './pages/Dashboard';
 import { Logs } from './pages/Logs';
-import { Mounts } from './pages/Mounts';
-import { Remotes } from './pages/Remotes';
+import { Storage } from './pages/Storage';
 import { Settings } from './pages/Settings';
 import { Transfers } from './pages/Transfers';
 import { createAppStore, SETTINGS_SECTIONS, type PageProps, type SettingsSection } from './store';
 
-const PAGES: Record<Page, Component<PageProps>> = { Dashboard, Remotes, Mounts, Browser, Transfers, Logs, Settings };
+const PAGES: Record<Page, Component<PageProps>> = { Dashboard, Storage, Browser, Transfers, Logs, Settings };
 const isPage = (value: unknown): value is Page => typeof value === 'string' && Object.hasOwn(PAGES, value);
 const isSettingsSection = (value: string): value is SettingsSection => (SETTINGS_SECTIONS as readonly string[]).includes(value);
 const isScrollOffset = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 export function App() {
   const store = createAppStore();
-  const [page, setPage] = createSignal(readView('page', 'Dashboard', isPage));
+  const saved = readView('page', 'Dashboard', (v): v is Page | 'Mounts' | 'Remotes' => isPage(v) || v === 'Mounts' || v === 'Remotes');
+  const [page, setPage] = createSignal<Page>(saved === 'Mounts' || saved === 'Remotes' ? 'Storage' : saved);
   const darkMedia = matchMedia('(prefers-color-scheme: dark)');
   const [prefersDark, setPrefersDark] = createSignal(darkMedia.matches);
   let scroller!: HTMLElement;
