@@ -244,7 +244,7 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
     (await page.eval<boolean>(`!document.querySelector('dialog[open]')`)) || null, abort);
 }
 
-export async function verifyTransfers({ page, abort, click, contains }: SmokeDriver, daemon: DemoDaemon) {
+export async function verifyTransfers({ page, abort, click, contains, input, escape }: SmokeDriver, daemon: DemoDaemon) {
   await openPage(page, 'Transfers', abort);
   daemon.replaceTransferHistory('replacement-history.zip');
   await page.eval('window.api.stopDaemon().then(() => window.api.startDaemon())');
@@ -255,6 +255,14 @@ export async function verifyTransfers({ page, abort, click, contains }: SmokeDri
   }
   await click('Retry');
   await contains('replacement-history.zip');
+  await click('Custom');
+  await contains('Custom bandwidth limit', '.bandwidth-editor:popover-open');
+  await escape();
+  await click('Custom');
+  await input('.bandwidth-editor input', '10M');
+  await click('Apply limit', '.bandwidth-editor:popover-open');
+  await until('custom limit applied', async () => (await page.eval<boolean>(`!document.querySelector('.bandwidth-editor:popover-open') &&
+    document.querySelector('.bandwidth-controls .chip')?.textContent.includes('10')`)) || null, abort);
   await click('5M');
   await until('5M bandwidth preset selected', async () => (await page.eval<boolean>(`
     [...document.querySelectorAll('[aria-label="Bandwidth presets"] button')].some(
