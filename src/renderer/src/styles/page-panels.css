@@ -92,8 +92,7 @@
 .properties dt { color: var(--color-text-secondary); }
 .properties dd { user-select: text; overflow-wrap: anywhere; }
 @media (max-width: 950px) {
-  .dashboard-split, .history-split, .direct-remote { grid-template-columns: 1fr; }
-  .direct-remote .remote-actions { justify-content: flex-start; }
+  .dashboard-split, .history-split { grid-template-columns: 1fr; }
   .setup-step { grid-template-columns: 24px minmax(0, 1fr); }
   .setup-step > .button { grid-column: 2; justify-self: start; }
   .job-actions > .secondary { margin-inline-start: 0; }

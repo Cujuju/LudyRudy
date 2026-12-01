@@ -11,9 +11,9 @@ import { Drawer, Feedback, FormActions, SecretInput, Select, Segmented, Toggle }
 const CIPHER_MODES = ['standard', 'obfuscate', 'off'] as const;
 const VAULT_SECRET_BITS = 256;
 
-export function CryptDrawer(props: { remotes: RemoteSummary[]; template?: RemoteSummary; close: () => void; saved: (remote: string, mount: boolean) => void }) {
+export function CryptDrawer(props: { remotes: RemoteSummary[]; template?: RemoteSummary; target?: string; close: () => void; saved: (remote: string, mount: boolean) => void }) {
   function templateSettings(remote?: RemoteSummary) {
-    const firstTarget = props.remotes[0]?.name ?? '';
+    const firstTarget = props.target ?? props.remotes[0]?.name ?? '';
     const savedTarget = remote?.targetPath != null && remote.targetRemote;
     return {
       template: remote?.name, targetRemote: remote ? savedTarget || '' : firstTarget,
@@ -23,7 +23,7 @@ export function CryptDrawer(props: { remotes: RemoteSummary[]; template?: Remote
     };
   }
   const [draft, setDraft] = createStore<CryptDraft & { mount: boolean }>({
-    name: '', mount: false, ...untrack(() => templateSettings(props.template)),
+    name: '', mount: untrack(() => !!props.target), ...untrack(() => templateSettings(props.template)),
   });
   const templates = () => props.remotes.filter((remote) => remote.isCrypt);
   const secretHint = () => draft.template ? 'Leave blank to reuse the saved value' : undefined;
