@@ -127,9 +127,17 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
 
 export async function verifyRemotes({ page, abort, click, contains, escape, input, key }: SmokeDriver) {
   await openPage(page, 'Remotes', abort);
+  const vault = '[data-remote="gdrive"] > [data-remote="gdrive-vault"]';
+  if (!await page.eval(`(() => {
+    const card = document.querySelector('${vault}');
+    const nodes = [...(card?.querySelectorAll('.conduit-node') ?? [])];
+    return card?.querySelector('.remote-heading .chip.encrypted')?.textContent === 'Encrypted'
+      && nodes.length === 3 && nodes.every((node) => node.clientHeight === nodes[0].clientHeight);
+  })()`)) throw new Error('Vault must be nested under its storage remote with its badge and equal-height route cards.');
   await click('Test connection');
   await contains('Connection passed.');
-  await click('Wrap with encryption');
+  await click('Add mount', '[data-remote="gdrive"]');
+  await click('New encrypted mount', '[data-remote="gdrive"]');
   await contains('Vault password', 'dialog[open]');
   await click('Generate password', 'dialog[open]');
   await until('generated password', async () => (await page.eval<boolean>('document.querySelector("dialog input[type=password]")?.value.length === 64')) || null, abort);
@@ -199,8 +207,8 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
   await page.send('Emulation.clearDeviceMetricsOverride');
   if (!drawerScrolls) throw new Error('Drawer overflowed the viewport or failed to scroll.');
   await click('Close drawer', 'dialog[open]');
-  const editRemote = (name: string) => page.eval(`[...document.querySelectorAll('.ledger-row .remote-actions button')]
-    .find((button) => button.textContent === 'Edit' && button.closest('.ledger-row').querySelector('strong')?.textContent === ${JSON.stringify(name)}).click()`);
+  const editRemote = (name: string) => page.eval(`[...document.querySelectorAll('.remote-actions button')]
+    .find((button) => button.getAttribute('aria-label') === 'Edit' && button.closest('[data-remote]').dataset.remote === ${JSON.stringify(name)}).click()`);
   await editRemote('nas-sftp');
   await until('SFTP edit projects configured port and boolean while keeping its host write-only', async () => (await page.eval<boolean>(`(() => {
     const drawer = document.querySelector('dialog[aria-label="Edit remote"]');

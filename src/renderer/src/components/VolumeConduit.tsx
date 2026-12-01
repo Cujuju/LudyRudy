@@ -1,10 +1,10 @@
 import { Show } from 'solid-js';
-import { Plug } from 'lucide-solid';
+import { ArrowLeftRight, Plug } from 'lucide-solid';
 import type { RemoteSummary } from '@shared/types';
 import { storageProvider } from '../lib/remotes';
 import { ProviderIcon } from './ProviderIcon';
 
-export function VolumeConduit(props: { mountPoint?: string; spec: string; remote?: RemoteSummary; remotes: readonly RemoteSummary[] }) {
+export function VolumeConduit(props: { remoteLayout?: boolean; mountPoint?: string; spec: string; remote?: RemoteSummary; remotes: readonly RemoteSummary[] }) {
   return (
     <div class="conduit">
       <div class="conduit-node">
@@ -13,15 +13,15 @@ export function VolumeConduit(props: { mountPoint?: string; spec: string; remote
       </div>
       <span class="conduit-rail" aria-hidden="true" />
       <div class="conduit-node conduit-cipher" classList={{ encrypted: !!props.remote?.isCrypt }}>
-        <Show when={props.remote?.isCrypt} fallback={<Plug size={16} aria-hidden="true" />}><ProviderIcon type="crypt" /></Show>
-        <div><strong>{props.remote?.isCrypt ? 'Encrypted' : 'Direct'}</strong>
-          <Show when={props.remote?.isCrypt}><span>{props.remote?.filenameEncryption ?? 'Standard'} filenames</span></Show>
+        <Show when={props.remote?.isCrypt} fallback={<Show when={props.remoteLayout} fallback={<Plug size={16} aria-hidden="true" />}><ArrowLeftRight size={16} aria-hidden="true" /></Show>}><ProviderIcon type="crypt" /></Show>
+        <div><Show when={props.remoteLayout}><span>Access</span></Show><strong>{props.remote?.isCrypt ? 'Encrypted' : 'Direct'}</strong>
+          <Show when={!props.remoteLayout && props.remote?.isCrypt}><span>{props.remote?.filenameEncryption ?? 'Standard'} filenames</span></Show>
         </div>
       </div>
       <span class="conduit-rail" aria-hidden="true" />
       <div class="conduit-node">
         <ProviderIcon type={storageProvider(props.remote, props.remotes)} />
-        <div><span>{props.remote?.isCrypt ? 'Storage target' : 'Storage remote'}</span>
+        <div><span>{props.remoteLayout || props.remote?.isCrypt ? 'Storage target' : 'Storage remote'}</span>
           <strong class="path selectable">{props.remote?.isCrypt ? props.remote.config.remote || 'Unavailable' : props.spec}</strong>
         </div>
       </div>
