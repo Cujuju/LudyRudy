@@ -13,7 +13,7 @@ const draft: MountProfile = {
   extraFlags: ['-o', 'ro'], mountType: 'cmount',
 };
 
-function fixture(initial: MountProfile[], managed = false, platform: string = process.platform, backendAvailable = true, types = ['cmount']) {
+function fixture(initial: MountProfile[], managed = false, platform: string | null = process.platform, backendAvailable = true, types = ['cmount']) {
   const active = new Map<string, { Fs: string; MountPoint: string }>();
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, opts) => {
     const args = JSON.parse(String(opts?.body));
@@ -143,6 +143,22 @@ describe('MountManager', () => {
     expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body))).toMatchObject({ mountPoint: 'X:\\' });
     await expect(mounts.revealMount(profile.mountPoint)).rejects.toThrow('rclone host');
     expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it('renames an existing profile with its saved mount point while offline', async () => {
+    const profile = { ...draft, mountPoint: '/mnt/vault' };
+    const { mounts } = fixture([profile], false, null);
+    const renamed = { ...profile, name: 'Renamed vault' };
+    await expect(mounts.save(renamed)).resolves.toEqual(renamed);
+    expect(mounts.list()).toEqual([renamed]);
+  });
+
+  it('rejects changing an existing profile mount point while offline', async () => {
+    const profile = { ...draft, mountPoint: '/mnt/vault' };
+    const { mounts } = fixture([profile], false, null);
+    await expect(mounts.save({ ...profile, name: 'Renamed vault', mountPoint: '/mnt/new-vault' }))
+      .rejects.toThrow('Connect to rclone to verify the mount point');
+    expect(mounts.list()).toEqual([profile]);
   });
 
   it.each(['C:/foo/..', '//server/share', '//server/share/'])('rejects Windows filesystem roots after normalization (%s)', async (mountPoint) => {
