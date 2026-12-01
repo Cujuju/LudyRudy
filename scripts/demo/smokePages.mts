@@ -58,6 +58,9 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   const archive = '[data-mount="archive-bucket"]';
   const personalVault = '[data-mount="personal-vault"]';
   await contains('Path on', personalVault);
+  if (await page.eval(`getComputedStyle(document.querySelector('${personalVault} .chip.positive')).animationName !== 'none'`)) {
+    throw new Error('Opening Mounts replayed a confirmation for an active drive.');
+  }
   if (await page.eval(`[...document.querySelectorAll('${personalVault} button')].some((button) => button.textContent === 'Open folder')`)) {
     throw new Error('Attached mount exposed the local Open folder action.');
   }
@@ -103,11 +106,23 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
     settings.mounts.some((mount) => mount.id === 'archive-bucket' && mount.vfsCacheMaxSize === '10G' &&
       mount.vfsOpts?.DirCacheTime === '10m' && !mount.mountOpts))`)) || null, abort);
   await click('Mount drive', archive);
-  await contains('Drive mounted.', archive);
+  await contains('Mounted', archive + ' .chip.positive');
+  const confirmed = await page.eval<boolean>(`(() => {
+    const row = document.querySelector('${archive}');
+    const badge = row.querySelector('.chip[role=status]');
+    const motion = matchMedia('(prefers-reduced-motion: no-preference)').matches;
+    return getComputedStyle(badge).animationName === (motion ? 'mount-confirmation' : 'none') && !row.querySelector('.banner');
+  })()`);
+  if (!confirmed) throw new Error('Mount confirmation should appear on the badge.');
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  if (await page.eval(`getComputedStyle(document.querySelector('${archive} .chip.positive')).animationName !== 'none'`)) {
+    throw new Error('The mount badge animated with reduced motion enabled.');
+  }
   await click('Refresh VFS cache', archive);
   await contains('VFS cache refreshed.', archive);
   await click('Unmount', archive);
   await contains('Drive unmounted.', archive);
+  await page.send('Emulation.setEmulatedMedia', { features: [] });
 }
 
 export async function verifyRemotes({ page, abort, click, contains, escape, input, key }: SmokeDriver) {
