@@ -131,12 +131,25 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
   if (!await page.eval(`(() => {
     const card = document.querySelector('${vault}');
     const nodes = [...(card?.querySelectorAll('.conduit-node') ?? [])];
-    return card?.querySelector('.remote-heading .chip.encrypted')?.textContent === 'Encrypted'
-      && nodes.length === 3 && nodes.every((node) => node.clientHeight === nodes[0].clientHeight);
+    return card?.querySelector('.mount-route .chip.encrypted')?.textContent === 'Encrypted'
+      && card.querySelector('.conduit-cipher .cipher-details')?.textContent.includes('standard filenames')
+      && !card.querySelector('[popovertarget]') && nodes.length === 3 && nodes.every((node) => node.clientHeight === nodes[0].clientHeight);
   })()`)) throw new Error('Vault must be nested under its storage remote with its badge and equal-height route cards.');
+  const profile = vault + ' > [data-profile="personal-vault"]';
+  await click('Edit mount profile', profile);
+  if (!await page.eval(`document.querySelector('dialog[open] input')?.value === 'Personal Vault'`)) throw new Error('Wrong mount profile opened.');
+  await click('Close drawer', 'dialog[open]');
+  await click('Delete profile', profile);
+  await contains('The drive will stay mounted.', profile);
+  await click('Cancel', profile);
   await click('Test connection');
   await contains('Connection passed.');
   await click('Add mount', '[data-remote="gdrive"]');
+  if (!await page.eval(`(() => {
+    const options = [...document.querySelectorAll('.remote-mount-menu:popover-open button')];
+    return options.length > 1 && options.slice(1).every((button, index) =>
+      button.getBoundingClientRect().top > options[index].getBoundingClientRect().bottom);
+  })()`)) throw new Error('Mount menu choices must have visible space between them.');
   await click('New encrypted mount', '[data-remote="gdrive"]');
   await contains('Vault password', 'dialog[open]');
   await click('Generate password', 'dialog[open]');

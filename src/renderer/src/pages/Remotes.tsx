@@ -1,7 +1,7 @@
 import '../styles/remotes.css';
 import { createMemo, createSignal, createUniqueId, For, Show, untrack } from 'solid-js';
 import { Activity, ArrowLeftRight, ChevronDown, Copy, FolderOpen, HardDrive, LockKeyhole, Pencil, Plus, Trash2 } from 'lucide-solid';
-import type { RemoteSummary } from '@shared/types';
+import type { MountProfile, RemoteSummary } from '@shared/types';
 import { CryptDrawer } from '../components/CryptDrawer';
 import { MountDrawer } from '../components/MountDrawer';
 import { ProviderIcon } from '../components/ProviderIcon';
@@ -12,7 +12,7 @@ import { providerName } from '../lib/remotes';
 import { useAction } from '../lib/actions';
 import type { PageProps } from '../store';
 
-type DrawerState = { kind: 'add' } | { kind: 'edit'; remote: RemoteSummary } | { kind: 'crypt'; template?: RemoteSummary; target?: string } | { kind: 'mount'; remote: string };
+type DrawerState = { kind: 'add' } | { kind: 'edit'; remote: RemoteSummary } | { kind: 'crypt'; template?: RemoteSummary; target?: string } | { kind: 'mount'; remote: string; profile?: MountProfile };
 
 type RemoteTree = ReturnType<typeof groupRemotes>;
 
@@ -44,18 +44,24 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; open: (d
     const mounts = snapshot?.mounts ?? [];
     const profiles = props.store.settings().mounts.filter((profile) => profile.remote === props.name &&
       profile.configId && profile.configId === snapshot?.daemon.configId);
-    const routes = profiles.map((profile) => {
+    const routes = new Map<string, { name: string; path: string; remotePath: string; profile?: MountProfile; mounted: boolean }>();
+    for (const profile of profiles) {
       const active = mounts.find((mount) => mount.profileId === profile.id);
-      return { name: profile.name, path: active?.mountPoint ?? profile.mountPoint, spec: active?.fs ?? `${props.name}:${profile.remotePath}` };
-    });
+      routes.set('profile:' + profile.id, { name: profile.name, path: active?.mountPoint ?? profile.mountPoint,
+        remotePath: profile.remotePath, profile, mounted: !!active });
+    }
     for (const mount of mounts) {
-      if (mount.fs.startsWith(props.name + ':') && !profiles.some((profile) => profile.id === mount.profileId)) {
-        routes.push({ name: props.name, path: mount.mountPoint, spec: mount.fs });
+      if (mount.fs.startsWith(props.name + ':') && !routes.has('profile:' + mount.profileId)) {
+        routes.set('active:' + mount.id, { name: mount.mountPoint, path: mount.mountPoint,
+          remotePath: mount.fs.slice(props.name.length + 1), mounted: true });
       }
     }
     return routes;
   });
-  const singleVaultRoute = () => remote().isCrypt && routes().length === 1 ? routes()[0] : undefined;
+  const vaultChoices = (): string[] => {
+    const descendants = (name: string): string[] => (props.tree.children.get(name) ?? []).flatMap((child) => [child, ...descendants(child)]);
+    return descendants(props.name);
+  };
   const menuId = createUniqueId();
   let menu!: HTMLDivElement;
   const choose = (drawer: DrawerState) => { menu.hidePopover(); props.open(drawer); };
@@ -64,35 +70,46 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; open: (d
       <div class="remote-heading">
         <div class="row"><ProviderIcon type={remote().type} /><div>
           <Show when={!remote().isCrypt}><small class="secondary">{providerName(remote().type)}</small></Show>
-          <div class="row"><strong>{singleVaultRoute()?.name ?? props.name}</strong><Show when={remote().isCrypt && routes().length <= 1}><span class="chip encrypted">Encrypted</span></Show></div>
-          <Show when={singleVaultRoute() && singleVaultRoute()?.name !== props.name}><small class="secondary">{props.name}</small></Show>
+          <div class="row"><strong>{props.name}</strong>
+            <button class="icon-button" aria-label="Test connection" title="Test connection" disabled={action.pending()}
+              onClick={() => void action.run(() => untrack(() => window.api.testRemote(props.name)), 'Connection passed.')}><Activity size={16} /></button>
+            <Show when={remote().isCrypt && !routes().size}><span class="chip encrypted">Encrypted</span></Show>
+          </div>
         </div></div>
         <div class="actions remote-actions">
-          <button class="button" onClick={() => { props.store.setBrowserTarget({ remote: props.name, path: '' }); props.navigate('Browser'); }}>
-            <FolderOpen size={15} /> Browse</button>
-          <button class="button" popovertarget={menuId}><HardDrive size={15} /> Add mount <ChevronDown size={13} /></button>
-          <div class="remote-mount-menu" id={menuId} popover="auto" ref={menu}>
-            <button class="button" onClick={() => choose({ kind: 'mount', remote: props.name })}><Show when={remote().isCrypt} fallback={<><ArrowLeftRight size={15} /> Direct mount</>}><LockKeyhole size={15} /> Mount vault</Show></button>
-            <For each={children()}>{(name) => <button class="button" onClick={() => choose({ kind: 'mount', remote: name })}><LockKeyhole size={15} /> Mount {name}</button>}</For>
-            <button class="button" onClick={() => choose({ kind: 'crypt', target: props.name })}><LockKeyhole size={15} /> New encrypted mount</button>
-          </div>
-          <button class="icon-button" aria-label="Test connection" title="Test connection" disabled={action.pending()}
-            onClick={() => void action.run(() => untrack(() => window.api.testRemote(props.name)), 'Connection passed.')}><Activity size={16} /></button>
+          <Show when={props.tree.roots.includes(props.name)}>
+            <button class="button" popovertarget={menuId}><HardDrive size={15} /> Add mount <ChevronDown size={13} /></button>
+            <div class="remote-mount-menu" id={menuId} popover="auto" ref={menu}>
+              <button class="button" onClick={() => choose({ kind: 'mount', remote: props.name })}><Show when={remote().isCrypt} fallback={<><ArrowLeftRight size={15} /> Direct mount</>}><LockKeyhole size={15} /> Mount vault</Show></button>
+              <For each={vaultChoices()}>{(name) => <button class="button" onClick={() => choose({ kind: 'mount', remote: name })}><LockKeyhole size={15} /> Mount {name}</button>}</For>
+              <button class="button" onClick={() => choose({ kind: 'crypt', target: props.name })}><LockKeyhole size={15} /> New encrypted mount</button>
+            </div>
+          </Show>
           <button class="icon-button" aria-label="Edit" title="Edit" onClick={() => props.open({ kind: 'edit', remote: remote() })}><Pencil size={16} /></button>
-          <Show when={remote().isCrypt}><button class="button quiet" onClick={() => props.open({ kind: 'crypt', template: remote() })}><Copy size={15} /> Use as template</button></Show>
+          <Show when={remote().isCrypt}><button class="icon-button" aria-label="Use as template" title="Use as template" onClick={() => props.open({ kind: 'crypt', template: remote() })}><Copy size={15} /></button></Show>
           <Confirm label="Delete" icon={<Trash2 size={16} />} question={`Delete ${props.name} from rclone configuration?`} disabled={action.pending()}
             action={() => window.api.deleteRemote(props.name)} />
         </div>
       </div>
       <Feedback action={action} />
-      <Show when={singleVaultRoute()}>{(route) => <VolumeConduit remoteLayout mountPoint={route().path} spec={route().spec} remote={remote()} remotes={remotes()} />}</Show>
-      <For each={singleVaultRoute() ? [] : routes()} fallback={<Show when={remote().isCrypt && !routes().length}><VolumeConduit remoteLayout spec={props.name + ':'} remote={remote()} remotes={remotes()} /></Show>}>
-        {(route) => <section class="mount-route">
-          <div class="row"><HardDrive size={16} /><strong>{route.name}</strong><Show when={remote().isCrypt}><span class="chip encrypted">Encrypted</span></Show></div>
-          <VolumeConduit remoteLayout mountPoint={route.path} spec={route.spec} remote={remote()} remotes={remotes()} />
-        </section>}
+      <For each={[...routes().keys()]} fallback={<Show when={remote().isCrypt}><VolumeConduit remoteLayout spec={props.name + ':'} remote={remote()} remotes={remotes()} /></Show>}>
+        {(id) => <Show when={routes().get(id)}>{(route) => <section class="mount-route" data-profile={route().profile?.id}>
+          <div class="remote-heading">
+            <div class="row"><HardDrive size={16} /><strong>{route().name}</strong><Show when={remote().isCrypt}><span class="chip encrypted">Encrypted</span></Show></div>
+            <div class="actions">
+              <button class="button" onClick={() => { props.store.setBrowserTarget({ remote: props.name, path: route().remotePath }); props.navigate('Browser'); }}>
+                <FolderOpen size={15} /> Browse</button>
+              <Show when={route().profile}>{(profile) => <>
+                <button class="icon-button" aria-label="Edit mount profile" title="Edit mount profile"
+                  onClick={() => props.open({ kind: 'mount', remote: props.name, profile: profile() })}><Pencil size={16} /></button>
+                <Confirm label="Delete profile" icon={<Trash2 size={16} />} question={route().mounted ? 'Delete the profile? The drive will stay mounted.' : 'Delete this mount profile?'}
+                  action={() => window.api.deleteMountProfile(profile().id)} />
+              </>}</Show>
+            </div>
+          </div>
+          <VolumeConduit remoteLayout mountPoint={route().path} spec={props.name + ':' + route().remotePath} remote={remote()} remotes={remotes()} />
+        </section>}</Show>}
       </For>
-      <Show when={remote().isCrypt}><small class="secondary">{remote().filenameEncryption} filenames &middot; Directory names {remote().directoryNameEncryption ? 'encrypted' : 'visible'}</small></Show>
       <For each={children()}>{(name) => <RemoteRow {...props} name={name} />}</For>
     </article>
   );
@@ -122,7 +139,7 @@ export function Remotes(props: PageProps) {
             if (mount) setDrawer({ kind: 'mount', remote });
             else close();
           }} />;
-          case 'mount': return <MountDrawer remote={current.remote} remotes={remotes()} cache={props.store.settings().daemon.defaultVfsCacheMode}
+          case 'mount': return <MountDrawer profile={current.profile} remote={current.remote} remotes={remotes()} cache={props.store.settings().daemon.defaultVfsCacheMode}
             daemon={props.store.snapshot()?.daemon} backendAvailable={props.store.snapshot()?.prereqs.mountBackend.available ?? false} close={close} />;
         }
       }}</Show>

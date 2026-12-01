@@ -16,6 +16,8 @@ export function VolumeConduit(props: { remoteLayout?: boolean; mountPoint?: stri
         <Show when={props.remote?.isCrypt} fallback={<Show when={props.remoteLayout} fallback={<Plug size={16} aria-hidden="true" />}><ArrowLeftRight size={16} aria-hidden="true" /></Show>}><ProviderIcon type="crypt" /></Show>
         <div><Show when={props.remoteLayout}><span>Access</span></Show><strong>{props.remote?.isCrypt ? 'Encrypted' : 'Direct'}</strong>
           <Show when={!props.remoteLayout && props.remote?.isCrypt}><span>{props.remote?.filenameEncryption ?? 'Standard'} filenames</span></Show>
+          <Show when={props.remoteLayout && props.remote?.isCrypt}><small class="cipher-details">{props.remote?.filenameEncryption} filenames<br />
+            Directory names {props.remote?.directoryNameEncryption ? 'encrypted' : 'visible'}</small></Show>
         </div>
       </div>
       <span class="conduit-rail" aria-hidden="true" />
