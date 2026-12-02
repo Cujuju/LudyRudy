@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { remotePath } from '@shared/remotePath';
 import type { DirectoryRef, EntryRef, RemoteEntry } from '@shared/types';
-import { remoteFs, type RcFile, type RemoteConfigIdentity } from './rcloneClient';
+import { emptyIfPathMissing, remoteFs, type RcFile, type RemoteConfigIdentity } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
 const VERIFIED_PROVIDERS = new Map([
@@ -47,7 +47,7 @@ export function openDirectories(daemon: RcloneSupervisor) {
         throw new Error(message);
       }
     }
-    return { rc, request, path, pinned: !!pinnedFs, provider, ids, showEncrypted: remote?.isCrypt ?? false, requireCurrent };
+    return { rc, request, path, id: dir.id, pinned: !!pinnedFs, provider, ids, showEncrypted: remote?.isCrypt ?? false, requireCurrent };
   }
 
   function entryFs({ parent, name }: EntryRef) {
@@ -70,17 +70,30 @@ export function openDirectories(daemon: RcloneSupervisor) {
     return pinned ? entries.map((entry) => ({ ...entry, path: posix.join(path, entry.path) })) : entries;
   }
 
-  async function resolvePath(base: DirectoryRef, typed: string) {
+  async function resolvePath(
+    base: DirectoryRef, typed: string,
+    { refreshOnMiss = true, recheck }: { refreshOnMiss?: boolean; recheck?: () => Promise<unknown> } = {},
+  ): Promise<ReturnType<typeof directoryFs>> {
     const { hostPlatform } = daemon.current().daemon;
-    const path = remotePath(typed, false, hostPlatform);
+    const path = remotePath(typed, true, hostPlatform);
+    // Only providers with folder IDs need the walk; other backends address folders by path.
+    if (!directoryFs(base).provider) return directoryFs({ remote: base.remote, path });
     const basePath = remotePath(base.path, true, hostPlatform);
     const underBase = !basePath || path === basePath || path.startsWith(`${basePath}/`);
     let dir = underBase ? base : { remote: base.remote, path: '' };
-    const parts = path.split('/').slice(underBase && basePath ? basePath.split('/').length : 0);
+    const parts = path ? path.split('/').slice(underBase && basePath ? basePath.split('/').length : 0) : [];
     let location = directoryFs(dir);
     for (const [index, name] of parts.entries()) {
       const child = matchingFolder(await browse(dir, location), name);
       if (!child) {
+        if (refreshOnMiss && location.provider) {
+          // Drive can still resolve a missing segment to a cached folder ID.
+          if (recheck) await recheck();
+          location.requireCurrent();
+          await location.rc.call('fscache/clear');
+          location.requireCurrent();
+          return resolvePath(base, typed, { refreshOnMiss: false });
+        }
         const remote = posix.join(location.request.remote, parts.slice(index).join('/'));
         return { ...location, request: { ...location.request, remote } };
       }
@@ -90,11 +103,21 @@ export function openDirectories(daemon: RcloneSupervisor) {
     return location;
   }
 
+  async function verifyPath(entry: EntryRef, path: string): Promise<void> {
+    if (!directoryFs(entry.parent).provider) return;
+    const location = await resolvePath({ remote: entry.parent.remote, path: '' }, path, { refreshOnMiss: false }).catch((error: unknown) => {
+      emptyIfPathMissing(error);
+      throw new Error(FOLDER_CHANGED);
+    });
+    if (location.path !== path || (entry.id ? location.id !== entry.id : location.provider)) throw new Error(FOLDER_CHANGED);
+  }
+
   return {
     browse: (dir: DirectoryRef, signal?: AbortSignal) => browse(dir, directoryFs(dir), signal),
-    directoryFs, entryFs, entryPath, resolvePath,
+    directoryFs, entryFs, entryPath, resolvePath, verifyPath,
     async mkdir(base: DirectoryRef, path: string, recheck?: () => Promise<unknown>): Promise<void> {
-      const { rc, request, requireCurrent } = await resolvePath(base, path);
+      path = remotePath(path, false, daemon.current().daemon.hostPlatform);
+      const { rc, request, requireCurrent } = await resolvePath(base, path, { recheck });
       if (recheck) await recheck();
       requireCurrent();
       await rc.call('operations/mkdir', request);

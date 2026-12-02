@@ -1,7 +1,10 @@
+import { posix } from 'node:path';
 import { parentRemotePath, remotePath } from '@shared/remotePath';
 import type { EntryRef, RemoteEntry } from '@shared/types';
 import type { openDirectories } from './directories';
-import { emptyIfPathMissing, NO_CLOBBER, RcloneHttpError, RcloneUnavailableError, remoteFs, type RcloneClient } from './rcloneClient';
+import {
+  emptyIfPathMissing, NO_CLOBBER, NO_CLOBBER_ACROSS_CONFIGS, RcloneHttpError, RcloneUnavailableError, remoteFs, type RcloneClient,
+} from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
 const DAEMON_CHANGED = 'The rclone daemon changed during move setup.';
@@ -11,15 +14,13 @@ const FOLDER_UNCONFIRMED = `Could not confirm whether the folder move completed.
 const PROGRESS_UNCONFIRMED = `Some files may have moved. ${CHECK_FOLDERS}`;
 const GATEWAY_UNCONFIRMED_STATUSES = new Set([502, 504]);
 
-export function fileMoves(daemon: RcloneSupervisor, directories: ReturnType<typeof openDirectories>) {
+type Directories = ReturnType<typeof openDirectories>;
+type Recheck = () => Promise<unknown>;
+
+export function fileMoves(daemon: RcloneSupervisor, directories: Directories) {
   return {
-    async moveFile(entry: EntryRef, destination: string, recheck?: () => Promise<unknown>): Promise<void> {
-      const { remote } = entry.parent;
-      await moveFile(daemon, remote, directories.entryPath(entry), remote, destination, recheck);
-    },
-    async moveDirectory(entry: EntryRef, destination: string, recheck?: () => Promise<unknown>): Promise<void> {
-      await moveDirectory(daemon, entry.parent.remote, directories.entryPath(entry), destination, recheck);
-    },
+    moveFile: (entry: EntryRef, destination: string, recheck?: Recheck) => moveFile(daemon, directories, entry, destination, recheck),
+    moveDirectory: (entry: EntryRef, destination: string, recheck?: Recheck) => moveDirectory(daemon, directories, entry, destination, recheck),
   };
 }
 
@@ -49,32 +50,41 @@ function moveOutcomeUnknown(error: unknown): boolean {
     || (error instanceof Error && error.message.endsWith(' timed out.'));
 }
 
-export async function moveFile(daemon: RcloneSupervisor, src: string, srcPath: string, dst: string, dstPath: string, recheck?: () => Promise<unknown>): Promise<void> {
-  const rc = daemon.forRemote(src);
-  daemon.forRemote(dst);
+async function moveFile(
+  daemon: RcloneSupervisor, directories: Directories, entry: EntryRef, destination: string, recheck?: Recheck,
+): Promise<void> {
   const platform = daemon.current().daemon.hostPlatform;
-  const from = remotePath(srcPath, false, platform);
-  const to = remotePath(dstPath, false, platform);
-  if (src === dst && from === to) return;
-  const { caseInsensitive } = await rc.fsFeatures(src);
-  if (src === dst) rejectAlias(from, to, caseInsensitive);
-  await rc.requireMissingDestination(dst, to);
-  if (recheck) await recheck();
-  if (daemon.forRemote(src) !== rc || daemon.forRemote(dst) !== rc) throw new Error(DAEMON_CHANGED);
+  const from = directories.entryPath(entry);
+  const to = remotePath(destination, false, platform);
+  const { rc, request: source, requireCurrent } = directories.entryFs(entry);
+  if (from === to) return;
+  const { caseInsensitive } = await rc.fsFeatures(entry.parent.remote);
+  rejectAlias(from, to, caseInsensitive);
+  const { request: parent, provider } = await directories.resolvePath(entry.parent, parentRemotePath(to), { recheck });
+  const target = { fs: parent.fs, remote: posix.join(parent.remote, posix.basename(to)) };
+  // Drive stat checks the live parent listing. Listing the target can use a stale folder ID.
+  await rc.requireMissingDestination(target, provider ? 'skip' : 'nonempty');
 
+  const acrossConfigs = typeof source.fs === 'string' || typeof target.fs === 'string'
+    ? source.fs !== target.fs
+    : source.fs.root_folder_id !== target.fs.root_folder_id;
+
+  if (recheck) await recheck();
+  requireCurrent(DAEMON_CHANGED);
   // A backend without conditional writes can overwrite a file created after rclone checks the destination.
   try {
     await rc.call('operations/movefile', {
-      srcFs: remoteFs(src), srcRemote: from, dstFs: remoteFs(dst), dstRemote: to, _config: NO_CLOBBER,
+      srcFs: source.fs, srcRemote: source.remote, dstFs: target.fs, dstRemote: target.remote,
+      _config: acrossConfigs ? NO_CLOBBER_ACROSS_CONFIGS : NO_CLOBBER,
     });
   } catch (error) {
     if (!moveOutcomeUnknown(error)) throw error;
     throw new Error(FILE_UNCONFIRMED, { cause: error });
   }
 
-  const entries = await rc.list(dst, parentRemotePath(to)).catch(emptyIfPathMissing)
+  const entries = await rc.listAt(parent).catch(emptyIfPathMissing)
     .catch((error: unknown) => { throw new Error(FILE_UNCONFIRMED, { cause: error }); });
-  if (entries.some((entry) => entry.isDir && entry.path === to)) {
+  if (entries.some((entry) => entry.isDir && entry.path === target.remote)) {
     throw new Error('The destination already existed as a folder; both the moved file and folder now exist at the destination. Check both paths.');
   }
 }
@@ -107,19 +117,31 @@ async function folderProgress(
   return { progress: `Moved ${moved} of ${files.size} files; ${files.size - moved} remain in the source folder. ${CHECK_FOLDERS}`, overlap };
 }
 
-export async function moveDirectory(daemon: RcloneSupervisor, remote: string, source: string, destination: string, recheck?: () => Promise<unknown>): Promise<void> {
-  const rc = daemon.forRemote(remote);
+async function moveDirectory(
+  daemon: RcloneSupervisor, directories: Directories, entry: EntryRef, destination: string, recheck?: Recheck,
+): Promise<void> {
+  const { remote } = entry.parent;
+  const root = { remote, path: '' };
+  const { rc, requireCurrent, provider } = directories.directoryFs(root);
   const platform = daemon.current().daemon.hostPlatform;
-  const from = remotePath(source, false, platform);
+  const from = directories.entryPath(entry);
   const to = remotePath(destination, false, platform);
   if (from === to) return;
   const { caseInsensitive } = await rc.fsFeatures(remote);
   rejectAlias(from, to, caseInsensitive);
   if (overlapsTree(from, to, caseInsensitive)) throw new Error('Choose a destination outside the source tree.');
-  await rc.requireMissingDestination(remote, to);
+  if (recheck) await recheck();
+  requireCurrent(DAEMON_CHANGED);
+  if (provider) await rc.call('fscache/clear');
+  requireCurrent(DAEMON_CHANGED);
+  await directories.verifyPath(entry, from);
+  const { request: parent } = await directories.resolvePath(root, parentRemotePath(to), { refreshOnMiss: false });
+  const target = { fs: parent.fs, remote: posix.join(parent.remote, posix.basename(to)) };
+  // A live listing detects Drive folder shortcuts that stat misses.
+  await rc.requireMissingDestination(target, provider ? 'any' : 'nonempty');
   const sourceEntries = await rc.listRecursive(remote, from);
   if (recheck) await recheck();
-  if (daemon.forRemote(remote) !== rc) throw new Error(DAEMON_CHANGED);
+  requireCurrent(DAEMON_CHANGED);
 
   // Not atomic: per-file moves can partially complete. Server-side folder moves (e.g. WebDAV MOVE with Overwrite) can replace entries created after preflight.
   try {

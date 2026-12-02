@@ -64,7 +64,14 @@ export const EMPTY_STATS: RcResponse<'core/stats'> = {
   bytes: 0, totalBytes: 0, speed: 0, eta: null, transfers: 0, totalTransfers: 0, checks: 0, errors: 0,
 };
 
-export class DemoOperationError extends Error {}
+export class DemoOperationError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status = 500) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export function asString(value: unknown): string {
   if (typeof value !== 'string') throw new Error('Expected a string.');

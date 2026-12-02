@@ -5,9 +5,9 @@ import { remotePath } from '@shared/remotePath';
 import { daemonPath, isDaemonAbsolute, isWindowsDrivePath } from './daemonPaths';
 import { fileSystemDiagnostic, rcFailureDiagnostic } from './rcloneErrors';
 import { decodeRcResponse, type RcItem, type RcResponse } from './rcloneResponses';
-import { NO_CLOBBER, type RcFile, type RcRequests } from './rcloneRequests';
+import { NO_CLOBBER, NO_CLOBBER_ACROSS_CONFIGS, type RcFile, type RcRequests } from './rcloneRequests';
 
-export { NO_CLOBBER, REPLACE_EXISTING, type RcCopyFile, type RcFile, type RcFs, type RcListRequest, type RcMountOptions } from './rcloneRequests';
+export { NO_CLOBBER, NO_CLOBBER_ACROSS_CONFIGS, REPLACE_EXISTING, type RcCopyFile, type RcFile, type RcFs, type RcListRequest, type RcMountOptions } from './rcloneRequests';
 export type { RcItem } from './rcloneResponses';
 export interface ObservedMount { source: string; view: ActiveMount }
 export type BandwidthLimit = Pick<TransferStats, 'bwLimitTx' | 'bwLimitRx'> & { bwLimit: string };
@@ -155,7 +155,8 @@ export class RcloneClient {
         throw new RcloneUnavailableError(`Could not reach rclone for ${method}.`);
       });
       if (!response.ok) {
-        const noClobber = !!params && '_config' in params && params._config === NO_CLOBBER;
+        const noClobber = !!params && '_config' in params
+          && (params._config === NO_CLOBBER || params._config === NO_CLOBBER_ACROSS_CONFIGS);
         throw new RcloneHttpError(method, response.status, await rcFailureDiagnostic(method, response, noClobber));
       }
       const result = decodeRcResponse(method, await response.json().catch(() => {
@@ -284,8 +285,13 @@ export class RcloneClient {
     return item ? toRemoteEntry(item) : null;
   }
 
-  async requireMissingDestination(remote: string, path: string): Promise<void> {
-    if (await this.stat(remote, path) || (await this.list(remote, path).catch(emptyIfPathMissing)).length) {
+  async requireMissingDestination(target: RcFile, listing: 'skip' | 'nonempty' | 'any' = 'nonempty'): Promise<void> {
+    const { item } = await this.call('operations/stat', target);
+    const entries = item || listing === 'skip' ? undefined : await this.listAt(target).catch((error: unknown) => {
+      emptyIfPathMissing(error);
+      return undefined;
+    });
+    if (item || (entries && (listing === 'any' || entries.length))) {
       throw new Error('The destination already exists.');
     }
   }

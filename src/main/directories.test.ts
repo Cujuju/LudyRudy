@@ -140,14 +140,17 @@ it.each([
 
 it('creates the remaining path under the deepest existing pinned folder', async () => {
   const { directories, fetch, requests } = fakeRc();
-  fetch.mockResolvedValueOnce(docsListing())
-    .mockResolvedValueOnce(Response.json({ list: [folder('Nested', 'nested-id')] }))
+  const nestedListing = () => Response.json({ list: [folder('Nested', 'nested-id')] });
+  fetch.mockResolvedValueOnce(docsListing()).mockResolvedValueOnce(nestedListing())
+    .mockResolvedValueOnce(Response.json({ list: [] })).mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(nestedListing())
     .mockResolvedValueOnce(Response.json({ list: [] })).mockResolvedValueOnce(Response.json({}));
 
   await directories.browse(root);
   await directories.mkdir(docs, 'Docs/Nested/New/Child');
   expect(requests()).toEqual([
     listRequest('cloud:', ''), listRequest(fsFor(docs.id), ''), listRequest(fsFor('nested-id'), ''),
+    ['/fscache/clear', {}], listRequest(fsFor(docs.id), ''), listRequest(fsFor('nested-id'), ''),
     ['/operations/mkdir', { fs: fsFor('nested-id'), remote: 'New/Child' }],
   ]);
 });
@@ -162,4 +165,20 @@ it('refuses mkdir through a duplicate folder name', async () => {
   await expect(directories.mkdir(docs, 'Docs/Nested/New'))
     .rejects.toThrow('More than one folder named Nested. Rename one in the provider and try again.');
   expect(requests()).toEqual([listRequest('cloud:', ''), listRequest(fsFor(docs.id), '')]);
+});
+
+it('clears the Drive cache and walks again before creating a renamed folder path', async () => {
+  const { directories, fetch, requests } = fakeRc();
+  const listing = (name: string) => Response.json({ list: [folder(name, 'nested-id')] });
+  fetch.mockResolvedValueOnce(docsListing()).mockResolvedValueOnce(listing('Nested'))
+    .mockResolvedValueOnce(listing('Renamed')).mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(listing('Renamed')).mockResolvedValueOnce(Response.json({}));
+
+  await directories.browse(root);
+  await directories.browse(docs);
+  await directories.mkdir(docs, 'Docs/Nested/New');
+  expect(requests().slice(2)).toEqual([
+    listRequest(fsFor(docs.id), ''), ['/fscache/clear', {}], listRequest(fsFor(docs.id), ''),
+    ['/operations/mkdir', { fs: fsFor(docs.id), remote: 'Nested/New' }],
+  ]);
 });

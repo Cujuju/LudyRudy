@@ -238,6 +238,9 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
         return { list: Array.from({ length: count }, (_, index) =>
           item(listPath(`${key}/file-${String(index + 1).padStart(digits, '0')}.txt`), 'text/plain', 1)) };
       }
+      if (!isRoot(key) && !entries.get(key)?.IsDir) {
+        throw new DemoOperationError('error in ListJSON: directory not found', 404);
+      }
       const config = remotes[name];
       const list = children(entries, key).filter(({ Path }) => Path !== key && (recurse || posix.dirname(Path) === (key || '.')));
       if (!showEncrypted || config?.type !== 'crypt') {
