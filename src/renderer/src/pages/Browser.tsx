@@ -7,6 +7,7 @@ import { ProviderIcon } from '../components/ProviderIcon';
 import { Quota } from '../components/Quota';
 import { Empty, Feedback, PageHeader, SearchField, Select } from '../components/ui';
 import { useAction } from '../lib/actions';
+import { browseDirectory } from '../lib/browse';
 import {
   BROWSER_VIEW_KEY, HOVER_PREFETCH_DELAY_MS, browserLocation, createBrowserRequest, directoryKey, isBrowserView, type BrowserView,
 } from '../lib/browserCache';
@@ -65,7 +66,8 @@ function BrowserSession(props: PageProps) {
       const cached = cache.peekDirectory(remote, path);
       return cached && { value: cached.items, fresh: cached.fresh };
     },
-    fetch: ({ remote, path }, force) => cache.loadDirectory(remote, path, () => window.api.browse(remote, path), { force }),
+    fetch: ({ remote, path }, force, signal) =>
+      cache.loadDirectory(remote, path, (signal) => browseDirectory(remote, path, signal), { force, signal }),
   }, sameSession);
   const quota = createBrowserRequest({
     key: (name: string) => name,
@@ -136,7 +138,7 @@ function BrowserSession(props: PageProps) {
     prefetchTimer = window.setTimeout(() => {
       prefetchTimer = undefined;
       if (!listingLoading() && sameSession()) {
-        cache.prefetchDirectory(name, directory, () => window.api.browse(name, directory));
+        cache.prefetchDirectory(name, directory, (signal) => browseDirectory(name, directory, signal));
       }
     }, HOVER_PREFETCH_DELAY_MS);
   }

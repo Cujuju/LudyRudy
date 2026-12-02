@@ -58,15 +58,16 @@ interface RequestState<T> {
 interface BrowserRequest<Target, Value> {
   key: (target: Target) => string;
   peek: (target: Target) => { value: Value; fresh: boolean } | undefined;
-  fetch: (target: Target, force: boolean) => Promise<Value>;
+  fetch: (target: Target, force: boolean, signal: AbortSignal) => Promise<Value>;
 }
 
 export function createBrowserRequest<Target, Value>(request: BrowserRequest<Target, Value>, active: () => boolean) {
   const [state, setState] = createSignal<RequestState<Value>>();
-  let revision = 0;
+  let controller: AbortController | undefined;
   let disposed = false;
   onCleanup(() => {
     disposed = true;
+    controller?.abort();
     setState(undefined);
   });
 
@@ -82,21 +83,31 @@ export function createBrowserRequest<Target, Value>(request: BrowserRequest<Targ
     return fresh;
   }
 
-  async function load(target: Target | false, force = false): Promise<void> {
-    if (disposed || !active()) return;
-    const currentRevision = ++revision;
-    const isCurrent = () => !disposed && currentRevision === revision && active();
-    if (target === false) {
-      setState(undefined);
-      return;
-    }
+  async function loadTarget(target: Target, force: boolean, signal: AbortSignal): Promise<void> {
+    const isCurrent = () => !signal.aborted && active();
     const key = request.key(target);
     try {
       if (showPreview(target, key, force)) return;
-      const value = await request.fetch(target, force);
+      const value = await request.fetch(target, force, signal);
       if (isCurrent()) setState({ key, value, loading: false, error: '' });
     } catch (cause) {
       if (isCurrent()) setState({ key, value: preview(key), loading: false, error: errorMessage(cause) });
+    }
+  }
+
+  async function load(target: Target | false, force = false): Promise<void> {
+    const previous = controller;
+    controller = new AbortController();
+    try {
+      if (disposed || !active()) return;
+      if (target === false) {
+        setState(undefined);
+        return;
+      }
+      return loadTarget(target, force, controller.signal);
+    } finally {
+      // A same-directory load must join the pending request before its previous waiter leaves.
+      previous?.abort();
     }
   }
 
@@ -131,9 +142,13 @@ interface CacheBudget<T> {
   measure: (key: string, value: T) => CacheWeight;
 }
 
+type LoadOptions = { force?: boolean; signal?: AbortSignal };
+type Fetcher<T> = (signal: AbortSignal) => Promise<T>;
+type PendingRequest<T> = { promise: Promise<T>; controller: AbortController; waiters: number };
+
 function createResourceCache<T>(now: () => number, freshMs: number, maxRecords = Infinity, budget?: CacheBudget<T>) {
   const records = new Map<string, CacheRecord<T>>();
-  const pending = new Map<string, Promise<T>>();
+  const pending = new Map<string, PendingRequest<T>>();
   let entries = 0;
   let bytes = 0;
 
@@ -168,21 +183,37 @@ function createResourceCache<T>(now: () => number, freshMs: number, maxRecords =
     return { value: record.value, fresh: now() - record.fetchedAt < freshMs };
   }
 
-  function load(key: string, fetcher: () => Promise<T>, opts?: { force?: boolean }): Promise<T> {
+  function join(key: string, request: PendingRequest<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return request.promise;
+    request.waiters++;
+    const leave = () => {
+      if (--request.waiters === 0) {
+        if (pending.get(key) === request) pending.delete(key);
+        request.controller.abort();
+      }
+    };
+    signal.addEventListener('abort', leave, { once: true });
+    return request.promise.finally(() => signal.removeEventListener('abort', leave));
+  }
+
+  function load(key: string, fetcher: Fetcher<T>, opts?: LoadOptions): Promise<T> {
+    if (opts?.signal?.aborted) return Promise.reject(opts.signal.reason);
     if (!opts?.force) {
       const cached = peek(key);
       if (cached?.fresh) return Promise.resolve(cached.value);
       const inflight = pending.get(key);
-      if (inflight) return inflight;
+      if (inflight) return join(key, inflight, opts?.signal);
     }
-    const request = fetcher().then((value) => {
+    const controller = new AbortController();
+    const promise = fetcher(controller.signal).then((value) => {
       if (pending.get(key) === request) remember(key, value);
       return value;
     }).finally(() => {
       if (pending.get(key) === request) pending.delete(key);
     });
+    const request = { promise, controller, waiters: 0 };
     pending.set(key, request);
-    return request;
+    return join(key, request, opts?.signal);
   }
 
   function invalidate(key: string): void {
@@ -228,7 +259,7 @@ export function createBrowserCache(options: BrowserCacheOptions = {}) {
   const scrollPositions = new Map<string, number>();
   let prefetches = 0;
 
-  function loadDirectory(remote: string, path: string, fetcher: () => Promise<RemoteEntry[]>, opts?: { force?: boolean }) {
+  function loadDirectory(remote: string, path: string, fetcher: Fetcher<RemoteEntry[]>, opts?: LoadOptions) {
     return directories.load(directoryKey(remote, path), fetcher, opts);
   }
 
@@ -254,7 +285,7 @@ export function createBrowserCache(options: BrowserCacheOptions = {}) {
       return record && { items: record.value, fresh: record.fresh };
     },
     loadDirectory,
-    prefetchDirectory(remote: string, path: string, fetcher: () => Promise<RemoteEntry[]>): void {
+    prefetchDirectory(remote: string, path: string, fetcher: Fetcher<RemoteEntry[]>): void {
       const key = directoryKey(remote, path);
       if (prefetches >= MAX_CONCURRENT_PREFETCH || directories.hasPending(key) || directories.peek(key)?.fresh) return;
       prefetches++;

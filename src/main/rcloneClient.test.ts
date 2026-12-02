@@ -53,6 +53,21 @@ describe('RcloneClient', () => {
     expect(() => new RcloneClient('file:///tmp/rclone')).toThrow('HTTP(S)');
   });
 
+  it('cancels the in-flight list fetch when the caller aborts', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => new Promise((_resolve, reject) => {
+      const signal = init!.signal!;
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    vi.stubGlobal('fetch', fetch);
+    const controller = new AbortController();
+    const listing = new RcloneClient('http://localhost:5572').list('drive', '', false, controller.signal);
+    const signal = fetch.mock.calls[0]![1]!.signal!;
+    expect(signal.aborted).toBe(false);
+    controller.abort();
+    expect(signal.aborted).toBe(true);
+    await expect(listing).rejects.toThrow('rclone operations/list was cancelled.');
+  });
+
   it('uses distinct timeouts for local RPCs, remote cloud operations, mounts, and file mutations', async () => {
     const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()

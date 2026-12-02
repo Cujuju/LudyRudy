@@ -131,6 +131,10 @@ export class RcloneClient {
   }
 
   async call<K extends keyof RcRequests>(method: K, ...args: {} extends RcRequests[K] ? [RcRequests[K]?] : [RcRequests[K]]): Promise<RcResponse<K>> {
+    return this.request(method, args[0]);
+  }
+
+  private async request<K extends keyof RcRequests>(method: K, params: RcRequests[K] | undefined, callerSignal?: AbortSignal): Promise<RcResponse<K>> {
     const timeout = FILE_MUTATIONS.has(method)
       ? FILE_MUTATION_TIMEOUT_MS
       : method === 'mount/mount'
@@ -138,24 +142,24 @@ export class RcloneClient {
         : REMOTE_OPERATIONS.has(method)
           ? REMOTE_OPERATION_TIMEOUT_MS
           : REQUEST_TIMEOUT_MS;
-    const signal = AbortSignal.timeout(timeout);
+    const timeoutSignal = AbortSignal.timeout(timeout);
+    const signal = callerSignal ? AbortSignal.any([timeoutSignal, callerSignal]) : timeoutSignal;
     const url = new URL(method, this.endpoint);
-    const body = JSON.stringify(args[0] ?? {});
+    const body = JSON.stringify(params ?? {});
     try {
       const response = await fetch(url, {
         method: 'POST', headers: this.headers, signal, redirect: 'error', body,
       }).catch(() => {
-        if (signal.aborted) throw new Error(`rclone ${method} timed out.`);
+        if (timeoutSignal.aborted) throw new Error(`rclone ${method} timed out.`);
         throw new RcloneUnavailableError(`Could not reach rclone for ${method}.`);
       });
       if (!response.ok) {
-        const params = args[0];
         const noClobber = !!params && '_config' in params && params._config === NO_CLOBBER;
         throw new RcloneHttpError(method, response.status, await rcFailureDiagnostic(method, response, noClobber));
       }
       const result = decodeRcResponse(method, await response.json().catch(() => {
         if (FILE_MUTATIONS.has(method)) {
-          if (signal.aborted) throw new Error(`rclone ${method} timed out.`);
+          if (timeoutSignal.aborted) throw new Error(`rclone ${method} timed out.`);
           throw new RcloneUnavailableError(`Could not read the reply from rclone for ${method}.`);
         }
         return null;
@@ -163,6 +167,9 @@ export class RcloneClient {
       this.#successCount += 1;
       return result;
     } catch (error) {
+      if (callerSignal && signal.aborted) {
+        error = new Error(signal.reason === timeoutSignal.reason ? `rclone ${method} timed out.` : `rclone ${method} was cancelled.`);
+      }
       if (error instanceof Error) RcloneClient.#failedRequests.set(error, { client: this, method });
       throw error;
     }
@@ -243,11 +250,11 @@ export class RcloneClient {
     }
   }
 
-  async list(remote: string, path: string, showEncrypted = false): Promise<RemoteEntry[]> {
-    const { list } = await this.call('operations/list', {
+  async list(remote: string, path: string, showEncrypted = false, signal?: AbortSignal): Promise<RemoteEntry[]> {
+    const { list } = await this.request('operations/list', {
       fs: remoteFs(remote), remote: path, _config: { UseServerModTime: true },
       ...(showEncrypted ? { opt: { showEncrypted } } : {}),
-    });
+    }, signal);
     return (list ?? []).map(toRemoteEntry);
   }
 

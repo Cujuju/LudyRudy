@@ -196,10 +196,23 @@ export function registerIpc({ daemon, mounts, jobs, auth, remotes, current, refr
   invoke('deleteJob', (id) => Promise.resolve(jobs.delete(id)));
   invoke('runJob', scoped((identity, id: string, options?: Parameters<typeof jobs.runJob>[1]) => jobs.runJob(id, options, identity)));
   invoke('stopJob', scoped((_, runId: string) => jobs.stopJob(runId)));
-  invoke('browse', (remote, path) => {
+  const browseRequests = new Map<string, AbortController>();
+  invoke('browse', async (remote, path, requestId) => {
     const rc = daemon.forRemote(remote);
     const isCrypt = daemon.current().remotes.some((item) => item.name === remote && item.isCrypt);
-    return rc.list(remote, browserPath(path, true), isCrypt);
+    const list = (signal?: AbortSignal) => rc.list(remote, browserPath(path, true), isCrypt, signal);
+    if (typeof requestId !== 'string') return list();
+    const controller = new AbortController();
+    browseRequests.set(requestId, controller);
+    try {
+      return await list(controller.signal);
+    } finally {
+      browseRequests.delete(requestId);
+    }
+  });
+  invoke('cancelBrowse', async (requestId) => {
+    browseRequests.get(requestId)?.abort();
+    browseRequests.delete(requestId);
   });
   invoke('quota', (remote) => daemon.forRemote(remote).quota(remote));
   invoke('stat', (remote, path) => daemon.forRemote(remote).stat(remote, browserPath(path, true)));

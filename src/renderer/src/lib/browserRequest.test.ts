@@ -4,7 +4,57 @@ import type { RemoteEntry, RemoteQuota } from '@shared/types';
 import { createBrowserCache, createBrowserRequest } from './browserCache';
 import { entry, quota } from './browserCacheTestFixture';
 
+function directoryRequests() {
+  const cache = createBrowserCache();
+  const list = vi.fn(async (_signal: AbortSignal): Promise<RemoteEntry[]> => []);
+  const { request, dispose } = createRoot((dispose) => ({
+    dispose, request: createBrowserRequest({
+      key: (path: string) => path,
+      peek: () => undefined,
+      fetch: (path, force, signal) => cache.loadDirectory('drive', path, list, { force, signal }),
+    }, () => true),
+  }));
+  return { cache, list, request, dispose };
+}
+
 describe('Browser requests', () => {
+  it('shares a pending reload, aborts it on navigation, and refetches when returning', async () => {
+    const { request, dispose, list } = directoryRequests();
+    try {
+      const first = request.load('a');
+      const reload = request.load('a');
+      expect(list).toHaveBeenCalledOnce();
+      const [signal] = list.mock.calls[0]!;
+      expect(signal.aborted).toBe(false);
+      const next = request.load('b');
+      expect(signal.aborted).toBe(true);
+      const back = request.load('a');
+      expect(list).toHaveBeenCalledTimes(3);
+      await Promise.all([first, reload, next, back]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('keeps a prefetch running until a foreground load joins and then leaves it', async () => {
+    const { cache, request, dispose, list } = directoryRequests();
+    try {
+      cache.prefetchDirectory('drive', 'a', list);
+      const [prefetch] = list.mock.calls[0]!;
+      const first = request.load('b');
+      const next = request.load('c');
+      expect(prefetch.aborted).toBe(false);
+      const joined = request.load('a');
+      expect(list).toHaveBeenCalledTimes(3);
+      expect(prefetch.aborted).toBe(false);
+      const left = request.load('b');
+      expect(prefetch.aborted).toBe(true);
+      await Promise.all([first, next, joined, left]);
+    } finally {
+      dispose();
+    }
+  });
+
   it('shows stale data, shares revalidation, and retains the preview when a request fails', async () => {
     let now = 0;
     let reject!: (error: Error) => void;
