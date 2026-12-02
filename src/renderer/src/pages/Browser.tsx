@@ -44,11 +44,11 @@ function BrowserSession(props: PageProps) {
   const selection = createMemo(() => location()?.remote ?? '');
   const path = createMemo(() => location()?.path ?? '');
   const remote = () => remotes().find(({ name }) => name === selection());
-  const key = createMemo(() => directoryKey(selection(), path()));
   const directory = createMemo<DirectoryRef>(() => {
     const view = target();
     return { remote: selection(), path: path(), id: view?.remote === selection() && view.path === path() ? view.id : undefined };
   });
+  const key = createMemo(() => directoryKey(selection(), path(), directory().id));
   const entryRef = (entry: RemoteEntry): EntryRef => ({ parent: directory(), name: entry.name, id: entry.id });
   const request = createMemo(() => connected() && selection() ? { ...directory(), key: key() } : false);
   const cache = untrack(() => props.store.browserCache);
@@ -67,12 +67,14 @@ function BrowserSession(props: PageProps) {
   });
   const listing = createBrowserRequest({
     key: (target: DirectoryRef & { key: string }) => target.key,
-    peek: ({ remote, path }) => {
-      const cached = cache.peekDirectory(remote, path);
+    peek: ({ remote, path, id }) => {
+      const cached = cache.peekDirectory({ remote, path, id });
       return cached && { value: cached.items, fresh: cached.fresh };
     },
-    fetch: ({ remote, path, id }, force, signal) =>
-      cache.loadDirectory(remote, path, (signal) => browseDirectory({ remote, path, id }, signal), { force, signal }),
+    fetch: ({ remote, path, id }, force, signal) => {
+      const dir = { remote, path, id };
+      return cache.loadDirectory(dir, (signal) => browseDirectory(dir, signal), { force, signal });
+    },
   }, sameSession);
   const quota = createBrowserRequest({
     key: (name: string) => name,
@@ -115,8 +117,8 @@ function BrowserSession(props: PageProps) {
     if (sort().key !== 'name' && !next.includes(sort().key as BrowserColumnKey)) setSort({ key: 'name', direction: 'asc' });
   };
   const parts = createMemo(() => path().split('/').filter(Boolean));
-  const savedScroll = (directory: string) =>
-    savedView && directoryKey(savedView.remote, savedView.path) === directory ? savedView.top : 0;
+  const savedScroll = (viewKey: string) =>
+    savedView && directoryKey(savedView.remote, savedView.path, untrack(directory).id) === viewKey ? savedView.top : 0;
   function flushScroll(): void {
     if (scrollTimer === undefined) return;
     window.clearTimeout(scrollTimer);
@@ -143,7 +145,7 @@ function BrowserSession(props: PageProps) {
     prefetchTimer = window.setTimeout(() => {
       prefetchTimer = undefined;
       if (!listingLoading() && sameSession()) {
-        cache.prefetchDirectory(dir.remote, dir.path, (signal) => browseDirectory(dir, signal));
+        cache.prefetchDirectory(dir, (signal) => browseDirectory(dir, signal));
       }
     }, HOVER_PREFETCH_DELAY_MS);
   }

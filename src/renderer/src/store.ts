@@ -54,7 +54,7 @@ export function createAppStore() {
         if (location) {
           const { remote, path } = location;
           const id = target?.remote === remote && target.path === path ? target.id : undefined;
-          browserCache.prefetchDirectory(remote, path, (signal) => browseDirectory({ remote, path, id }, signal));
+          browserCache.prefetchDirectory({ remote, path, id }, (signal) => browseDirectory({ remote, path, id }, signal));
         }
       }
     }

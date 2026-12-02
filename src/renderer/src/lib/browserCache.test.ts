@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { RemoteEntry, RemoteQuota } from '@shared/types';
+import type { DirectoryRef, RemoteEntry, RemoteQuota } from '@shared/types';
 import { editedRemotePath, parentRemotePath, remotePath } from '@shared/remotePath';
 import { browserLocation, createBrowserCache, directoryKey } from './browserCache';
 import { entry, quota } from './browserCacheTestFixture';
+
+const at = (path: string, id?: string): DirectoryRef => ({ remote: 'drive', path, id });
 
 describe('browserLocation', () => {
   const remotes = [{ name: 'backup' }, { name: 'drive' }];
@@ -34,12 +36,12 @@ describe('browserCache', () => {
   it('invalidates canonical paths without treating literal backslashes as separators', async () => {
     const cache = createBrowserCache();
     const backslash = 'parent/with\\slash';
-    await cache.loadDirectory('drive', backslash, async () => []);
-    await cache.loadDirectory('drive', 'parent/with/slash', async () => []);
-    expect(cache.peekDirectory('drive', 'parent//./with\\slash/')).toBeDefined();
+    await cache.loadDirectory(at(backslash), async () => []);
+    await cache.loadDirectory(at('parent/with/slash'), async () => []);
+    expect(cache.peekDirectory(at('parent//./with\\slash/'))).toBeDefined();
     cache.invalidatePrefix('drive', 'parent//./with\\slash/');
-    expect(cache.peekDirectory('drive', backslash)).toBeUndefined();
-    expect(cache.peekDirectory('drive', 'parent/with/slash')).toBeDefined();
+    expect(cache.peekDirectory(at(backslash))).toBeUndefined();
+    expect(cache.peekDirectory(at('parent/with/slash'))).toBeDefined();
   });
 
   it('preserves POSIX literals and guards relative path traversal and the root', () => {
@@ -59,14 +61,14 @@ describe('browserCache', () => {
     const cache = createBrowserCache({ now: () => clock, directoryFreshMs: 10_000 });
     const fetchDir = vi.fn(async () => [entry('a.txt')]);
 
-    await expect(cache.loadDirectory('drive', '', fetchDir)).resolves.toEqual([entry('a.txt')]);
-    expect(cache.peekDirectory('drive', '')).toEqual({ items: [entry('a.txt')], fresh: true });
-    await expect(cache.loadDirectory('drive', '', fetchDir)).resolves.toEqual([entry('a.txt')]);
+    await expect(cache.loadDirectory(at(''), fetchDir)).resolves.toEqual([entry('a.txt')]);
+    expect(cache.peekDirectory(at(''))).toEqual({ items: [entry('a.txt')], fresh: true });
+    await expect(cache.loadDirectory(at(''), fetchDir)).resolves.toEqual([entry('a.txt')]);
     expect(fetchDir).toHaveBeenCalledTimes(1);
 
     clock += 10_000;
-    expect(cache.peekDirectory('drive', '')).toEqual({ items: [entry('a.txt')], fresh: false });
-    await cache.loadDirectory('drive', '', fetchDir);
+    expect(cache.peekDirectory(at(''))).toEqual({ items: [entry('a.txt')], fresh: false });
+    await cache.loadDirectory(at(''), fetchDir);
     expect(fetchDir).toHaveBeenCalledTimes(2);
   });
 
@@ -75,8 +77,8 @@ describe('browserCache', () => {
     const fetchDir = vi.fn(() => new Promise<RemoteEntry[]>((resolve) => { resolveFetch = resolve; }));
     const cache = createBrowserCache();
 
-    const first = cache.loadDirectory('drive', 'docs', fetchDir);
-    const second = cache.loadDirectory('drive', 'docs', fetchDir);
+    const first = cache.loadDirectory(at('docs'), fetchDir);
+    const second = cache.loadDirectory(at('docs'), fetchDir);
     expect(fetchDir).toHaveBeenCalledTimes(1);
 
     resolveFetch([entry('docs/spec.md')]);
@@ -86,16 +88,16 @@ describe('browserCache', () => {
   it('skips fresh and pending directories without taking a prefetch slot', async () => {
     const cache = createBrowserCache();
     const fetchDir = vi.fn(async () => []);
-    await cache.loadDirectory('drive', 'fresh', async () => []);
-    const pending = cache.loadDirectory('drive', 'pending', async () => []);
+    await cache.loadDirectory(at('fresh'), async () => []);
+    const pending = cache.loadDirectory(at('pending'), async () => []);
 
-    cache.prefetchDirectory('drive', 'fresh', fetchDir);
-    cache.prefetchDirectory('drive', 'pending', fetchDir);
+    cache.prefetchDirectory(at('fresh'), fetchDir);
+    cache.prefetchDirectory(at('pending'), fetchDir);
     expect(fetchDir).not.toHaveBeenCalled();
 
-    cache.prefetchDirectory('drive', 'uncached', fetchDir);
+    cache.prefetchDirectory(at('uncached'), fetchDir);
     expect(fetchDir).toHaveBeenCalledOnce();
-    await Promise.all([pending, cache.loadDirectory('drive', 'uncached', fetchDir)]);
+    await Promise.all([pending, cache.loadDirectory(at('uncached'), fetchDir)]);
   });
 
   it.each(['success', 'failure'])('drops prefetches when full and frees the slot after %s', async (outcome) => {
@@ -105,16 +107,16 @@ describe('browserCache', () => {
       return [entry('first.txt')];
     });
     const fetchNext = vi.fn(async () => []);
-    cache.prefetchDirectory('drive', 'first', fetchFirst);
+    cache.prefetchDirectory(at('first'), fetchFirst);
     expect(fetchFirst).toHaveBeenCalledOnce();
-    cache.prefetchDirectory('drive', 'next', fetchNext);
+    cache.prefetchDirectory(at('next'), fetchNext);
     expect(fetchNext).not.toHaveBeenCalled();
 
     await new Promise<void>((resolve) => { setTimeout(resolve); });
     expect(fetchNext).not.toHaveBeenCalled();
-    cache.prefetchDirectory('drive', 'next', fetchNext);
+    cache.prefetchDirectory(at('next'), fetchNext);
     expect(fetchNext).toHaveBeenCalledOnce();
-    await cache.loadDirectory('drive', 'next', fetchNext);
+    await cache.loadDirectory(at('next'), fetchNext);
   });
 
   it('keeps a forced refresh result when superseded requests complete later', async () => {
@@ -122,17 +124,17 @@ describe('browserCache', () => {
     let resolveListing!: (value: RemoteEntry[]) => void;
     let resolveQuota!: (value: RemoteQuota) => void;
 
-    const listing = cache.loadDirectory('drive', '', () => new Promise((resolve) => { resolveListing = resolve; }));
+    const listing = cache.loadDirectory(at(''), () => new Promise((resolve) => { resolveListing = resolve; }));
     const capacity = cache.loadQuota('drive', () => new Promise((resolve) => { resolveQuota = resolve; }));
     await Promise.all([
-      cache.loadDirectory('drive', '', async () => [entry('new.txt')], { force: true }),
+      cache.loadDirectory(at(''), async () => [entry('new.txt')], { force: true }),
       cache.loadQuota('drive', async () => quota(500), { force: true }),
     ]);
     resolveListing([entry('old.txt')]);
     resolveQuota(quota(250));
     await Promise.all([listing, capacity]);
 
-    expect(cache.peekDirectory('drive', '')?.items).toEqual([entry('new.txt')]);
+    expect(cache.peekDirectory(at(''))?.items).toEqual([entry('new.txt')]);
     expect(cache.peekQuota('drive')?.value).toEqual(quota(500));
   });
 
@@ -141,30 +143,30 @@ describe('browserCache', () => {
     let resolveOld!: (value: RemoteEntry[]) => void;
     let resolveNew!: (value: RemoteEntry[]) => void;
     let rejectNew!: (error: Error) => void;
-    const old = cache.loadDirectory('drive', '', () => new Promise((resolve) => { resolveOld = resolve; }));
-    const forced = cache.loadDirectory('drive', '', () => new Promise((resolve, reject) => {
+    const old = cache.loadDirectory(at(''), () => new Promise((resolve) => { resolveOld = resolve; }));
+    const forced = cache.loadDirectory(at(''), () => new Promise((resolve, reject) => {
       resolveNew = resolve;
       rejectNew = reject;
     }), { force: true });
     resolveOld([entry('old.txt')]);
     await old;
-    expect(cache.peekDirectory('drive', '')).toBeUndefined();
-    expect(cache.loadDirectory('drive', '', async () => [])).toBe(forced);
+    expect(cache.peekDirectory(at(''))).toBeUndefined();
+    expect(cache.loadDirectory(at(''), async () => [])).toBe(forced);
 
     if (outcome === 'failure') {
       rejectNew(new Error('Listing failed'));
       await expect(forced).rejects.toThrow('Listing failed');
-      expect(cache.peekDirectory('drive', '')).toBeUndefined();
+      expect(cache.peekDirectory(at(''))).toBeUndefined();
     } else {
       resolveNew([entry('new.txt')]);
       await forced;
-      expect(cache.peekDirectory('drive', '')?.items).toEqual([entry('new.txt')]);
+      expect(cache.peekDirectory(at(''))?.items).toEqual([entry('new.txt')]);
     }
   });
 
   it.each(['targeted', 'clear'])('does not cache pending directory or quota data after %s invalidation', async (mode) => {
     const cache = createBrowserCache();
-    const listing = cache.loadDirectory('drive', 'docs/nested', async () => [entry('old.txt')]);
+    const listing = cache.loadDirectory(at('docs/nested'), async () => [entry('old.txt')]);
     const capacity = cache.loadQuota('drive', async () => quota(100));
     if (mode === 'clear') cache.clear();
     else {
@@ -172,71 +174,71 @@ describe('browserCache', () => {
       cache.invalidateQuota('drive');
     }
     await Promise.all([listing, capacity]);
-    expect(cache.peekDirectory('drive', 'docs/nested')).toBeUndefined();
+    expect(cache.peekDirectory(at('docs/nested'))).toBeUndefined();
     expect(cache.peekQuota('drive')).toBeUndefined();
   });
 
   it('prevents an invalidated in-flight fetch from repopulating stale data', async () => {
     let resolveStale!: (items: RemoteEntry[]) => void;
     const cache = createBrowserCache();
-    const inflight = cache.loadDirectory('drive', 'docs', () => new Promise((resolve) => { resolveStale = resolve; }));
+    const inflight = cache.loadDirectory(at('docs'), () => new Promise((resolve) => { resolveStale = resolve; }));
 
     cache.invalidateDirectory('drive', 'docs');
     resolveStale([entry('docs/old.txt')]);
     await inflight;
 
-    expect(cache.peekDirectory('drive', 'docs')).toBeUndefined();
+    expect(cache.peekDirectory(at('docs'))).toBeUndefined();
   });
 
   it('invalidates nested subdirectories by prefix and evicts least-recently-used entries', async () => {
     const cache = createBrowserCache({ maxDirectories: 2 });
-    await cache.loadDirectory('drive', 'a', async () => [entry('a/1')]);
-    await cache.loadDirectory('drive', 'a/sub', async () => [entry('a/sub/2')]);
-    expect(cache.peekDirectory('drive', 'a')?.fresh).toBe(true);
-    await cache.loadDirectory('drive', 'b', async () => [entry('b/3')]);
+    await cache.loadDirectory(at('a'), async () => [entry('a/1')]);
+    await cache.loadDirectory(at('a/sub'), async () => [entry('a/sub/2')]);
+    expect(cache.peekDirectory(at('a'))?.fresh).toBe(true);
+    await cache.loadDirectory(at('b'), async () => [entry('b/3')]);
 
     // 'a/sub' was least recently used and evicted when 'b' was inserted.
-    expect(cache.peekDirectory('drive', 'a/sub')).toBeUndefined();
-    expect(cache.peekDirectory('drive', 'a')).toBeDefined();
-    expect(cache.peekDirectory('drive', 'b')).toBeDefined();
+    expect(cache.peekDirectory(at('a/sub'))).toBeUndefined();
+    expect(cache.peekDirectory(at('a'))).toBeDefined();
+    expect(cache.peekDirectory(at('b'))).toBeDefined();
 
     cache.invalidatePrefix('drive', 'a');
-    expect(cache.peekDirectory('drive', 'a')).toBeUndefined();
-    expect(cache.peekDirectory('drive', 'b')).toBeDefined();
+    expect(cache.peekDirectory(at('a'))).toBeUndefined();
+    expect(cache.peekDirectory(at('b'))).toBeDefined();
   });
 
   it('evicts by total entries and releases their weight on replacement, invalidation and clear', async () => {
     const cache = createBrowserCache({ maxEntries: 3 });
     const load = (path: string, names: string[], force = false) =>
-      cache.loadDirectory('drive', path, async () => names.map(entry), { force });
+      cache.loadDirectory(at(path), async () => names.map(entry), { force });
     await load('a', ['one', 'two']);
     await load('b', ['one']);
     await load('a', ['one'], true);
     await load('c', ['one']);
-    expect(cache.peekDirectory('drive', 'b')).toBeDefined();
+    expect(cache.peekDirectory(at('b'))).toBeDefined();
     await load('d', ['one']);
-    expect(cache.peekDirectory('drive', 'a')).toBeUndefined();
-    expect(cache.peekDirectory('drive', 'b')).toBeDefined();
+    expect(cache.peekDirectory(at('a'))).toBeUndefined();
+    expect(cache.peekDirectory(at('b'))).toBeDefined();
 
     cache.invalidateDirectory('drive', 'd');
     await load('e', ['one']);
-    expect(cache.peekDirectory('drive', 'c')).toBeDefined();
+    expect(cache.peekDirectory(at('c'))).toBeDefined();
     cache.clear();
     await load('f', ['one']);
     await load('g', ['one', 'two']);
-    expect(cache.peekDirectory('drive', 'f')).toBeDefined();
+    expect(cache.peekDirectory(at('f'))).toBeDefined();
   });
 
   it('evicts by estimated bytes including optional entry metadata', async () => {
     const cache = createBrowserCache({ maxBytes: 2048 });
     const listing = (id: string) => async () => [{ ...entry('file'), id: id.repeat(350) }];
-    await cache.loadDirectory('drive', 'a', listing('a'));
-    await cache.loadDirectory('drive', 'b', listing('b'));
-    expect(cache.peekDirectory('drive', 'a')).toBeDefined();
-    await cache.loadDirectory('drive', 'c', listing('c'));
-    expect(cache.peekDirectory('drive', 'b')).toBeUndefined();
-    expect(cache.peekDirectory('drive', 'a')).toBeDefined();
-    expect(cache.peekDirectory('drive', 'c')).toBeDefined();
+    await cache.loadDirectory(at('a'), listing('a'));
+    await cache.loadDirectory(at('b'), listing('b'));
+    expect(cache.peekDirectory(at('a'))).toBeDefined();
+    await cache.loadDirectory(at('c'), listing('c'));
+    expect(cache.peekDirectory(at('b'))).toBeUndefined();
+    expect(cache.peekDirectory(at('a'))).toBeDefined();
+    expect(cache.peekDirectory(at('c'))).toBeDefined();
   });
 
   it.each([
@@ -244,12 +246,44 @@ describe('browserCache', () => {
     { options: { maxBytes: 1024 }, oversized: [entry('a'.repeat(1024))] },
   ])('returns oversized listings without retaining them or evicting other directories', async ({ options, oversized }) => {
     const cache = createBrowserCache(options);
-    await cache.loadDirectory('drive', 'small', async () => [entry('saved')]);
-    await expect(cache.loadDirectory('drive', 'large', async () => oversized)).resolves.toEqual(oversized);
-    expect(cache.peekDirectory('drive', 'large')).toBeUndefined();
-    expect(cache.peekDirectory('drive', 'small')).toBeDefined();
-    await cache.loadDirectory('drive', 'small', async () => oversized, { force: true });
-    expect(cache.peekDirectory('drive', 'small')).toBeUndefined();
+    await cache.loadDirectory(at('small'), async () => [entry('saved')]);
+    await expect(cache.loadDirectory(at('large'), async () => oversized)).resolves.toEqual(oversized);
+    expect(cache.peekDirectory(at('large'))).toBeUndefined();
+    expect(cache.peekDirectory(at('small'))).toBeDefined();
+    await cache.loadDirectory(at('small'), async () => oversized, { force: true });
+    expect(cache.peekDirectory(at('small'))).toBeUndefined();
+  });
+
+  it('keeps same-path folders with different IDs apart and invalidates them together', async () => {
+    const cache = createBrowserCache();
+    const [a, b, bare] = [at('dup', 'a'), at('dup', 'b'), at('dup')];
+    expect(directoryKey('drive', 'dup', 'a')).not.toBe(directoryKey('drive', 'dup', 'b'));
+    expect(directoryKey('drive', 'dup', 'a')).not.toBe(directoryKey('drive', 'dup'));
+    await cache.loadDirectory(a, async () => [entry('from-a')]);
+    expect(cache.peekDirectory(b)).toBeUndefined();
+    expect(cache.peekDirectory(bare)).toBeUndefined();
+
+    const fetchB = vi.fn(async () => [entry('from-b')]);
+    const pendingB = cache.loadDirectory(b, fetchB);
+    const fetchA = vi.fn(async () => []);
+    await cache.loadDirectory(a, fetchA);
+    expect(fetchA).not.toHaveBeenCalled();
+    await pendingB;
+    expect(cache.peekDirectory(a)?.items).toEqual([entry('from-a')]);
+    expect(cache.peekDirectory(b)?.items).toEqual([entry('from-b')]);
+
+    const fetchPrefetch = vi.fn(async () => []);
+    cache.prefetchDirectory(at('dup', 'c'), fetchPrefetch);
+    expect(fetchPrefetch).toHaveBeenCalledOnce();
+    await new Promise<void>((resolve) => { setTimeout(resolve); });
+
+    for (const invalidate of [() => cache.invalidateDirectory('drive', 'dup'), () => cache.invalidatePrefix('drive', 'dup')]) {
+      await Promise.all([a, b, bare].map((ref) => cache.loadDirectory(ref, async () => [entry('x')])));
+      const stale = cache.loadDirectory(at('dup', 'p'), async () => [entry('stale')], { force: true });
+      invalidate();
+      await stale;
+      for (const ref of [a, b, bare, at('dup', 'p')]) expect(cache.peekDirectory(ref)).toBeUndefined();
+    }
   });
 
   it('keeps scroll positions independently of listing refreshes and clears them with the session', () => {
