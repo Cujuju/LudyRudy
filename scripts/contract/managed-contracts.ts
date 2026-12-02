@@ -4,16 +4,31 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { setConfigPassword } from '../../src/main/configPassword';
-import { moveFile } from '../../src/main/fileMoves';
-import { NO_CLOBBER, REPLACE_EXISTING, remoteFs } from '../../src/main/rcloneClient';
+import { emptyIfPathMissing, NO_CLOBBER, REPLACE_EXISTING, remoteFs } from '../../src/main/rcloneClient';
 import { configEncrypted } from '../../src/main/rcloneSupervisor';
 import {
   BUCKET, MEMORY_FS, MEMORY_REMOTE, PINNED_VERSION, SEEDS, copyRequest,
   createConfig, expectProcessExit, startRealTarget, type ContractTarget,
 } from './harness';
-import { moveDaemon } from './file-contracts';
+import { entryRef, moveActions, movesFor } from './file-contracts';
 
 export function registerManagedContracts(target: () => ContractTarget, fixtureTimeoutMs: number) {
+  it('operations/list reports a missing directory', async () => {
+    const { rc, localDir } = target();
+    const list = rc.call('operations/list', { fs: localDir, remote: 'missing' });
+    await expect(list).rejects.toMatchObject({ status: 404, message: 'The directory was not found. Check the remote path.' });
+    await expect(list.catch(emptyIfPathMissing)).resolves.toEqual([]);
+  });
+
+  it('operations/list accepts a structured Fs object', async () => {
+    const { rc, localDir } = target();
+    const remote = 'contract-local';
+    await createConfig(rc, remote, 'local');
+    const expected = await rc.call('operations/list', { fs: remoteFs(remote, localDir), remote: '' });
+    expect(expected.list).toContainEqual(expect.objectContaining({ Path: SEEDS.original.path }));
+    await expect(rc.call('operations/list', { fs: { _name: remote, _root: localDir }, remote: '' })).resolves.toEqual(expected);
+  });
+
   it('operations/copyfile only replaces an occupied file with explicit replacement', async () => {
     const { rc, localDir } = target();
     const destination = 'occupied.txt';
@@ -37,7 +52,8 @@ export function registerManagedContracts(target: () => ContractTarget, fixtureTi
     await createConfig(rc, remote, 'alias', { remote: localDir });
     const { path: source, bytes } = SEEDS.original;
     const destination = 'renamed.pdf';
-    await expect(moveFile(await moveDaemon(active), remote, source, remote, destination)).resolves.toBeUndefined();
+    const { moveFile } = await moveActions(active);
+    await expect(moveFile(entryRef(remote, source), destination)).resolves.toBeUndefined();
     await expect(rc.stat(remote, source)).resolves.toBeNull();
     await expect(rc.stat(remote, destination)).resolves.toMatchObject({ size: bytes, isDir: false });
   });
@@ -55,7 +71,7 @@ export function registerManagedContracts(target: () => ContractTarget, fixtureTi
     await rc.call('operations/copyfile', copyRequest(localDir, SEEDS.original.path, MEMORY_FS, source));
     await rc.call('operations/copyfile', copyRequest(localDir, SEEDS.replacement.path, MEMORY_FS, occupied));
     await daemon.refreshInventory();
-    await moveFile(daemon, MEMORY_REMOTE, source, MEMORY_REMOTE, destination);
+    await movesFor(daemon).moveFile(entryRef(MEMORY_REMOTE, source), destination);
     await expect(rc.stat(MEMORY_REMOTE, destination)).resolves.toMatchObject({ size: SEEDS.original.bytes });
     await expect(rc.stat(MEMORY_REMOTE, occupied)).resolves.toMatchObject({ size: SEEDS.replacement.bytes });
   }, fixtureTimeoutMs);
@@ -74,12 +90,12 @@ export function registerManagedContracts(target: () => ContractTarget, fixtureTi
     await seed(source);
     await daemon.refreshInventory();
     const preflight = rc.requireMissingDestination.bind(rc);
-    vi.spyOn(rc, 'requireMissingDestination').mockImplementationOnce(async (remote, path) => {
-      await preflight(remote, path);
+    vi.spyOn(rc, 'requireMissingDestination').mockImplementationOnce(async (...args) => {
+      await preflight(...args);
       await seed(destination, SEEDS.replacement);
       await seed(`reference/${destination}`);
     });
-    await expect.soft(moveFile(daemon, MEMORY_REMOTE, source, MEMORY_REMOTE, destination))
+    await expect.soft(movesFor(daemon).moveFile(entryRef(MEMORY_REMOTE, source), destination))
       .rejects.toThrow('The destination already exists.');
     await expect.soft(rc.stat(MEMORY_REMOTE, source)).resolves.toMatchObject({ size: SEEDS.original.bytes });
     await expect(rc.stat(MEMORY_REMOTE, destination)).resolves.toMatchObject({ size: SEEDS.replacement.bytes });
@@ -93,13 +109,13 @@ export function registerManagedContracts(target: () => ContractTarget, fixtureTi
     const child = `${destination}/keep.txt`;
     await createConfig(rc, MEMORY_REMOTE, 'memory');
     await seedFile(MEMORY_REMOTE, source);
-    const daemon = await moveDaemon(active);
+    const { moveFile } = await moveActions(active);
     const preflight = rc.requireMissingDestination.bind(rc);
-    vi.spyOn(rc, 'requireMissingDestination').mockImplementationOnce(async (remote, path) => {
-      await preflight(remote, path);
-      await seedFile(remote, child, 'replacement');
+    vi.spyOn(rc, 'requireMissingDestination').mockImplementationOnce(async (...args) => {
+      await preflight(...args);
+      await seedFile(MEMORY_REMOTE, child, 'replacement');
     });
-    await expect.soft(moveFile(daemon, MEMORY_REMOTE, source, MEMORY_REMOTE, destination))
+    await expect.soft(moveFile(entryRef(MEMORY_REMOTE, source), destination))
       .rejects.toThrow('both the moved file and folder now exist at the destination');
     await expect.soft(rc.stat(MEMORY_REMOTE, source)).resolves.toBeNull();
     await expect.soft(rc.stat(MEMORY_REMOTE, destination)).resolves.toMatchObject({ isDir: false, size: SEEDS.original.bytes });

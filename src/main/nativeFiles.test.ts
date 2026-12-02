@@ -1,11 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { homedir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
+import { openDirectories } from './directories';
 import { nativeFiles } from './nativeFiles';
 import { NO_CLOBBER, REPLACE_EXISTING, RcloneClient } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
 const dialog = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn(), showMessageBox: vi.fn() }));
+const docs = { remote: 'drive', path: 'docs' };
 vi.mock('electron', () => ({ dialog, shell: {} }));
 vi.mock('./paths', () => ({}));
 vi.mock('./window', () => ({ mainWindow: () => undefined }));
@@ -20,10 +22,13 @@ afterEach(() => {
 
 function managedFiles() {
   const client = new RcloneClient('http://localhost:5572');
-  return nativeFiles({
-    current: () => ({ daemon: { mode: 'managed', hostPlatform: process.platform } }),
+  const daemon = {
+    current: () => ({ daemon: { state: 'running', mode: 'managed', hostPlatform: process.platform, pid: null }, remotes: [] }),
     forRemote: () => client,
-  } as unknown as RcloneSupervisor);
+    isCurrentClient: (rc: RcloneClient) => rc === client,
+    remoteInventoryEpoch: () => 0,
+  } as unknown as RcloneSupervisor;
+  return nativeFiles(daemon, openDirectories(daemon));
 }
 
 it('starts the directory picker at the nearest existing directory', async () => {
@@ -44,7 +49,7 @@ it.skipIf(process.platform !== 'win32')('keeps native open selections out of Win
   const files = managedFiles();
   await files.pickDirectory();
   await files.pickRcloneBinary();
-  await files.uploadFiles('drive', 'docs');
+  await files.uploadFiles(docs);
   expect(dialog.showOpenDialog.mock.calls.map(([options]) => options.properties)).toEqual([
     ['openDirectory', 'createDirectory', 'dontAddToRecent'],
     ['openFile', 'dontAddToRecent'],
@@ -58,7 +63,7 @@ it.skipIf(process.platform === 'win32')('downloads a literal POSIX filename and 
   dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: savePath });
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({}));
   vi.stubGlobal('fetch', fetch);
-  await expect(managedFiles().downloadFile('drive', `docs/${name}`, name)).resolves.toBe(true);
+  await expect(managedFiles().downloadFile({ parent: docs, name }, name)).resolves.toBe(true);
   expect(dialog.showSaveDialog).toHaveBeenCalledWith({ defaultPath: name });
   expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body))).toMatchObject({ srcRemote: `docs/${name}`, dstRemote: name });
 });
@@ -73,7 +78,7 @@ it('reports completed and skipped uploads after a destination appears during the
     .mockResolvedValueOnce(Response.json({}))
     .mockResolvedValueOnce(Response.json({ error: 'immutable file modified' }, { status: 500 }));
   vi.stubGlobal('fetch', fetch);
-  await expect(managedFiles().uploadFiles('drive', 'docs')).resolves.toEqual({
+  await expect(managedFiles().uploadFiles(docs)).resolves.toEqual({
     uploaded: ['first.txt'],
     skipped: ['third.txt'],
     failure: { file: 'second.txt', message: 'The destination already exists.' },
@@ -109,7 +114,7 @@ it.each([
     .mockResolvedValueOnce(Response.json({ list: names.map((Name) => ({ Path: Name, Name, Size: 12, IsDir: isDir })) }))
     .mockResolvedValueOnce(Response.json({}));
   vi.stubGlobal('fetch', fetch);
-  await expect(managedFiles().uploadFiles('drive', 'docs')).resolves.toEqual({ uploaded });
+  await expect(managedFiles().uploadFiles(docs)).resolves.toEqual({ uploaded });
   expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     type: 'warning', noLink: true, buttons, defaultId: 0, cancelId: buttons.indexOf('Cancel'), detail,
   }));
@@ -128,7 +133,7 @@ it('keeps both repeated basenames without offering Replace', async () => {
     .mockResolvedValueOnce(Response.json({}));
   vi.stubGlobal('fetch', fetch);
   const uploaded = ['same.txt', 'same (1).txt'];
-  await expect(managedFiles().uploadFiles('drive', 'docs')).resolves.toEqual({ uploaded });
+  await expect(managedFiles().uploadFiles(docs)).resolves.toEqual({ uploaded });
   expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     buttons: ['Keep both', 'Cancel'], defaultId: 0, cancelId: 1, detail: 'same.txt',
   }));

@@ -129,6 +129,7 @@ export async function startDemoRclone() {
       if (rate !== undefined) bandwidth = parseBandwidth(rate);
       return bandwidth;
     },
+    '/fscache/clear': () => ({}),
     '/mount/types': () => ({ mountTypes: RELEASE_MOUNTS[`${process.platform}-${process.arch}`] ?? ['mount'] }),
     '/mount/unmountall': () => { mountPoints.clear(); return {}; },
     '/mount/listmounts': () => ({ mountPoints: [...mountPoints.values()] }),
@@ -175,7 +176,7 @@ export async function startDemoRclone() {
       for await (const chunk of req as AsyncIterable<Buffer>) body.push(chunk);
       reply(200, method(JSON.parse(Buffer.concat(body).toString('utf8') || '{}')));
     } catch (error) {
-      reply(error instanceof DemoOperationError ? 500 : 400, { error: (error as Error).message });
+      reply(error instanceof DemoOperationError ? error.status : 400, { error: (error as Error).message });
     }
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');

@@ -204,7 +204,7 @@ describe('RC response schemas', () => {
     ['mount/mount', { mountPoint: null }, mount],
     ['mount/mount', { mountPoint: '' }, mount],
     ['operations/list', { list: [{ Path: 'file', Name: 'file', Size: 23 }] }, () => client.list('drive', '')],
-    ['operations/stat', {}, () => client.requireMissingDestination('drive', 'file')],
+    ['operations/stat', {}, () => client.requireMissingDestination({ fs: 'drive:', remote: 'file' })],
     ['operations/stat', { item: false }, () => client.stat('drive', 'file')],
     ['operations/about', { total: '100' }, () => client.quota('drive')],
     ['job/list', { jobids: ['12'] }, () => client.call('job/list')],
@@ -222,7 +222,7 @@ describe('RC response schemas', () => {
       .mockResolvedValueOnce(Response.json({ list: null }))
       .mockResolvedValueOnce(Response.json({ transferred: null }))
       .mockResolvedValueOnce(Response.json({ used: 42, free: null })));
-    await expect(client.requireMissingDestination('drive', 'file')).resolves.toBeUndefined();
+    await expect(client.requireMissingDestination({ fs: 'drive:', remote: 'file' })).resolves.toBeUndefined();
     await expect(client.list('drive', '')).resolves.toEqual([]);
     await expect(client.transferred()).resolves.toEqual([]);
     await expect(client.quota('drive')).resolves.toEqual({ total: null, used: 42, free: null, trashed: null, other: null });

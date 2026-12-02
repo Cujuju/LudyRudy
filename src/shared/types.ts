@@ -115,6 +115,11 @@ export interface ActiveMount {
   status: 'mounted' | 'mounting' | 'unmounting' | 'error';
 }
 
+/** A Browser folder. `path` is the display label; `id` pins it when the backend reports one. */
+export type DirectoryRef = { remote: string; path: string; id?: string };
+/** An entry inside a Browser folder. */
+export type EntryRef = { parent: DirectoryRef; name: string; id?: string };
+
 export interface RemoteEntry {
   path: string;
   name: string;

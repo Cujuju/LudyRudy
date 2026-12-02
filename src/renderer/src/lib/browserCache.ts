@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, untrack } from 'solid-js';
-import type { RemoteEntry, RemoteQuota } from '@shared/types';
+import type { DirectoryRef, RemoteEntry, RemoteQuota } from '@shared/types';
 import { remotePath } from '@shared/remotePath';
 import { errorMessage } from './actions';
 
@@ -134,7 +134,9 @@ export interface BrowserCacheOptions {
   maxBytes?: number;
 }
 
-export const directoryKey = (remote: string, path: string) => `${remote}\0${remotePath(path, true)}`;
+// Path-only keys are `remote\0path`; ID keys append `\0id`, so same-path folders with different IDs never collide.
+export const directoryKey = (remote: string, path: string, id?: string) =>
+  `${remote}\0${remotePath(path, true)}${id ? `\0${id}` : ''}`;
 
 interface CacheBudget<T> {
   maxEntries: number;
@@ -259,8 +261,8 @@ export function createBrowserCache(options: BrowserCacheOptions = {}) {
   const scrollPositions = new Map<string, number>();
   let prefetches = 0;
 
-  function loadDirectory(remote: string, path: string, fetcher: Fetcher<RemoteEntry[]>, opts?: LoadOptions) {
-    return directories.load(directoryKey(remote, path), fetcher, opts);
+  function loadDirectory({ remote, path, id }: DirectoryRef, fetcher: Fetcher<RemoteEntry[]>, opts?: LoadOptions) {
+    return directories.load(directoryKey(remote, path, id), fetcher, opts);
   }
 
   function saveScroll(key: string, top: number): void {
@@ -280,26 +282,27 @@ export function createBrowserCache(options: BrowserCacheOptions = {}) {
       saveScroll(key, top);
       return top;
     },
-    peekDirectory(remote: string, path: string) {
-      const record = directories.peek(directoryKey(remote, path));
+    peekDirectory({ remote, path, id }: DirectoryRef) {
+      const record = directories.peek(directoryKey(remote, path, id));
       return record && { items: record.value, fresh: record.fresh };
     },
     loadDirectory,
-    prefetchDirectory(remote: string, path: string, fetcher: Fetcher<RemoteEntry[]>): void {
-      const key = directoryKey(remote, path);
+    prefetchDirectory(directory: DirectoryRef, fetcher: Fetcher<RemoteEntry[]>): void {
+      const key = directoryKey(directory.remote, directory.path, directory.id);
       if (prefetches >= MAX_CONCURRENT_PREFETCH || directories.hasPending(key) || directories.peek(key)?.fresh) return;
       prefetches++;
       const releaseSlot = () => { prefetches--; };
       // A foreground load can retry a failed prefetch.
-      void loadDirectory(remote, path, fetcher).then(releaseSlot, releaseSlot);
+      void loadDirectory(directory, fetcher).then(releaseSlot, releaseSlot);
     },
     invalidateDirectory(remote: string, path: string): void {
-      directories.invalidate(directoryKey(remote, path));
+      const exact = directoryKey(remote, path);
+      directories.invalidateMatching((key) => key === exact || key.startsWith(`${exact}\0`));
     },
     invalidatePrefix(remote: string, prefix: string): void {
       const exact = directoryKey(remote, prefix);
       const childPrefix = exact === `${remote}\0` ? exact : `${exact}/`;
-      directories.invalidateMatching((key) => key === exact || key.startsWith(childPrefix));
+      directories.invalidateMatching((key) => key === exact || key.startsWith(`${exact}\0`) || key.startsWith(childPrefix));
     },
     peekQuota: quotas.peek,
     loadQuota: quotas.load,

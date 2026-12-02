@@ -1,7 +1,7 @@
 import type { BuildInfo } from './buildInfo';
 import type { AppSettings } from './settings';
 import type { HourCycle } from './timeFormat';
-import type { ActiveMount, AuthSession, CompletedTransfer, CryptDraft, DaemonScope, DaemonStatus, MountProfile, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, SyncJob, SyncJobRun, LogLine, PrereqStatus, RemoteEntry, RemoteQuota, RemoteSummary, TransferStats, UpdateStatus } from './types';
+import type { ActiveMount, AuthSession, CompletedTransfer, CryptDraft, DaemonScope, DaemonStatus, DirectoryRef, EntryRef, MountProfile, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, SyncJob, SyncJobRun, LogLine, PrereqStatus, RemoteEntry, RemoteQuota, RemoteSummary, TransferStats, UpdateStatus } from './types';
 
 export const NOTICE_OVERLAY_ARG = '--ludyrudy-notice-overlay';
 
@@ -77,20 +77,18 @@ export interface DesktopApi {
   deleteJob(id: string): Promise<void>;
   runJob(scope: DaemonScope, id: string, options?: { dryRun?: boolean }): Promise<SyncJobRun>;
   stopJob(scope: DaemonScope, runId: string): Promise<void>;
-  stat(remote: string, path: string): Promise<RemoteEntry | null>;
-  mkdir(scope: DaemonScope, remote: string, path: string): Promise<void>;
-  deleteFile(scope: DaemonScope, remote: string, path: string): Promise<void>;
-  purge(scope: DaemonScope, remote: string, path: string): Promise<void>;
-  copyFile(scope: DaemonScope, srcRemote: string, srcPath: string, dstRemote: string, dstPath: string): Promise<void>;
-  moveFile(scope: DaemonScope, srcRemote: string, srcPath: string, dstRemote: string, dstPath: string): Promise<void>;
-  moveDirectory(scope: DaemonScope, remote: string, source: string, destination: string): Promise<void>;
+  mkdir(scope: DaemonScope, base: DirectoryRef, path: string): Promise<void>;
+  deleteFile(scope: DaemonScope, entry: EntryRef): Promise<void>;
+  purge(scope: DaemonScope, entry: EntryRef): Promise<void>;
+  moveFile(scope: DaemonScope, entry: EntryRef, destination: string): Promise<void>;
+  moveDirectory(scope: DaemonScope, entry: EntryRef, destination: string): Promise<void>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
   pickRcloneBinary(): Promise<string | null>;
-  uploadFiles(scope: DaemonScope, remote: string, remoteDir: string): Promise<UploadResult>;
-  downloadFile(scope: DaemonScope, remote: string, remotePath: string, suggestedName?: string): Promise<boolean>;
+  uploadFiles(scope: DaemonScope, dir: DirectoryRef): Promise<UploadResult>;
+  downloadFile(scope: DaemonScope, entry: EntryRef, suggestedName?: string): Promise<boolean>;
   openExternal(url: string): Promise<void>;
   openPath(kind: 'config' | 'cache' | 'data'): Promise<void>;
-  browse(remote: string, path: string, requestId?: string): Promise<RemoteEntry[]>;
+  browse(dir: DirectoryRef, requestId?: string): Promise<RemoteEntry[]>;
   cancelBrowse(requestId: string): Promise<void>;
   quota(remote: string): Promise<RemoteQuota>;
   minimize(): void;
@@ -127,8 +125,8 @@ export const INVOKE = {
   bindProfile: 'profile:bind', mountProfile: 'mount:mount', unmount: 'mount:unmount', unmountAll: 'mount:unmount-all', revealMount: 'mount:reveal',
   mountTypes: 'mount:types', listVfs: 'vfs:list', vfsStats: 'vfs:stats', vfsRefresh: 'vfs:refresh', vfsForget: 'vfs:forget',
   listJobs: 'job:list', saveJob: 'job:save', deleteJob: 'job:delete', runJob: 'job:run', stopJob: 'job:stop',
-  stat: 'file:stat', mkdir: 'file:mkdir', deleteFile: 'file:delete', purge: 'file:purge',
-  moveDirectory: 'file:move-directory', copyFile: 'file:copy', moveFile: 'file:move', pickDirectory: 'native:directory', pickRcloneBinary: 'native:binary',
+  mkdir: 'file:mkdir', deleteFile: 'file:delete', purge: 'file:purge',
+  moveDirectory: 'file:move-directory', moveFile: 'file:move', pickDirectory: 'native:directory', pickRcloneBinary: 'native:binary',
   uploadFiles: 'native:upload', downloadFile: 'native:download', openExternal: 'native:external', openPath: 'native:path',
 } as const satisfies Record<Invoke, string>;
 

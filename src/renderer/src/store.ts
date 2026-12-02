@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
-import { LOG_CAPACITY, type AuthSession, type DaemonScope, type DaemonStatus, type LogLine } from '@shared/types';
+import { LOG_CAPACITY, type AuthSession, type DaemonScope, type DaemonStatus, type DirectoryRef, type LogLine } from '@shared/types';
 import type { Page } from './components/Sidebar';
 import type { BuildInfo } from '@shared/buildInfo';
 import type { AppSnapshot } from '@shared/ipc';
@@ -20,6 +20,11 @@ export function browserSessionKey(value?: AppSnapshot) {
     ? JSON.stringify([value.daemon.sessionId, value.daemon.configId, value.remoteRevision]) : undefined;
 }
 
+// Main issues folder IDs per Browser session; a new session resolves the target by path again.
+export function sessionTarget<T extends DirectoryRef>(target: T | undefined): T | undefined {
+  return target && { ...target, id: undefined };
+}
+
 export function createAppStore() {
   const api = window.api;
   const [settings, setSettings] = createSignal(DEFAULT_SETTINGS);
@@ -31,7 +36,7 @@ export function createAppStore() {
   });
   const [logs, setLogs] = createSignal<LogLine[]>([]);
   const [auth, setAuth] = createSignal<AuthSession>();
-  const [browserTarget, setBrowserTarget] = createSignal<{ remote: string; path: string; filename?: string }>();
+  const [browserTarget, setBrowserTarget] = createSignal<DirectoryRef & { filename?: string }>();
   const [launchAtLoginSupported, setLaunchAtLoginSupported] = createSignal(false);
   const [maximized, setMaximized] = createSignal(false);
   const [settingsProblem, setSettingsProblem] = createSignal<string | null>(null);
@@ -48,13 +53,11 @@ export function createAppStore() {
     const nextKey = browserSessionKey(value);
     if (nextKey !== untrack(browserKey)) {
       browserCache.clear();
+      const target = untrack(browserTarget);
+      if (target?.id !== undefined) setBrowserTarget(sessionTarget(target));
       if (nextKey !== undefined) {
-        const target = untrack(browserTarget) ?? readView<BrowserView | undefined>(BROWSER_VIEW_KEY, undefined, isBrowserView);
-        const location = browserLocation(target, value.remotes);
-        if (location) {
-          const { remote, path } = location;
-          browserCache.prefetchDirectory(remote, path, (signal) => browseDirectory(remote, path, signal));
-        }
+        const location = browserLocation(sessionTarget(target) ?? readView<BrowserView | undefined>(BROWSER_VIEW_KEY, undefined, isBrowserView), value.remotes);
+        if (location) browserCache.prefetchDirectory(location, (signal) => browseDirectory(location, signal));
       }
     }
     setSnapshot(value);

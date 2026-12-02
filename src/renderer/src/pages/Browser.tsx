@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import { BrowserEntryCells, ColumnPicker } from './BrowserTableControls';
 import { ChevronRight, FolderPlus, RefreshCw, Upload } from 'lucide-solid';
-import type { RemoteEntry } from '@shared/types';
+import type { DirectoryRef, EntryRef, RemoteEntry } from '@shared/types';
 import { parentRemotePath } from '@shared/remotePath';
 import { ProviderIcon } from '../components/ProviderIcon';
 import { Quota } from '../components/Quota';
@@ -39,13 +39,18 @@ function BrowserSession(props: PageProps) {
   const remotes = () => props.store.snapshot()?.remotes ?? [];
   const connected = createMemo(() => props.store.snapshot()?.daemon.state === 'running');
   const nativeTransfers = () => props.store.snapshot()?.daemon.mode === 'managed';
-  const target = () => props.store.browserTarget() ?? initialView;
+  const target = (): DirectoryRef | undefined => props.store.browserTarget() ?? initialView;
   const location = createMemo(() => browserLocation(target(), remotes()));
   const selection = createMemo(() => location()?.remote ?? '');
   const path = createMemo(() => location()?.path ?? '');
   const remote = () => remotes().find(({ name }) => name === selection());
-  const key = createMemo(() => directoryKey(selection(), path()));
-  const request = createMemo(() => connected() && selection() ? { remote: selection(), path: path(), key: key() } : false);
+  const directory = createMemo<DirectoryRef>(() => {
+    const view = target();
+    return { remote: selection(), path: path(), id: view?.remote === selection() && view.path === path() ? view.id : undefined };
+  });
+  const key = createMemo(() => directoryKey(selection(), path(), directory().id));
+  const entryRef = (entry: RemoteEntry): EntryRef => ({ parent: directory(), name: entry.name, id: entry.id });
+  const request = createMemo(() => connected() && selection() ? { ...directory(), key: key() } : false);
   const cache = untrack(() => props.store.browserCache);
   let savedView = initialView;
   let scrollTimer: number | undefined;
@@ -61,13 +66,15 @@ function BrowserSession(props: PageProps) {
     flushScroll();
   });
   const listing = createBrowserRequest({
-    key: (target: { key: string; remote: string; path: string }) => target.key,
-    peek: ({ remote, path }) => {
-      const cached = cache.peekDirectory(remote, path);
+    key: (target: DirectoryRef & { key: string }) => target.key,
+    peek: ({ remote, path, id }) => {
+      const cached = cache.peekDirectory({ remote, path, id });
       return cached && { value: cached.items, fresh: cached.fresh };
     },
-    fetch: ({ remote, path }, force, signal) =>
-      cache.loadDirectory(remote, path, (signal) => browseDirectory(remote, path, signal), { force, signal }),
+    fetch: ({ remote, path, id }, force, signal) => {
+      const dir = { remote, path, id };
+      return cache.loadDirectory(dir, (signal) => browseDirectory(dir, signal), { force, signal });
+    },
   }, sameSession);
   const quota = createBrowserRequest({
     key: (name: string) => name,
@@ -110,8 +117,8 @@ function BrowserSession(props: PageProps) {
     if (sort().key !== 'name' && !next.includes(sort().key as BrowserColumnKey)) setSort({ key: 'name', direction: 'asc' });
   };
   const parts = createMemo(() => path().split('/').filter(Boolean));
-  const savedScroll = (directory: string) =>
-    savedView && directoryKey(savedView.remote, savedView.path) === directory ? savedView.top : 0;
+  const savedScroll = (viewKey: string) =>
+    savedView && directoryKey(savedView.remote, savedView.path, untrack(directory).id) === viewKey ? savedView.top : 0;
   function flushScroll(): void {
     if (scrollTimer === undefined) return;
     window.clearTimeout(scrollTimer);
@@ -132,22 +139,22 @@ function BrowserSession(props: PageProps) {
     prefetchTimer = undefined;
   }
 
-  function schedulePrefetch(directory: string): void {
+  function schedulePrefetch(entry: RemoteEntry): void {
     cancelPrefetch();
-    const name = selection();
+    const dir = { remote: selection(), path: entry.path, id: entry.id };
     prefetchTimer = window.setTimeout(() => {
       prefetchTimer = undefined;
       if (!listingLoading() && sameSession()) {
-        cache.prefetchDirectory(name, directory, (signal) => browseDirectory(name, directory, signal));
+        cache.prefetchDirectory(dir, (signal) => browseDirectory(dir, signal));
       }
     }, HOVER_PREFETCH_DELAY_MS);
   }
 
-  const go = (name: string, next: string) => {
+  const go = (name: string, next: string, id?: string) => {
     action.clear();
     batch(() => {
       setFilter('');
-      props.store.setBrowserTarget({ remote: name, path: next });
+      props.store.setBrowserTarget({ remote: name, path: next, id });
     });
   };
   const refresh = async (withQuota = true) => {
@@ -159,25 +166,26 @@ function BrowserSession(props: PageProps) {
   };
 
   function newFolder() {
-    const name = selection();
-    const directory = path();
-    setEdit({ label: 'Create folder', initial: directory ? directory + '/' : '', submit: async (target) => {
-      await window.api.mkdir(scope!, name, target);
+    const base = directory();
+    const { remote: name, path: directoryPath } = base;
+    setEdit({ label: 'Create folder', initial: directoryPath ? directoryPath + '/' : '', submit: async (target) => {
+      await window.api.mkdir(scope!, base, target);
       if (!sameSession()) return;
-      cache.invalidateDirectory(name, directory);
+      cache.invalidateDirectory(name, directoryPath);
       cache.invalidateDirectory(name, parentRemotePath(target));
       await refresh(false);
     } });
   }
 
   function rename(entry: RemoteEntry) {
-    const name = selection();
+    const ref = entryRef(entry);
+    const name = ref.parent.remote;
     const from = entry.path;
     setEdit({ label: 'Rename or move', initial: from, entry, submit: async (target) => {
       if (from === target) return;
       try {
-        if (entry.isDir) await window.api.moveDirectory(scope!, name, from, target);
-        else await window.api.moveFile(scope!, name, from, name, target);
+        if (entry.isDir) await window.api.moveDirectory(scope!, ref, target);
+        else await window.api.moveFile(scope!, ref, target);
       } finally {
         if (sameSession()) {
           if (entry.isDir) {
@@ -201,7 +209,8 @@ function BrowserSession(props: PageProps) {
     const matchesDeleted = (item: RemoteEntry) => item.path === target && item.isDir === isDir && item.id === entry.id;
     const exactIndex = filtered().findIndex(({ entry: row }) => row === entry);
     const index = exactIndex >= 0 ? exactIndex : filtered().findIndex(({ entry: row }) => matchesDeleted(row));
-    await (isDir ? window.api.purge(scope!, name, target) : window.api.deleteFile(scope!, name, target));
+    const ref = entryRef(entry);
+    await (isDir ? window.api.purge(scope!, ref) : window.api.deleteFile(scope!, ref));
     if (!sameSession()) return;
     if (entry.isDir) cache.invalidatePrefix(name, target);
     cache.invalidateDirectory(name, parentRemotePath(target));
@@ -238,11 +247,11 @@ function BrowserSession(props: PageProps) {
               <button type="button" class="button" disabled={!scope} onClick={newFolder}><FolderPlus size={15} /> New folder</button>
               <button type="button" class="button" disabled={!scope || !nativeTransfers() || action.pending()}
                 title={nativeTransfers() ? undefined : 'File uploads require the managed daemon.'} onClick={() => void action.run(async () => {
-                  const name = untrack(selection);
-                  const dir = untrack(path);
-                  const { uploaded, skipped, failure } = await window.api.uploadFiles(scope!, name, dir);
+                  const dir = untrack(directory);
+                  const { remote: name, path } = dir;
+                  const { uploaded, skipped, failure } = await window.api.uploadFiles(scope!, dir);
                   if (sameSession() && (uploaded.length || failure)) {
-                    cache.invalidateDirectory(name, dir);
+                    cache.invalidateDirectory(name, path);
                     cache.invalidateQuota(name);
                     await refresh(true);
                   }
@@ -270,9 +279,9 @@ function BrowserSession(props: PageProps) {
             dialogEntry={edit()?.entry ?? deleting()} savedScroll={savedScroll} onSaveScroll={persistScroll}
             ref={(focus) => { focusFileRow = focus; }}
             renderCells={(row, tabIndex) => <BrowserEntryCells row={row} columns={activeColumns()} tabIndex={tabIndex}
-              nativeTransfers={nativeTransfers()} pending={action.pending()} writable={!!scope} open={() => go(selection(), row.entry.path)}
-              prefetch={() => schedulePrefetch(row.entry.path)} cancelPrefetch={cancelPrefetch}
-              download={() => void action.run(() => untrack(() => window.api.downloadFile(scope!, selection(), row.entry.path, row.entry.name)))}
+              nativeTransfers={nativeTransfers()} pending={action.pending()} writable={!!scope} open={() => go(selection(), row.entry.path, row.entry.id)}
+              prefetch={() => schedulePrefetch(row.entry)} cancelPrefetch={cancelPrefetch}
+              download={() => void action.run(() => untrack(() => window.api.downloadFile(scope!, entryRef(row.entry), row.entry.name)))}
               rename={() => rename(row.entry)} remove={() => setDeleting(row.entry)} />} />
           <Show when={listingLoading() && !items()?.length}><p class="empty" role="status">Loading files…</p></Show>
           <Show when={current()?.error}>{(error) => <p class="banner error" role="alert">{error()}</p>}</Show>

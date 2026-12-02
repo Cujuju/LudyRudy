@@ -10,6 +10,7 @@ interface DemoPath {
   name: string;
   entries: Map<string, RcItem>;
   key: string;
+  pinnedRoot?: string;
 }
 
 export function children(entries: Map<string, RcItem>, path: string): RcItem[] {
@@ -67,14 +68,18 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
   }
 
   function fsPath(fs: unknown, path: unknown = ''): DemoPath {
-    const filesystem = asString(fs);
+    const pinned = fs && typeof fs === 'object' && '_name' in fs && 'root_folder_id' in fs ? fs : undefined;
+    const filesystem = pinned ? `${asString(pinned._name)}:` : asString(fs);
     const name = filesystem.split(':')[0] ?? '';
     const entries = listings.get(name);
     if (!entries) throw new Error('Unknown remote.');
-    const root = filesystem.slice(name.length + 1);
+    const root = pinned
+      ? [...entries.values()].find((entry) => entry.IsDir && entry.ID === pinned.root_folder_id)?.Path
+      : filesystem.slice(name.length + 1);
+    if (root === undefined) throw new DemoOperationError('Directory not found.');
     const base = remotes[name]?.type === 'local' && root === '/' ? root : root.replace(/\/$/, '');
     const key = posix.join(base, asString(path)).replace(/^\.\/?$/, '');
-    return { name, entries, key };
+    return { name, entries, key, pinnedRoot: pinned ? root : undefined };
   }
 
   function encryptedPath(name: string, key: string, isDir: boolean, config: Record<string, unknown>): string {
@@ -220,8 +225,9 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
       return {};
     },
     '/operations/list': ({ fs, remote, opt }) => {
-      const { name, entries, key } = fsPath(fs, remote);
+      const { name, entries, key, pinnedRoot } = fsPath(fs, remote);
       const { recurse, showEncrypted } = (opt ?? {}) as { recurse?: boolean; showEncrypted?: boolean };
+      const listPath = (path: string) => pinnedRoot ? posix.relative(pinnedRoot, path) : path;
       if (name === 'gdrive' && key === failedListingPath) {
         failedListingPath = undefined;
         throw new DemoOperationError('Listing unavailable.');
@@ -230,11 +236,16 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
         const { count } = largeListing;
         const digits = String(count).length;
         return { list: Array.from({ length: count }, (_, index) =>
-          item(`${key}/file-${String(index + 1).padStart(digits, '0')}.txt`, 'text/plain', 1)) };
+          item(listPath(`${key}/file-${String(index + 1).padStart(digits, '0')}.txt`), 'text/plain', 1)) };
+      }
+      if (!isRoot(key) && !entries.get(key)?.IsDir) {
+        throw new DemoOperationError('error in ListJSON: directory not found', 404);
       }
       const config = remotes[name];
       const list = children(entries, key).filter(({ Path }) => Path !== key && (recurse || posix.dirname(Path) === (key || '.')));
-      if (!showEncrypted || config?.type !== 'crypt') return { list };
+      if (!showEncrypted || config?.type !== 'crypt') {
+        return { list: pinnedRoot ? list.map((entry) => ({ ...entry, Path: listPath(entry.Path) })) : list };
+      }
       return { list: list.map((entry) => ({ ...entry, Encrypted: posix.basename(encryptedPath(name, entry.Path, entry.IsDir, config)) })) };
     },
     '/operations/fsinfo': ({ fs }) => {

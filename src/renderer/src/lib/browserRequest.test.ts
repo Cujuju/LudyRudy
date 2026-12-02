@@ -11,7 +11,7 @@ function directoryRequests() {
     dispose, request: createBrowserRequest({
       key: (path: string) => path,
       peek: () => undefined,
-      fetch: (path, force, signal) => cache.loadDirectory('drive', path, list, { force, signal }),
+      fetch: (path, force, signal) => cache.loadDirectory({ remote: 'drive', path }, list, { force, signal }),
     }, () => true),
   }));
   return { cache, list, request, dispose };
@@ -39,7 +39,7 @@ describe('Browser requests', () => {
   it('keeps a prefetch running until a foreground load joins and then leaves it', async () => {
     const { cache, request, dispose, list } = directoryRequests();
     try {
-      cache.prefetchDirectory('drive', 'a', list);
+      cache.prefetchDirectory({ remote: 'drive', path: 'a' }, list);
       const [prefetch] = list.mock.calls[0]!;
       const first = request.load('b');
       const next = request.load('c');
@@ -89,7 +89,7 @@ describe('Browser requests', () => {
       dispose, request: createBrowserRequest({
         key: (path: string) => path,
         peek: () => undefined,
-        fetch: (path, force) => cache.loadDirectory('drive', path, () =>
+        fetch: (path, force) => cache.loadDirectory({ remote: 'drive', path }, () =>
           new Promise<RemoteEntry[]>((resolve) => pending.push(resolve)), { force }),
       }, () => true),
     }));
@@ -104,7 +104,7 @@ describe('Browser requests', () => {
     await Promise.all([first, old]);
     expect(request.current('first')).toBeUndefined();
     expect(request.current('second')?.value).toEqual([entry('fresh')]);
-    expect(cache.peekDirectory('drive', 'second')?.items).toEqual([entry('fresh')]);
+    expect(cache.peekDirectory({ remote: 'drive', path: 'second' })?.items).toEqual([entry('fresh')]);
     const deselected = request.load('third');
     await request.load(false);
     pending[3]!([entry('late')]);
