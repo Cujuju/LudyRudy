@@ -222,6 +222,7 @@ export function registerIpc({ daemon, mounts, jobs, auth, remotes, current, refr
   invoke('moveFile', scoped(({ recheck }, entry: EntryRef, destination: string) => moves.moveFile(entry, destination, recheck)));
   invoke('moveDirectory', scoped(({ recheck }, entry: EntryRef, destination: string) => moves.moveDirectory(entry, destination, recheck)));
   const native = nativeFiles(daemon, directories);
+  invoke('unusedDriveLetters', () => native.unusedDriveLetters(mounts.list().map(({ mountPoint }) => mountPoint)));
   invoke('uploadFiles', scoped(({ recheck }, dir: DirectoryRef) => native.uploadFiles(dir, recheck)));
   invoke('downloadFile', scoped(({ recheck }, entry: EntryRef, name?: string) => native.downloadFile(entry, name, recheck)));
   for (const method of ['pickDirectory', 'pickRcloneBinary', 'openExternal', 'openPath'] as const) {

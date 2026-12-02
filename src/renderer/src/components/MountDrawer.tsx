@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, createUniqueId, For, Match, Show, Switch, untrack } from 'solid-js';
 import { createStore, produce, unwrap } from 'solid-js/store';
 import { FolderOpen } from 'lucide-solid';
 import { CACHE_AGE_PRESETS, CACHE_SIZE_PRESETS, MOUNT_OPTION_CATALOG, type MountOption, type MountOptionMap, type MountOptionValue } from '@shared/mountOptions';
@@ -16,6 +16,7 @@ type MountDraft = Parameters<typeof window.api.saveMountProfile>[1];
 const OPTION_GROUP_NAMES = { mount: 'Mount', vfs: 'VFS' };
 const TRISTATE_VALUES = ['true', 'false'] as const;
 const CUSTOM_PRESET = 'custom';
+const DRIVE_ROOT = /^[a-z]:[\\/]?$/i;
 
 function CachePicker(props: {
   label: string; presets: readonly { value: string; label: string }[]; value: string; placeholder: string;
@@ -152,6 +153,18 @@ export function MountDrawer(props: {
   });
   const mountPointId = createUniqueId();
   const mountPointHint = () => platform() === 'win32' ? 'e.g. X:\\ or C:\\Mounts\\vault' : platform() ? 'e.g. /mnt/vault' : undefined;
+  // Drive letters are enumerated on this machine, so only offer them for the local managed daemon.
+  const offerDriveLetters = () => props.daemon?.mode === 'managed' && platform() === 'win32';
+  const [freeDrives, setFreeDrives] = createSignal<string[]>([]);
+  createEffect(() => {
+    if (offerDriveLetters()) window.api.unusedDriveLetters().then(setFreeDrives, () => setFreeDrives([]));
+  });
+  const selectedDrive = () => DRIVE_ROOT.test(draft.mountPoint) ? `${draft.mountPoint[0]?.toUpperCase()}:\\` : '';
+  const driveOptions = createMemo(() => {
+    const drives = new Set(freeDrives());
+    if (selectedDrive()) drives.add(selectedDrive());
+    return [...drives].sort().map((value) => ({ value, label: value.slice(0, 2) }));
+  });
 
   async function save() {
     if (cannotSave()) return;
@@ -191,6 +204,12 @@ export function MountDrawer(props: {
             <div class="input-group">
               <input id={mountPointId} class="path" placeholder={mountPointHint()} required value={draft.mountPoint}
                 onInput={(event) => setDraft('mountPoint', event.currentTarget.value)} />
+              <Show when={offerDriveLetters()}>
+                <span class="drive-letter-select">
+                  <Select label="Drive letter" value={selectedDrive()} options={driveOptions()} placeholder="Drive"
+                    onChange={(drive) => setDraft('mountPoint', drive)} />
+                </span>
+              </Show>
               <Show when={props.daemon?.mode === 'managed'}>
                 <button type="button" class="button input-addon" aria-label="Choose folder" onClick={() => void action.choose(() => window.api.pickDirectory(untrack(() => draft.mountPoint)), (path) => {
                   if (untrack(() => props.daemon?.mode) === 'managed') setDraft('mountPoint', path);

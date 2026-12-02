@@ -84,6 +84,7 @@ export interface DesktopApi {
   moveFile(scope: DaemonScope, entry: EntryRef, destination: string): Promise<void>;
   moveDirectory(scope: DaemonScope, entry: EntryRef, destination: string): Promise<void>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
+  unusedDriveLetters(): Promise<string[]>;
   pickRcloneBinary(): Promise<string | null>;
   uploadFiles(scope: DaemonScope, dir: DirectoryRef): Promise<UploadResult>;
   downloadFile(scope: DaemonScope, entry: EntryRef, suggestedName?: string): Promise<boolean>;
@@ -128,6 +129,7 @@ export const INVOKE = {
   listJobs: 'job:list', saveJob: 'job:save', deleteJob: 'job:delete', runJob: 'job:run', stopJob: 'job:stop',
   mkdir: 'file:mkdir', deleteFile: 'file:delete', purge: 'file:purge',
   moveDirectory: 'file:move-directory', moveFile: 'file:move', pickDirectory: 'native:directory', pickRcloneBinary: 'native:binary',
+  unusedDriveLetters: 'native:drive-letters',
   uploadFiles: 'native:upload', downloadFile: 'native:download', openExternal: 'native:external', openPath: 'native:path',
 } as const satisfies Record<Invoke, string>;
 
