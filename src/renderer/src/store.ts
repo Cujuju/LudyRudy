@@ -20,6 +20,11 @@ export function browserSessionKey(value?: AppSnapshot) {
     ? JSON.stringify([value.daemon.sessionId, value.daemon.configId, value.remoteRevision]) : undefined;
 }
 
+// Main issues folder IDs per Browser session; a new session resolves the target by path again.
+export function sessionTarget<T extends DirectoryRef>(target: T | undefined): T | undefined {
+  return target && { ...target, id: undefined };
+}
+
 export function createAppStore() {
   const api = window.api;
   const [settings, setSettings] = createSignal(DEFAULT_SETTINGS);
@@ -48,14 +53,11 @@ export function createAppStore() {
     const nextKey = browserSessionKey(value);
     if (nextKey !== untrack(browserKey)) {
       browserCache.clear();
+      const target = untrack(browserTarget);
+      if (target?.id !== undefined) setBrowserTarget(sessionTarget(target));
       if (nextKey !== undefined) {
-        const target: DirectoryRef | undefined = untrack(browserTarget) ?? readView<BrowserView | undefined>(BROWSER_VIEW_KEY, undefined, isBrowserView);
-        const location = browserLocation(target, value.remotes);
-        if (location) {
-          const { remote, path } = location;
-          const id = target?.remote === remote && target.path === path ? target.id : undefined;
-          browserCache.prefetchDirectory({ remote, path, id }, (signal) => browseDirectory({ remote, path, id }, signal));
-        }
+        const location = browserLocation(sessionTarget(target) ?? readView<BrowserView | undefined>(BROWSER_VIEW_KEY, undefined, isBrowserView), value.remotes);
+        if (location) browserCache.prefetchDirectory(location, (signal) => browseDirectory(location, signal));
       }
     }
     setSnapshot(value);

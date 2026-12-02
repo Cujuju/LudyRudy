@@ -136,7 +136,7 @@ export interface BrowserCacheOptions {
 
 // Path-only keys are `remote\0path`; ID keys append `\0id`, so same-path folders with different IDs never collide.
 export const directoryKey = (remote: string, path: string, id?: string) =>
-  `${remote}\0${remotePath(path, true)}${id === undefined ? '' : `\0${id}`}`;
+  `${remote}\0${remotePath(path, true)}${id ? `\0${id}` : ''}`;
 
 interface CacheBudget<T> {
   maxEntries: number;
