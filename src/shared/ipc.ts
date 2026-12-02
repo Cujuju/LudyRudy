@@ -90,7 +90,8 @@ export interface DesktopApi {
   downloadFile(scope: DaemonScope, remote: string, remotePath: string, suggestedName?: string): Promise<boolean>;
   openExternal(url: string): Promise<void>;
   openPath(kind: 'config' | 'cache' | 'data'): Promise<void>;
-  browse(remote: string, path: string): Promise<RemoteEntry[]>;
+  browse(remote: string, path: string, requestId?: string): Promise<RemoteEntry[]>;
+  cancelBrowse(requestId: string): Promise<void>;
   quota(remote: string): Promise<RemoteQuota>;
   minimize(): void;
   toggleMaximize(): void;
@@ -114,7 +115,7 @@ export const INVOKE = {
   updateNotifications: 'settings:notifications', updateUpdates: 'settings:updates',
   updateStatus: 'updates:status', checkForUpdates: 'updates:check', downloadUpdate: 'updates:download', installUpdate: 'updates:install',
   noticePreview: 'notice:preview',
-  browse: 'remote:browse', quota: 'remote:quota',
+  browse: 'remote:browse', cancelBrowse: 'remote:browse-cancel', quota: 'remote:quota',
   updateDaemon: 'settings:daemon', startDaemon: 'daemon:start', stopDaemon: 'daemon:stop', restartDaemon: 'daemon:restart',
   bandwidthLimit: 'daemon:bandwidth', completedTransfers: 'daemon:transferred', resetStats: 'daemon:reset-stats',
   remoteEditor: 'remote:editor', createRemote: 'remote:create', updateRemote: 'remote:update',

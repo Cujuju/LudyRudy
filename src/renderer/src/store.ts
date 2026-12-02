@@ -4,6 +4,7 @@ import type { Page } from './components/Sidebar';
 import type { BuildInfo } from '@shared/buildInfo';
 import type { AppSnapshot } from '@shared/ipc';
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/settings';
+import { browseDirectory } from './lib/browse';
 import { BROWSER_VIEW_KEY, browserLocation, createBrowserCache, isBrowserView, type BrowserView } from './lib/browserCache';
 import { readView } from './lib/persisted';
 
@@ -52,7 +53,7 @@ export function createAppStore() {
         const location = browserLocation(target, value.remotes);
         if (location) {
           const { remote, path } = location;
-          browserCache.prefetchDirectory(remote, path, () => api.browse(remote, path));
+          browserCache.prefetchDirectory(remote, path, (signal) => browseDirectory(remote, path, signal));
         }
       }
     }
