@@ -197,6 +197,20 @@ describe('MountManager', () => {
     expect(mounts.list()).toHaveLength(1);
   });
 
+  it('rejects binding a mount point already used on the destination host', () => {
+    const first = configIdentity('attached', null, 'https://a.example/', 'C:\\rclone.conf')!;
+    const second = configIdentity('attached', null, 'https://b.example/', 'C:\\rclone.conf')!;
+    const bound = { ...draft, configId: first, mountPoint: 'X:\\' };
+    const unbound = { ...draft, id: 'unbound', configId: null, mountPoint: 'x:' };
+    const { mounts } = fixture([bound, unbound], false, 'win32');
+    const before = structuredClone(mounts.list());
+
+    expect(() => mounts.bind(unbound.id, first)).toThrow('A profile already uses that mount point.');
+    expect(mounts.list()).toEqual(before);
+    mounts.bind(unbound.id, second);
+    expect(mounts.list()).toEqual([bound, { ...unbound, configId: second }]);
+  });
+
   it('blocks local reveal even when an attached mount point matches an existing desktop directory', async () => {
     const path = process.cwd();
     const { mounts, fetch, reveal } = fixture([{ ...draft, mountPoint: path }]);

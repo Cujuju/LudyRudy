@@ -44,6 +44,10 @@ export function mountOptions(profile: MountProfile): RcMountOptions {
   };
 }
 
+function storedMountPath(path: string, platform: string | null): string | undefined {
+  try { return mountPath(path, platform); } catch { return undefined; }
+}
+
 export function openMountManager(context: MountContext) {
   const serialize = createSerialQueue();
 
@@ -51,6 +55,19 @@ export function openMountManager(context: MountContext) {
     const profile = context.profiles().find((entry) => entry.id === id);
     if (!profile) throw new Error('Unknown mount profile.');
     return profile;
+  }
+
+  function assertMountPointAvailable(id: string | undefined, configId: string | null, mountPoint: string | undefined, platform: string | null) {
+    if (mountPoint === undefined) return;
+    const host = configHost(configId);
+    if (context.profiles().some((entry) => {
+      if (entry.id === id) return false;
+      const entryHost = configHost(entry.configId);
+      if (host !== null && entryHost !== null && host !== entryHost) return false;
+      return storedMountPath(entry.mountPoint, platform) === mountPoint;
+    })) {
+      throw new Error('A profile already uses that mount point.');
+    }
   }
 
   function mount(id: string, automatic: false, verify?: () => Promise<DaemonScope>): Promise<string>;
@@ -123,15 +140,7 @@ export function openMountManager(context: MountContext) {
         : mountPath(draft.mountPoint, platform);
       const configId = existing ? existing.configId
         : verifiedConfigId ?? (await context.verifyIdentity()).configId;
-      const host = configHost(configId);
-      if (context.profiles().some((entry) => {
-        if (entry.id === draft.id) return false;
-        const entryHost = configHost(entry.configId);
-        if (host !== null && entryHost !== null && host !== entryHost) return false;
-        try { return mountPath(entry.mountPoint, platform) === mountPoint; } catch { return false; }
-      })) {
-        throw new Error('A profile already uses that mount point.');
-      }
+      assertMountPointAvailable(draft.id, configId, mountPoint, platform);
       const profile = {
         ...draft, id: draft.id ?? randomUUID(), configId, mountPoint, vfsCacheMode: draft.vfsCacheMode ?? context.defaults(),
         mountOpts: validateOptionMap('mount', draft.mountOpts), vfsOpts: validateOptionMap('vfs', draft.vfsOpts),
@@ -144,7 +153,9 @@ export function openMountManager(context: MountContext) {
       context.save(context.profiles().filter((profile) => profile.id !== id));
     },
     bind(id: string, configId: string): void {
-      profileFor(id);
+      const profile = profileFor(id);
+      const platform = context.platform();
+      assertMountPointAvailable(id, configId, storedMountPath(profile.mountPoint, platform), platform);
       context.save(context.profiles().map((profile) => profile.id === id ? { ...profile, configId } : profile));
     },
     mountProfile: (id: string, verify?: () => Promise<DaemonScope>) => serialize(() => mount(id, false, verify)),
