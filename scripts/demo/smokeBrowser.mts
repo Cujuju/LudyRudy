@@ -137,7 +137,7 @@ export async function verifyLargeBrowserListing(
   const traceFocus = () => page.eval(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
     const describe = (el) => [el?.tagName, el?.getAttribute?.('aria-label'), el?.closest?.('tr')?.getAttribute('aria-rowindex'), el?.tabIndex].join('|');
-    const trace = window.__focusTrace = [];
+    const trace = window.__focusTrace = ['install ' + Math.round(performance.now()) + ' ' + viewport.scrollTop];
     window.__stopFocusTrace?.();
     const record = (event) => trace.push([event.type, Math.round(performance.now()), viewport.scrollTop,
       describe(event.target), event.key ?? '', describe(document.activeElement)].join(' '));
@@ -150,7 +150,7 @@ export async function verifyLargeBrowserListing(
       const viewport = document.querySelector(${JSON.stringify(fileList)});
       const active = document.activeElement;
       const rect = (el) => el && (({ top, bottom, left, right }) => ({ top, bottom, left, right }))(el.getBoundingClientRect());
-      return JSON.stringify({ trace: window.__focusTrace, scrollTop: viewport.scrollTop, view: rect(viewport), clientHeight: viewport.clientHeight,
+      return JSON.stringify({ diag: window.__diag, trace: window.__focusTrace, scrollTop: viewport.scrollTop, view: rect(viewport), clientHeight: viewport.clientHeight,
         headerBottom: viewport.querySelector('thead th').getBoundingClientRect().bottom,
         active: { tag: active?.tagName, label: active?.getAttribute('aria-label') ?? active?.textContent?.slice(0, 40),
           row: active?.closest('tr')?.getAttribute('aria-rowindex'), tabIndex: active?.tabIndex, rect: rect(active) },
@@ -160,6 +160,19 @@ export async function verifyLargeBrowserListing(
     throw new Error(`${error instanceof Error ? error.message : String(error)}; focus snapshot ${snapshot}`);
   });
 
+  await page.eval(`(() => {
+    const viewport = document.querySelector(${JSON.stringify(fileList)});
+    const log = window.__diag = [];
+    const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    const read = () => native.get.call(viewport);
+    Object.defineProperty(viewport, 'scrollTop', { configurable: true, get: read,
+      set(value) { log.push(['set', Math.round(performance.now()), read(), value, new Error().stack.split(String.fromCharCode(10)).slice(2, 6).join(' < ')].join(' ')); native.set.call(viewport, value); } });
+    let last = read();
+    const frame = () => { const now = read(); if (now !== last) { log.push(['frame', Math.round(performance.now()), last, now].join(' ')); last = now; } if (log.length < 2000) requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+    viewport.addEventListener('scroll', () => log.push(['scroll', Math.round(performance.now()), read()].join(' ')));
+    new ResizeObserver((entries) => log.push(['resize', Math.round(performance.now()), ...entries.map((e) => e.target.tagName + ':' + Math.round(e.contentRect.height))].join(' '))).observe(viewport);
+  })()`);
   await page.eval(`document.querySelector(${JSON.stringify(fileList)}).scrollTop = ${midScroll}`);
   await until('header focused with tabbable rows rendered for the new offset', async () => (await page.eval<boolean>(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});

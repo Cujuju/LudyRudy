@@ -3,13 +3,17 @@ name: Application checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'diag/**']
 
 permissions:
   contents: read
 
 jobs:
   macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [1, 2, 3]
     runs-on: macos-26
     defaults:
       run:
@@ -40,10 +44,13 @@ jobs:
         run: |
           pnpm --dir ../solidjs-toolkit install --frozen-lockfile
           pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm rclone:fetch
-      - run: RCLONE_CONTRACT_REQUIRED=1 pnpm test:contract
-        timeout-minutes: 5
-      - run: env -u ELECTRON_RUN_AS_NODE pnpm smoke
+      - run: pnpm build
+      - name: Loop smoke until failure
+        run: |
+          for i in $(seq 1 8); do
+            echo "::group::smoke $i"
+            if ! env -u ELECTRON_RUN_AS_NODE node scripts/demo/main.mts --smoke > smoke.log 2>&1; then
+              echo "::endgroup::"; echo "SMOKE FAILED on iteration $i"; grep -v '^Error occurred\|^    at ' smoke.log | tail -40; exit 1
+            fi
+            echo "::endgroup::"; echo "smoke $i ok"
+          done
