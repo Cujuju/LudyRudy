@@ -249,8 +249,7 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
       return { list: list.map((entry) => ({ ...entry, Encrypted: posix.basename(encryptedPath(name, entry.Path, entry.IsDir, config)) })) };
     },
     '/operations/fsinfo': ({ fs }) => {
-      fsPath(fs);
-      return { Features: { CaseInsensitive: false } };
+      return { Name: fsPath(fs).name, Features: { CaseInsensitive: false } };
     },
     '/operations/stat': ({ fs, remote }) => {
       const { entries, key } = fsPath(fs, remote);

@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { remotePath } from '@shared/remotePath';
 import type { DirectoryRef, EntryRef, RemoteEntry } from '@shared/types';
-import { emptyIfPathMissing, remoteFs, type RcFile, type RemoteConfigIdentity } from './rcloneClient';
+import { emptyIfPathMissing, remoteFs, type RcFile, type RcloneClient, type RemoteConfigIdentity } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
 const VERIFIED_PROVIDERS = new Map([
@@ -13,6 +13,11 @@ const VERIFIED_PROVIDERS = new Map([
   }],
 ]);
 const FOLDER_CHANGED = 'This folder changed on the remote. Refresh and try again.';
+
+interface FolderPinning {
+  ids: Set<string>;
+  probe?: Promise<boolean>;
+}
 
 function entryName(name: string, platform: string | null): string {
   if (remotePath(name, false, platform) !== name || name.includes('/')) throw new Error('Invalid remote path.');
@@ -26,7 +31,15 @@ function matchingFolder(entries: RemoteEntry[], name: string): RemoteEntry | und
 }
 
 export function openDirectories(daemon: RcloneSupervisor) {
-  const issued = new WeakMap<RemoteConfigIdentity, Set<string>>();
+  const pinningByClient = new WeakMap<RcloneClient, WeakMap<RemoteConfigIdentity, FolderPinning>>();
+
+  function folderPinning(rc: RcloneClient, config: RemoteConfigIdentity): FolderPinning {
+    const byConfig = pinningByClient.get(rc) ?? new WeakMap<RemoteConfigIdentity, FolderPinning>();
+    pinningByClient.set(rc, byConfig);
+    const pinning = byConfig.get(config) ?? { ids: new Set<string>() };
+    byConfig.set(config, pinning);
+    return pinning;
+  }
 
   function directoryFs(dir: DirectoryRef) {
     const rc = daemon.forRemote(dir.remote);
@@ -37,9 +50,8 @@ export function openDirectories(daemon: RcloneSupervisor) {
     const config = remote && daemon.remoteConfigIdentity(dir.remote);
     const provider = remote && VERIFIED_PROVIDERS.get(remote.type);
     const overrides = config && provider?.canPin(config) ? provider.overrides : undefined;
-    const ids = config && overrides ? issued.get(config) ?? new Set<string>() : undefined;
-    if (config && ids) issued.set(config, ids);
-    const pinnedFs = dir.id && ids?.has(dir.id) ? { _name: dir.remote, root_folder_id: dir.id, ...overrides } : undefined;
+    const pinning = config && overrides ? folderPinning(rc, config) : undefined;
+    const pinnedFs = dir.id && pinning?.ids.has(dir.id) ? { _name: dir.remote, root_folder_id: dir.id, ...overrides } : undefined;
     const request: RcFile = { fs: pinnedFs ?? remoteFs(dir.remote), remote: pinnedFs ? '' : path };
     function requireCurrent(message = FOLDER_CHANGED): void {
       if (!daemon.isCurrentClient(rc) || daemon.current().daemon.state !== 'running'
@@ -47,7 +59,7 @@ export function openDirectories(daemon: RcloneSupervisor) {
         throw new Error(message);
       }
     }
-    return { rc, request, path, id: dir.id, pinned: !!pinnedFs, provider, ids, showEncrypted: remote?.isCrypt ?? false, requireCurrent };
+    return { rc, request, path, id: dir.id, pinned: !!pinnedFs, provider, pinning, showEncrypted: remote?.isCrypt ?? false, requireCurrent };
   }
 
   function entryFs({ parent, name }: EntryRef) {
@@ -63,10 +75,16 @@ export function openDirectories(daemon: RcloneSupervisor) {
   }
 
   async function browse(dir: DirectoryRef, location = directoryFs(dir), signal?: AbortSignal): Promise<RemoteEntry[]> {
-    const { rc, request, path, pinned, ids, showEncrypted, requireCurrent } = location;
+    const { rc, request, path, pinned, pinning, showEncrypted, requireCurrent } = location;
     const entries = await rc.listAt(request, showEncrypted, signal);
     requireCurrent();
-    if (ids) for (const entry of entries) if (entry.isDir && entry.id) ids.add(entry.id);
+    if (pinning && entries.some((entry) => entry.isDir && entry.id)) {
+      // rclone appends a hash to the name when daemon flags or environment override backend options.
+      pinning.probe ??= rc.call('operations/fsinfo', { fs: remoteFs(dir.remote) }).then(({ Name }) => Name === dir.remote, () => false);
+      const canIssue = await pinning.probe;
+      requireCurrent();
+      if (canIssue) for (const entry of entries) if (entry.isDir && entry.id) pinning.ids.add(entry.id);
+    }
     return pinned ? entries.map((entry) => ({ ...entry, path: posix.join(path, entry.path) })) : entries;
   }
 
