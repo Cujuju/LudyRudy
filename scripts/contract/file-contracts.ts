@@ -133,7 +133,8 @@ export function registerFileContracts(target: () => ContractTarget) {
 
   it('operations/fsinfo returns backend features through the move client', async () => {
     const { rc } = target();
-    const { Features } = await rc.call('operations/fsinfo', { fs: MEMORY_FS });
+    const { Name, Features } = await rc.call('operations/fsinfo', { fs: MEMORY_FS });
+    expect(Name).toBe(MEMORY_REMOTE);
     expect(Features).toMatchObject({ CaseInsensitive: false });
     await expect(rc.fsFeatures(MEMORY_REMOTE)).resolves.toEqual({ caseInsensitive: false });
   });

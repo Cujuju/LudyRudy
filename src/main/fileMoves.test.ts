@@ -19,7 +19,7 @@ const list = (...paths: string[]) => json({
 });
 const folder = (Path: string, ID?: string) => ({ Path, Name: Path.split('/').at(-1), ID, Size: -1, IsDir: true });
 const folders = (...entries: ReturnType<typeof folder>[]) => json({ list: entries });
-const features = (caseInsensitive = false) => json({ Features: { CaseInsensitive: caseInsensitive } });
+const features = (caseInsensitive = false) => json({ Name: REMOTE, Features: { CaseInsensitive: caseInsensitive } });
 const rcError = (error: string) => Response.json({ error }, { status: 500 });
 
 function setup(...responses: Response[]) {
@@ -65,13 +65,13 @@ it('rejects an occupied virtual prefix even when stat returns no item', async ()
 
 it('moves a Drive file to a name served by a stale directory cache entry', async () => {
   const root = { remote: REMOTE, path: '' };
-  const { directories, remote, moveFile, fetch } = setup(folders(folder(DESTINATION, 'renamed-id')), features(), stat());
+  const { directories, remote, moveFile, fetch } = setup(folders(folder(DESTINATION, 'renamed-id')), features(), features(), stat());
   remote.type = 'drive';
   await directories.browse(root);
   fetch.mockImplementationOnce(async (url) => new URL(String(url)).pathname === '/operations/movefile' ? json({}) : list('keep.txt'));
   fetch.mockResolvedValueOnce(list(DESTINATION));
   await expect(moveFile(FILE, DESTINATION)).resolves.toBeUndefined();
-  expect(fetch).toHaveBeenCalledTimes(5);
+  expect(fetch).toHaveBeenCalledTimes(6);
 });
 
 it('reports a folder created after preflight alongside the moved file', async () => {
@@ -94,14 +94,14 @@ it('moves between issued Drive folders and checks the deepest destination parent
   const archive = folder(DESTINATION, 'archive-id');
   const deep = folder('Deep', 'deep-id');
   const { directories, remote, moveFile, requests } = setup(
-    folders(from), features(), folders(archive), folders(deep), stat(), json({}), list('new.txt'),
+    folders(from), features(), features(), folders(archive), folders(deep), stat(), json({}), list('new.txt'),
   );
   remote.type = 'drive';
   await directories.browse(root);
   await expect(moveFile({ ...FILE, parent: { ...root, path: SOURCE, id: from.ID } }, 'Archive/Deep/new.txt')).resolves.toBeUndefined();
   const fs = (id: string | undefined) => ({ _name: REMOTE, root_folder_id: id, shared_with_me: 'false', starred_only: 'false' });
   const parentList = ['/operations/list', { fs: fs(deep.ID), remote: '', _config: { UseServerModTime: true } }];
-  expect(requests().slice(4)).toEqual([
+  expect(requests().slice(5)).toEqual([
     ['/operations/stat', { fs: fs(deep.ID), remote: 'new.txt' }],
     ['/operations/movefile', {
       srcFs: fs(from.ID), srcRemote: FILE.name, dstFs: fs(deep.ID), dstRemote: 'new.txt',
@@ -115,7 +115,7 @@ it('allows a server-side move from an issued Drive folder to the remote root', a
   const root = { remote: REMOTE, path: '' };
   const id = 'source-id';
   const { directories, remote, moveFile, requests } = setup(
-    folders(folder(SOURCE, id)), features(), stat(), json({}), list('new.txt'),
+    folders(folder(SOURCE, id)), features(), features(), stat(), json({}), list('new.txt'),
   );
   remote.type = 'drive';
   await directories.browse(root);
@@ -164,7 +164,7 @@ it.each([
   const source = ref('Docs/Source', 'selected');
   const parent = () => folders(folder(SOURCE, 'parent'));
   const { moveDirectory, remote, fetch, requests } = setup(
-    features(), json({}), parent(), folders(folder(source.name, source.id)), parent(), stat(),
+    features(), json({}), parent(), features(), folders(folder(source.name, source.id)), parent(), stat(),
   );
   remote.type = 'drive';
   fetch.mockImplementationOnce(async (_url, request) => JSON.parse(String(request?.body)).remote === 'Again'
@@ -177,7 +177,7 @@ it.each([
 it('reports the moved and remaining files after a late directory collision', async () => {
   const source = ref(SOURCE, 'selected');
   const { moveDirectory, remote, requests } = setup(
-    features(), json({}), folders(folder(SOURCE, source.id)), stat(), rcError('directory not found'),
+    features(), json({}), folders(folder(SOURCE, source.id)), features(), stat(), rcError('directory not found'),
     list('Docs/sub/first.txt', 'Docs/second.txt'),
     rcError('immutable file modified'), list('Docs/second.txt'), list('Archive/sub/first.txt', 'Archive/second.txt'),
   );
@@ -188,6 +188,7 @@ it('reports the moved and remaining files after a late directory collision', asy
   expect(requests().slice(1)).toEqual([
     ['/fscache/clear', {}],
     ['/operations/list', { fs: 'drive:', remote: '', _config: { UseServerModTime: true } }],
+    ['/operations/fsinfo', { fs: 'drive:' }],
     ['/operations/stat', { fs: 'drive:', remote: DESTINATION }],
     ['/operations/list', { fs: 'drive:', remote: DESTINATION, _config: { UseServerModTime: true } }],
     ['/operations/list', { fs: 'drive:', remote: SOURCE, opt: { recurse: true } }],
@@ -202,10 +203,14 @@ it.each([
   { children: [folder('nested', 'selected'), folder('nested', 'duplicate')], error: 'More than one folder named nested.' },
   { children: [], error: 'This folder changed on the remote.' },
 ])('refuses to move a Drive folder when verification returns $children', async ({ children, error }) => {
-  const { moveDirectory, remote, requests } = setup(features(), json({}), folders(folder(SOURCE, 'parent')), folders(...children));
+  const { moveDirectory, remote, requests } = setup(
+    features(), json({}), folders(folder(SOURCE, 'parent')), features(), folders(...children),
+  );
   remote.type = 'drive';
   await expect(moveDirectory(ref('Docs/nested', 'selected'), DESTINATION)).rejects.toThrow(error);
-  expect(requests().map(([method]) => method)).toEqual(['/operations/fsinfo', '/fscache/clear', '/operations/list', '/operations/list']);
+  expect(requests().map(([method]) => method)).toEqual([
+    '/operations/fsinfo', '/fscache/clear', '/operations/list', '/operations/fsinfo', '/operations/list',
+  ]);
 });
 
 it('moves on a non-Drive remote without clearing caches or listing outside the moved paths', async () => {
