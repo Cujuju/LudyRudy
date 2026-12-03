@@ -267,13 +267,12 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
       if (path.name === 'gdrive' && path.key === listingFailure?.file) listingFailure.deleted = true;
       return {};
     },
-    '/operations/purge': ({ fs, remote }) => {
+    '/operations/purge': ({ fs, remote, _async }) => runJob(_async === true, () => {
       const path = fsPath(fs, remote);
       for (const { Path, IsDir } of children(path.entries, path.key)) deleteEntry({ ...path, key: Path }, IsDir);
-      return {};
-    },
-    '/operations/copyfile': (input) => transfer(input),
-    '/operations/movefile': (input) => transfer(input, true),
+    }),
+    '/operations/copyfile': (input) => runJob(input._async === true, () => transfer(input)),
+    '/operations/movefile': (input) => runJob(input._async === true, () => transfer(input, true)),
     '/operations/about': ({ fs }) => {
       const filesystem = asString(fs);
       const remote = /^([^:]+):/.exec(filesystem)?.[1];

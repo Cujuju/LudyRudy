@@ -73,16 +73,10 @@ export function registerJobContracts(target: () => ContractTarget) {
     const { rc, seedFile } = target();
     await seedFile(MEMORY_REMOTE, `${SOURCE}/${KEPT}`);
     await seedFile(MEMORY_REMOTE, `${SOURCE}/${EXCLUDED}`);
-    const request = {
+    await rc.call('sync/move', {
       srcFs: remoteFs(MEMORY_REMOTE, SOURCE), dstFs: remoteFs(MEMORY_REMOTE, DESTINATION),
-      createEmptySrcDirs: true, deleteEmptySrcDirs: true, _async: true, _filter: { ExcludeRule: EXCLUDES },
-    };
-    const { jobid, executeId } = await rc.call('sync/move', request);
-    expect(jobid).toEqual(expect.any(Number));
-    expect(executeId).toEqual(expect.stringMatching(/\S/));
-    if (typeof jobid !== 'number') throw new Error('sync/move did not return a job ID.');
-    await expect.poll(() => rc.call('job/status', { jobid }), { timeout: JOB_TIMEOUT_MS })
-      .toMatchObject({ executeId, finished: true, success: true, error: '' });
+      createEmptySrcDirs: true, deleteEmptySrcDirs: true, _filter: { ExcludeRule: EXCLUDES },
+    });
     expect((await rc.list(MEMORY_REMOTE, DESTINATION)).map(({ name }) => name)).toEqual([KEPT]);
     await expect(rc.stat(MEMORY_REMOTE, `${SOURCE}/${KEPT}`)).resolves.toBeNull();
     await expect(rc.stat(MEMORY_REMOTE, `${SOURCE}/${EXCLUDED}`)).resolves.toMatchObject({ name: EXCLUDED });

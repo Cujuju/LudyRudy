@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NO_CLOBBER, RcloneClient } from './rcloneClient';
+import { NO_CLOBBER, RcloneClient, RcloneUnavailableError } from './rcloneClient';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const IDLE_STATS = {
   bytes: 0, totalBytes: 0, speed: 0, eta: null, transfers: 0, totalTransfers: 0, checks: 0, errors: 0,
 };
+const JOB_SUBMITTED = { jobid: 12, executeId: 'daemon' };
+const JOB_SUCCEEDED = { executeId: JOB_SUBMITTED.executeId, finished: true, success: true };
 
 describe('RcloneClient', () => {
   it('posts JSON with Basic auth and preserves the endpoint prefix', async () => {
@@ -68,7 +73,7 @@ describe('RcloneClient', () => {
     await expect(listing).rejects.toThrow('rclone operations/list was cancelled.');
   });
 
-  it('uses distinct timeouts for local RPCs, remote cloud operations, mounts, and file mutations', async () => {
+  it('uses the local RPC timeout for each file mutation exchange', async () => {
     const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json({ version: 'v1.76.0' }))
@@ -76,7 +81,8 @@ describe('RcloneClient', () => {
       .mockResolvedValueOnce(Response.json({ list: [] }))
       .mockResolvedValueOnce(Response.json({}))
       .mockResolvedValueOnce(Response.json({ mountPoint: '/mnt/gdrive' }))
-      .mockResolvedValueOnce(Response.json({})));
+      .mockResolvedValueOnce(Response.json(JOB_SUBMITTED))
+      .mockResolvedValueOnce(Response.json(JOB_SUCCEEDED)));
     const client = new RcloneClient('http://localhost:5572');
     try {
       await client.call('core/version');
@@ -85,10 +91,96 @@ describe('RcloneClient', () => {
       await client.call('operations/about', { fs: 'gdrive:' });
       await client.call('mount/mount', { fs: 'gdrive:', mountPoint: '/mnt/gdrive' });
       await client.call('operations/copyfile', { srcFs: 'gdrive:', srcRemote: 'a', dstFs: 'gdrive:', dstRemote: 'b' });
-      expect(timeoutSpy.mock.calls.map(([ms]) => ms)).toEqual([5_000, 30_000, 30_000, 30_000, 60_000, 1_800_000]);
+      expect(timeoutSpy.mock.calls.map(([ms]) => ms)).toEqual([5_000, 30_000, 30_000, 30_000, 60_000, 5_000, 5_000]);
     } finally {
       timeoutSpy.mockRestore();
     }
+  });
+});
+
+describe('file mutation jobs', () => {
+  const client = new RcloneClient('http://localhost:5572');
+  const purge = { fs: 'drive:', remote: 'folder' };
+
+  it('waits for a single purge job across a transient status failure', async () => {
+    vi.useFakeTimers();
+    let resolve!: (response: Response) => void;
+    const completion = new Promise<Response>((done) => { resolve = done; });
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(JOB_SUBMITTED))
+      .mockResolvedValueOnce(Response.json({ ...JOB_SUCCEEDED, finished: false, success: false }))
+      .mockRejectedValueOnce(new TypeError('connection closed'))
+      .mockReturnValueOnce(completion);
+    vi.stubGlobal('fetch', fetch);
+    const settled = vi.fn();
+    const result = client.call('operations/purge', purge);
+    void result.then(settled, settled);
+    const requests = () => fetch.mock.calls.map(([url, request]) => [new URL(String(url)).pathname, JSON.parse(String(request?.body))]);
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(settled).not.toHaveBeenCalled();
+    resolve(Response.json({ ...JOB_SUCCEEDED, output: { purged: true } }));
+    await expect(result).resolves.toEqual({ purged: true });
+    expect(requests()).toEqual([
+      ['/operations/purge', { ...purge, _async: true }],
+      ...Array.from({ length: 3 }, () => ['/job/status', { jobid: JOB_SUBMITTED.jobid }]),
+    ]);
+  });
+
+  it('retries a gateway failure while polling the same job', async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(JOB_SUBMITTED))
+      .mockResolvedValueOnce(new Response(null, { status: 502 }))
+      .mockResolvedValueOnce(Response.json(JOB_SUCCEEDED));
+    vi.stubGlobal('fetch', fetch);
+    const result = client.call('operations/purge', purge);
+
+    await Promise.all([expect(result).resolves.toEqual({}), vi.runAllTimersAsync()]);
+    expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      '/operations/purge', '/job/status', '/job/status',
+    ]);
+  });
+
+  it('reports an unknown outcome after a 503 on submission', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(client.call('operations/purge', purge)).rejects.toBeInstanceOf(RcloneUnavailableError);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('reports an unknown outcome after the status outage grace period', async () => {
+    vi.useFakeTimers();
+    const graceMs = 30_000;
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(JOB_SUBMITTED))
+      .mockRejectedValue(new TypeError('connection closed'));
+    vi.stubGlobal('fetch', fetch);
+    const settled = vi.fn();
+    void client.call('operations/purge', purge).then(settled, settled);
+
+    await vi.advanceTimersByTimeAsync(graceMs - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      message: 'Could not confirm whether rclone operations/purge completed. The job result is unavailable.',
+    }));
+    expect(settled.mock.calls[0]?.[0]).toBeInstanceOf(RcloneUnavailableError);
+    expect(fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/operations/purge')).toHaveLength(1);
+  });
+
+  it('reports an unknown outcome when the job ID belongs to another daemon session', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(JOB_SUBMITTED))
+      .mockResolvedValueOnce(Response.json({ ...JOB_SUCCEEDED, id: JOB_SUBMITTED.jobid, executeId: 'replacement' })));
+    await expect(client.call('operations/purge', purge)).rejects.toBeInstanceOf(RcloneUnavailableError);
   });
 });
 
@@ -111,7 +203,8 @@ describe('expanded RC transport', () => {
       .mockImplementation(async () => Response.json({}))
       .mockResolvedValueOnce(Response.json({}))
       .mockResolvedValueOnce(Response.json({ mountPoint: '/mnt/vault' }))
-      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json(JOB_SUBMITTED))
+      .mockResolvedValueOnce(Response.json(JOB_SUCCEEDED))
       .mockResolvedValueOnce(Response.json({ jobid: 12 }))
       .mockResolvedValueOnce(Response.json({}))
       .mockResolvedValueOnce(Response.json({}))
@@ -132,7 +225,8 @@ describe('expanded RC transport', () => {
     expect(fetch.mock.calls.map(([url, request]) => [new URL(String(url)).pathname, JSON.parse(String(request?.body))])).toEqual([
       ['/config/update', { name: 'vault', parameters: { directory_name_encryption: true }, opt: { obscure: true } }],
       ['/mount/mount', { fs: 'vault:', mountPoint: '/mnt/vault', mountType: 'mount', vfsOpt: { CacheMode: 'writes', ReadOnly: false } }],
-      ['/operations/copyfile', { srcFs: 'vault:', srcRemote: 'a', dstFs: 'drive:', dstRemote: 'b' }],
+      ['/operations/copyfile', { srcFs: 'vault:', srcRemote: 'a', dstFs: 'drive:', dstRemote: 'b', _async: true }],
+      ['/job/status', { jobid: JOB_SUBMITTED.jobid }],
       ['/sync/sync', { srcFs: 'vault:', dstFs: 'drive:', _async: true, _config: { DryRun: true }, _filter: { ExcludeRule: ['*.tmp'] } }],
       ['/job/stop', { jobid: 12 }],
       ['/core/quit', {}],
@@ -270,8 +364,12 @@ describe('RC failure diagnostics', () => {
   });
 
   it('preserves no-clobber diagnostics for known collisions only', async () => {
+    const failure = { ...JOB_SUCCEEDED, success: false, error: 'immutable file modified' };
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
-      .mockImplementation(async () => Response.json({ error: 'immutable file modified' }, { status: 500 })));
+      .mockResolvedValueOnce(Response.json(JOB_SUBMITTED))
+      .mockResolvedValueOnce(Response.json(failure))
+      .mockResolvedValueOnce(Response.json(JOB_SUBMITTED))
+      .mockResolvedValueOnce(Response.json(failure)));
     const move = { srcFs: 'drive:', srcRemote: 'file', dstFs: 'drive:', dstRemote: 'other' };
     await expect(client.call('operations/movefile', { ...move, _config: NO_CLOBBER })).rejects.toMatchObject({
       status: 500, message: 'The destination already exists.',

@@ -52,7 +52,15 @@ export async function rcFailureDiagnostic(method: string, response: Response, no
     return 'Check the rclone RC credentials and permissions.';
   }
   // Error JSON can echo request parameters. Only fixed messages leave this module.
-  const error = await readRcError(response);
+  return rcDiagnostic(method, status, await readRcError(response), noClobber);
+}
+
+export function rcJobFailure(method: string, error: string | undefined, noClobber: boolean) {
+  const status = error === 'object not found' || error === 'directory not found' ? 404 : 500;
+  return { status, diagnostic: rcDiagnostic(method, status, error, noClobber) };
+}
+
+function rcDiagnostic(method: string, status: number, error: string | undefined, noClobber: boolean): string | undefined {
   if (status === 500 && noClobber && (
     error === 'immutable file modified' || error === 'is a directory not a file' || error === 'is a file not a directory'
   )) return 'The destination already exists.';

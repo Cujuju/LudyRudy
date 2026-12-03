@@ -3,7 +3,7 @@ import { parentRemotePath, remotePath } from '@shared/remotePath';
 import type { EntryRef, RemoteEntry } from '@shared/types';
 import type { openDirectories } from './directories';
 import {
-  emptyIfPathMissing, NO_CLOBBER, NO_CLOBBER_ACROSS_CONFIGS, RcloneHttpError, RcloneUnavailableError, remoteFs, type RcloneClient,
+  emptyIfPathMissing, NO_CLOBBER, NO_CLOBBER_ACROSS_CONFIGS, RcloneUnavailableError, remoteFs, type RcloneClient,
 } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
@@ -12,7 +12,6 @@ const CHECK_FOLDERS = 'Check both folders before retrying.';
 const FILE_UNCONFIRMED = 'Could not confirm whether the move completed. Check both paths before retrying.';
 const FOLDER_UNCONFIRMED = `Could not confirm whether the folder move completed. ${CHECK_FOLDERS}`;
 const PROGRESS_UNCONFIRMED = `Some files may have moved. ${CHECK_FOLDERS}`;
-const GATEWAY_UNCONFIRMED_STATUSES = new Set([502, 504]);
 
 type Directories = ReturnType<typeof openDirectories>;
 type Recheck = () => Promise<unknown>;
@@ -45,9 +44,7 @@ function rejectAlias(from: string, to: string, caseInsensitive: boolean): void {
 }
 
 function moveOutcomeUnknown(error: unknown): boolean {
-  return error instanceof RcloneUnavailableError
-    || (error instanceof RcloneHttpError && GATEWAY_UNCONFIRMED_STATUSES.has(error.status))
-    || (error instanceof Error && error.message.endsWith(' timed out.'));
+  return error instanceof RcloneUnavailableError;
 }
 
 async function moveFile(

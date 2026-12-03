@@ -8,6 +8,9 @@ import type { RcloneSupervisor } from './rcloneSupervisor';
 
 const dialog = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn(), showMessageBox: vi.fn() }));
 const docs = { remote: 'drive', path: 'docs' };
+const executeId = 'daemon';
+const jobSubmitted = (jobid: number) => Response.json({ jobid, executeId });
+const jobStatus = (error = '') => Response.json({ executeId, finished: true, success: !error, error });
 vi.mock('electron', () => ({ dialog, shell: {} }));
 vi.mock('./paths', () => ({}));
 vi.mock('./window', () => ({ mainWindow: () => undefined }));
@@ -61,11 +64,11 @@ it.skipIf(process.platform === 'win32')('downloads a literal POSIX filename and 
   const name = 'part\\name\r\n.txt';
   const savePath = resolve(name);
   dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: savePath });
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({}));
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(jobSubmitted(1)).mockResolvedValueOnce(jobStatus());
   vi.stubGlobal('fetch', fetch);
   await expect(managedFiles().downloadFile({ parent: docs, name }, name)).resolves.toBe(true);
   expect(dialog.showSaveDialog).toHaveBeenCalledWith({ defaultPath: name });
-  expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body))).toMatchObject({ srcRemote: `docs/${name}`, dstRemote: name });
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({ srcRemote: `docs/${name}`, dstRemote: name });
 });
 
 it('reports completed and skipped uploads after a destination appears during the batch', async () => {
@@ -75,8 +78,10 @@ it('reports completed and skipped uploads after a destination appears during the
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ Features: { CaseInsensitive: false } }))
     .mockResolvedValueOnce(Response.json({ list: [] }))
-    .mockResolvedValueOnce(Response.json({}))
-    .mockResolvedValueOnce(Response.json({ error: 'immutable file modified' }, { status: 500 }));
+    .mockResolvedValueOnce(jobSubmitted(1))
+    .mockResolvedValueOnce(jobStatus())
+    .mockResolvedValueOnce(jobSubmitted(2))
+    .mockResolvedValueOnce(jobStatus('immutable file modified'));
   vi.stubGlobal('fetch', fetch);
   await expect(managedFiles().uploadFiles(docs)).resolves.toEqual({
     uploaded: ['first.txt'],
@@ -89,12 +94,14 @@ it('reports completed and skipped uploads after a destination appears during the
     ['/operations/list', { fs: 'drive:', remote: 'docs', _config: { UseServerModTime: true } }],
     ['/operations/copyfile', {
       srcFs: dirname(first), srcRemote: basename(first), dstFs: 'drive:', dstRemote: 'docs/first.txt',
-      _config: NO_CLOBBER,
+      _config: NO_CLOBBER, _async: true,
     }],
+    ['/job/status', { jobid: 1 }],
     ['/operations/copyfile', {
       srcFs: dirname(second), srcRemote: basename(second), dstFs: 'drive:', dstRemote: 'docs/second.txt',
-      _config: NO_CLOBBER,
+      _config: NO_CLOBBER, _async: true,
     }],
+    ['/job/status', { jobid: 2 }],
   ]);
 });
 
@@ -112,7 +119,8 @@ it.each([
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ Features: { CaseInsensitive: false } }))
     .mockResolvedValueOnce(Response.json({ list: names.map((Name) => ({ Path: Name, Name, Size: 12, IsDir: isDir })) }))
-    .mockResolvedValueOnce(Response.json({}));
+    .mockResolvedValueOnce(jobSubmitted(1))
+    .mockResolvedValueOnce(jobStatus());
   vi.stubGlobal('fetch', fetch);
   await expect(managedFiles().uploadFiles(docs)).resolves.toEqual({ uploaded });
   expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -129,14 +137,17 @@ it('keeps both repeated basenames without offering Replace', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ Features: { CaseInsensitive: false } }))
     .mockResolvedValueOnce(Response.json({ list: [] }))
-    .mockResolvedValueOnce(Response.json({}))
-    .mockResolvedValueOnce(Response.json({}));
+    .mockResolvedValueOnce(jobSubmitted(1))
+    .mockResolvedValueOnce(jobStatus())
+    .mockResolvedValueOnce(jobSubmitted(2))
+    .mockResolvedValueOnce(jobStatus());
   vi.stubGlobal('fetch', fetch);
   const uploaded = ['same.txt', 'same (1).txt'];
   await expect(managedFiles().uploadFiles(docs)).resolves.toEqual({ uploaded });
   expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     buttons: ['Keep both', 'Cancel'], defaultId: 0, cancelId: 1, detail: 'same.txt',
   }));
-  expect(fetch.mock.calls.slice(2).map(([, request]) => JSON.parse(String(request?.body)))).toEqual(uploaded.map((name) =>
+  const copies = fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/operations/copyfile');
+  expect(copies.map(([, request]) => JSON.parse(String(request?.body)))).toEqual(uploaded.map((name) =>
     expect.objectContaining({ srcRemote: 'same.txt', dstRemote: `docs/${name}`, _config: NO_CLOBBER })));
 });
