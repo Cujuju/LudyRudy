@@ -22,6 +22,10 @@ const folder = (Path: string, ID?: string) => ({ Path, Name: Path.split('/').at(
 const folders = (...entries: ReturnType<typeof folder>[]) => json({ list: entries });
 const features = (caseInsensitive = false) => json({ Name: REMOTE, Features: { CaseInsensitive: caseInsensitive } });
 const rcError = (error: string) => Response.json({ error }, { status: 500 });
+const jobSubmitted = { jobid: 1, executeId: 'daemon' };
+const jobStatus = (error = '') => json({ executeId: jobSubmitted.executeId, finished: true, success: !error, error });
+const moveJob = (error?: string) => [json(jobSubmitted), jobStatus(error)];
+const statusRequest = ['/job/status', { jobid: jobSubmitted.jobid }];
 
 function setup(...responses: Response[]) {
   const rc = new RcloneClient('http://localhost:5572');
@@ -64,13 +68,14 @@ it('refuses to move the second of two Drive files with the same name', async () 
 });
 
 it('rejects a file created after preflight at the mutation boundary', async () => {
-  const { moveFile, requests } = setup(features(), stat(), list(), rcError('immutable file modified'));
+  const { moveFile, requests } = setup(features(), stat(), list(), ...moveJob('immutable file modified'));
   await expect(moveFile(FILE, 'new.txt')).rejects.toThrow('The destination already exists.');
   expect(requests()).toEqual([
     ['/operations/fsinfo', { fs: 'drive:' }],
     ['/operations/stat', { fs: 'drive:', remote: 'new.txt' }],
     ['/operations/list', { fs: 'drive:', remote: 'new.txt', _config: { UseServerModTime: true } }],
-    ['/operations/movefile', { srcFs: 'drive:', srcRemote: 'old.txt', dstFs: 'drive:', dstRemote: 'new.txt', _config: NO_CLOBBER }],
+    ['/operations/movefile', { srcFs: 'drive:', srcRemote: 'old.txt', dstFs: 'drive:', dstRemote: 'new.txt', _config: NO_CLOBBER, _async: true }],
+    statusRequest,
   ]);
 });
 
@@ -87,21 +92,21 @@ it('moves a Drive file to a name served by a stale directory cache entry', async
   );
   remote.type = 'drive';
   await directories.browse(root);
-  fetch.mockImplementationOnce(async (url) => new URL(String(url)).pathname === '/operations/movefile' ? json({}) : list('keep.txt'));
-  fetch.mockResolvedValueOnce(list(DESTINATION));
+  fetch.mockImplementationOnce(async (url) => new URL(String(url)).pathname === '/operations/movefile' ? json(jobSubmitted) : list('keep.txt'));
+  fetch.mockResolvedValueOnce(jobStatus()).mockResolvedValueOnce(list(DESTINATION));
   await expect(moveFile(DRIVE_FILE, DESTINATION)).resolves.toBeUndefined();
-  expect(fetch).toHaveBeenCalledTimes(7);
+  expect(fetch).toHaveBeenCalledTimes(8);
 });
 
 it('reports a folder created after preflight alongside the moved file', async () => {
-  const { moveFile } = setup(features(), stat(), list(), json({}), folders(folder(DESTINATION)));
+  const { moveFile } = setup(features(), stat(), list(), ...moveJob(), folders(folder(DESTINATION)));
   await expect(moveFile(FILE, DESTINATION))
     .rejects.toThrow('The destination already existed as a folder; both the moved file and folder now exist at the destination. Check both paths.');
 });
 
 it('confirms a file move by listing the parent instead of the file', async () => {
   const destination = 'Archive/new.txt';
-  const { moveFile, fetch } = setup(features(), stat(), list(), json({}));
+  const { moveFile, fetch } = setup(features(), stat(), list(), ...moveJob());
   fetch.mockImplementationOnce(async (_url, request) => JSON.parse(String(request?.body)).remote === DESTINATION
     ? list(destination) : rcError('error in ListJSON: readdir new.txt: The system cannot find the path specified.'));
   await expect(moveFile(FILE, destination)).resolves.toBeUndefined();
@@ -113,7 +118,7 @@ it('moves between issued Drive folders and checks the deepest destination parent
   const archive = folder(DESTINATION, 'archive-id');
   const deep = folder('Deep', 'deep-id');
   const { directories, remote, moveFile, requests } = setup(
-    folders(from), features(), features(), folders(archive), folders(deep), stat(), driveFileListing(), json({}), list('new.txt'),
+    folders(from), features(), features(), folders(archive), folders(deep), stat(), driveFileListing(), ...moveJob(), list('new.txt'),
   );
   remote.type = 'drive';
   await directories.browse(root);
@@ -125,8 +130,9 @@ it('moves between issued Drive folders and checks the deepest destination parent
     ['/operations/list', { fs: fs(from.ID), remote: '', _config: { UseServerModTime: true } }],
     ['/operations/movefile', {
       srcFs: fs(from.ID), srcRemote: FILE.name, dstFs: fs(deep.ID), dstRemote: 'new.txt',
-      _config: { ...NO_CLOBBER, ServerSideAcrossConfigs: true },
+      _config: { ...NO_CLOBBER, ServerSideAcrossConfigs: true }, _async: true,
     }],
+    statusRequest,
     parentList,
   ]);
 });
@@ -135,7 +141,7 @@ it('allows a server-side move from an issued Drive folder to the remote root', a
   const root = { remote: REMOTE, path: '' };
   const id = 'source-id';
   const { directories, remote, moveFile, requests } = setup(
-    folders(folder(SOURCE, id)), features(), features(), stat(), driveFileListing(), json({}), list('new.txt'),
+    folders(folder(SOURCE, id)), features(), features(), stat(), driveFileListing(), ...moveJob(), list('new.txt'),
   );
   remote.type = 'drive';
   await directories.browse(root);
@@ -143,12 +149,12 @@ it('allows a server-side move from an issued Drive folder to the remote root', a
   expect(requests()).toContainEqual(['/operations/movefile', {
     srcFs: { _name: REMOTE, root_folder_id: id, shared_with_me: 'false', starred_only: 'false' },
     srcRemote: FILE.name, dstFs: 'drive:', dstRemote: 'new.txt',
-    _config: { ...NO_CLOBBER, ServerSideAcrossConfigs: true },
+    _config: { ...NO_CLOBBER, ServerSideAcrossConfigs: true }, _async: true,
   }]);
 });
 
 it('reports an unconfirmed file move if postflight is unavailable', async () => {
-  const { moveFile, fetch } = setup(features(), stat(), list(), json({}));
+  const { moveFile, fetch } = setup(features(), stat(), list(), ...moveJob());
   fetch.mockRejectedValueOnce(new TypeError('closed'));
   await expect(moveFile(FILE, DESTINATION))
     .rejects.toThrow('Could not confirm whether the move completed. Check both paths before retrying.');
@@ -189,7 +195,7 @@ it.each([
   remote.type = 'drive';
   fetch.mockImplementationOnce(async (_url, request) => JSON.parse(String(request?.body)).remote === 'Again'
     ? list(...contents) : list('Docs/Source/report.txt'));
-  fetch.mockResolvedValueOnce(json({})).mockResolvedValueOnce(list('Docs/Again/report.txt')).mockResolvedValueOnce(stat());
+  for (const response of [...moveJob(), list('Docs/Again/report.txt'), stat()]) fetch.mockResolvedValueOnce(response);
   await expect(moveDirectory(source, 'Docs/Again')).rejects.toThrow('The destination already exists.');
   expect(requests().map(([method]) => method)).not.toContain('/sync/move');
 });
@@ -199,7 +205,7 @@ it('reports the moved and remaining files after a late directory collision', asy
   const { moveDirectory, remote, requests } = setup(
     features(), json({}), folders(folder(SOURCE, source.id)), features(), stat(), rcError('directory not found'),
     list('Docs/sub/first.txt', 'Docs/second.txt'),
-    rcError('immutable file modified'), list('Docs/second.txt'), list('Archive/sub/first.txt', 'Archive/second.txt'),
+    ...moveJob('immutable file modified'), list('Docs/second.txt'), list('Archive/sub/first.txt', 'Archive/second.txt'),
   );
   remote.type = 'drive';
   await expect(moveDirectory(source, DESTINATION)).rejects.toThrow(
@@ -212,7 +218,8 @@ it('reports the moved and remaining files after a late directory collision', asy
     ['/operations/stat', { fs: 'drive:', remote: DESTINATION }],
     ['/operations/list', { fs: 'drive:', remote: DESTINATION, _config: { UseServerModTime: true } }],
     ['/operations/list', { fs: 'drive:', remote: SOURCE, opt: { recurse: true } }],
-    ['/sync/move', { srcFs: 'drive:Docs', dstFs: 'drive:Archive', createEmptySrcDirs: true, deleteEmptySrcDirs: true, _config: NO_CLOBBER }],
+    ['/sync/move', { srcFs: 'drive:Docs', dstFs: 'drive:Archive', createEmptySrcDirs: true, deleteEmptySrcDirs: true, _config: NO_CLOBBER, _async: true }],
+    statusRequest,
     ['/operations/list', { fs: 'drive:', remote: SOURCE, opt: { recurse: true } }],
     ['/operations/list', { fs: 'drive:', remote: DESTINATION, opt: { recurse: true } }],
   ]);
@@ -237,6 +244,8 @@ it('moves on a non-Drive remote without clearing caches or listing outside the m
   const { moveDirectory, moveFile, fetch, requests } = setup();
   fetch.mockImplementation(async (url) => {
     const method = new URL(String(url)).pathname;
+    if (method === '/sync/move' || method === '/operations/movefile') return json(jobSubmitted);
+    if (method === '/job/status') return jobStatus();
     return method === '/operations/fsinfo' ? features() : method === '/operations/stat' ? stat() : json({ list: [] });
   });
   await moveDirectory(ref('bucket/data/old'), 'bucket/data/new');
@@ -249,7 +258,7 @@ it('moves on a non-Drive remote without clearing caches or listing outside the m
 
 it('reports zero progress when a late file blocks the destination root', async () => {
   const { moveDirectory } = setup(
-    ...folderPreflight(), list('Docs/note.txt'), rcError('is a file not a directory'), list('Docs/note.txt'), list(),
+    ...folderPreflight(), list('Docs/note.txt'), ...moveJob('is a file not a directory'), list('Docs/note.txt'), list(),
   );
   await expect(moveDirectory(FOLDER, DESTINATION))
     .rejects.toThrow('The destination already exists. No files were moved.');
@@ -260,21 +269,21 @@ it.each([
   { Path: 'Docs/nested/deep/note.txt', Name: 'note.txt', Size: 1, IsDir: false },
 ])('reports a file blocking the source directory for $Path', async (entry) => {
   const source = () => json({ list: [entry] });
-  const { moveDirectory } = setup(...folderPreflight(), source(), rcError('failed to move'), source(), list('Archive/nested'));
+  const { moveDirectory } = setup(...folderPreflight(), source(), ...moveJob('failed to move'), source(), list('Archive/nested'));
   await expect(moveDirectory(FOLDER, DESTINATION))
     .rejects.toThrow('The destination contains paths that are still present in the source folder. No files were moved.');
 });
 
 it.each(['remaining source', 'extra destination entry'])('reports the conflict when postflight finds a %s', async (evidence) => {
   const postflight = evidence === 'remaining source' ? [list('Archive/note.txt'), stat(SOURCE)] : [list('Archive/note.txt', 'Archive/keep.txt')];
-  const { moveDirectory } = setup(...folderPreflight(), list('Docs/note.txt'), json({}), ...postflight);
+  const { moveDirectory } = setup(...folderPreflight(), list('Docs/note.txt'), ...moveJob(), ...postflight);
   await expect(moveDirectory(FOLDER, DESTINATION)).rejects.toThrow(evidence === 'remaining source'
     ? 'The folder moved, but the source folder still exists. Check both folders.'
     : 'The destination contains entries that were not in the source folder when the move started. Check both folders.');
 });
 
 it('accepts a destination snapshot with equivalent casing on a case-insensitive backend', async () => {
-  const { moveDirectory } = setup(...folderPreflight(true), list('DOCS/Note.txt'), json({}), list('archive/note.txt'), stat());
+  const { moveDirectory } = setup(...folderPreflight(true), list('DOCS/Note.txt'), ...moveJob(), list('archive/note.txt'), stat());
   await expect(moveDirectory(FOLDER, DESTINATION)).resolves.toBeUndefined();
 });
 

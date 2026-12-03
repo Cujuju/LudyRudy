@@ -3,7 +3,7 @@ import type { DemoRcMethods } from './demoRcData.mts';
 const JOB_DURATION_MS = 500;
 
 export function createDemoJobs(executeId: string) {
-  const jobs = new Map<number, { stopped: boolean; started: number; work: () => void; success?: boolean }>();
+  const jobs = new Map<number, { stopped: boolean; started: number; work: () => void; success?: boolean; error?: string }>();
   let nextJob = 0;
 
   function run(queued: boolean, work: () => void) {
@@ -21,11 +21,12 @@ export function createDemoJobs(executeId: string) {
       try {
         if (!job.stopped) job.work();
         job.success = !job.stopped;
-      } catch {
+      } catch (error) {
         job.success = false;
+        job.error = error instanceof Error ? error.message : 'Demo job failed.';
       }
     }
-    const error = job.stopped ? 'job stopped' : job.success === false ? 'Demo job failed.' : '';
+    const error = job.stopped ? 'job stopped' : job.error ?? '';
     return { id, executeId, finished: job.success !== undefined, success: job.success ?? false, error };
   }
 

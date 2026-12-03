@@ -60,6 +60,11 @@ const provider = shape({
 const quota = optional(nullable(number));
 const jobStarted = shape({ jobid: id, executeId: optional(nonEmptyString) });
 
+export function decodeJobSubmission(value: unknown) {
+  if (!jobStarted(value) || !value.executeId) throw new Error('rclone returned an invalid job submission.');
+  return { jobid: value.jobid, executeId: value.executeId };
+}
+
 const responses = {
   'rc/noop': isRecord,
   'core/version': shape({ version: nonEmptyString, os: optional(string) }),
@@ -107,7 +112,9 @@ const responses = {
   'sync/copy': jobStarted,
   'sync/sync': jobStarted,
   'job/list': shape({ jobids: arrayOf(id), executeId: optional(nonEmptyString) }),
-  'job/status': shape({ executeId: optional(nonEmptyString), finished: boolean, success: boolean, error: optional(string) }),
+  'job/status': shape({
+    executeId: optional(nonEmptyString), finished: boolean, success: boolean, error: optional(string), output: optional(nullable(isRecord)),
+  }),
   'job/stop': isRecord,
 };
 

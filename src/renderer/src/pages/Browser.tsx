@@ -210,11 +210,23 @@ function BrowserSession(props: PageProps) {
     const exactIndex = filtered().findIndex(({ entry: row }) => row === entry);
     const index = exactIndex >= 0 ? exactIndex : filtered().findIndex(({ entry: row }) => matchesDeleted(row));
     const ref = entryRef(entry);
-    await (isDir ? window.api.purge(scope!, ref) : window.api.deleteFile(scope!, ref));
+    const invalidate = () => {
+      if (entry.isDir) cache.invalidatePrefix(name, target);
+      cache.invalidateDirectory(name, parentRemotePath(target));
+      cache.invalidateQuota(name);
+    };
+    try {
+      await (isDir ? window.api.purge(scope!, ref) : window.api.deleteFile(scope!, ref));
+    } catch (error) {
+      // A failed or unconfirmed folder delete can leave part of the folder removed.
+      if (sameSession()) {
+        invalidate();
+        if (!disposed && key() === directory.key) await refresh(false);
+      }
+      throw error;
+    }
     if (!sameSession()) return;
-    if (entry.isDir) cache.invalidatePrefix(name, target);
-    cache.invalidateDirectory(name, parentRemotePath(target));
-    cache.invalidateQuota(name);
+    invalidate();
     if (!disposed && key() === directory.key) {
       listing.updatePreview(directory, (items) => {
         const exact = items.indexOf(entry);

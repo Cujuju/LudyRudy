@@ -69,7 +69,10 @@ export interface RcRequests {
   'operations/purge': RcFile;
   'operations/copyfile': Omit<RcCopyFile, '_config'> & { _config?: typeof NO_CLOBBER | typeof REPLACE_EXISTING };
   'operations/movefile': Omit<RcCopyFile, '_config'> & { _config?: typeof NO_CLOBBER | typeof NO_CLOBBER_ACROSS_CONFIGS };
-  'sync/move': { srcFs: string; dstFs: string; createEmptySrcDirs: boolean; deleteEmptySrcDirs: boolean; _config?: typeof NO_CLOBBER };
+  'sync/move': {
+    srcFs: string; dstFs: string; createEmptySrcDirs: boolean; deleteEmptySrcDirs: boolean;
+    _config?: typeof NO_CLOBBER; _filter?: { ExcludeRule: string[] };
+  };
   'sync/copy': RcSync;
   'sync/sync': RcSync;
   'job/list': NoParams;

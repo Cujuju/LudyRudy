@@ -3,8 +3,8 @@ import { isIP } from 'node:net';
 import type { ActiveMount, CompletedTransfer, RemoteEntry, RemoteQuota, RemoteSummary, TransferStats } from '@shared/types';
 import { remotePath } from '@shared/remotePath';
 import { daemonPath, isDaemonAbsolute, isWindowsDrivePath } from './daemonPaths';
-import { fileSystemDiagnostic, rcFailureDiagnostic } from './rcloneErrors';
-import { decodeRcResponse, type RcItem, type RcResponse } from './rcloneResponses';
+import { fileSystemDiagnostic, rcFailureDiagnostic, rcJobFailure } from './rcloneErrors';
+import { decodeJobSubmission, decodeRcResponse, type RcItem, type RcResponse } from './rcloneResponses';
 import { NO_CLOBBER, NO_CLOBBER_ACROSS_CONFIGS, type RcFile, type RcRequests } from './rcloneRequests';
 
 export { NO_CLOBBER, NO_CLOBBER_ACROSS_CONFIGS, REPLACE_EXISTING, type RcCopyFile, type RcFile, type RcFs, type RcListRequest, type RcMountOptions } from './rcloneRequests';
@@ -18,8 +18,11 @@ const REMOTE_OPERATION_TIMEOUT_MS = 30_000;
 const REMOTE_OPERATIONS = new Set<keyof RcRequests>([
   'operations/stat', 'operations/list', 'operations/fsinfo', 'operations/about', 'operations/mkdir', 'operations/deletefile', 'vfs/refresh',
 ]);
-const FILE_MUTATION_TIMEOUT_MS = 30 * 60_000;
 const FILE_MUTATIONS = new Set<keyof RcRequests>(['sync/move', 'operations/copyfile', 'operations/movefile', 'operations/purge']);
+const FILE_MUTATION_POLL_INTERVAL_MS = 250;
+// The grace period covers brief RC outages. The executeId check detects a daemon restart.
+const FILE_MUTATION_STATUS_GRACE_MS = 30_000;
+const GATEWAY_UNCONFIRMED_STATUSES = new Set([502, 503, 504]);
 const MOUNT_TIMEOUT_MS = 60_000;
 const SAFE_CONFIG_KEYS = ['type', 'provider', 'region', 'filename_encryption', 'directory_name_encryption'];
 const REMOTE_NAME = '[\\p{L}\\p{N}_.+@]+(?:[ -]+[\\p{L}\\p{N}_.+@-]+)*';
@@ -91,6 +94,11 @@ export class RcloneHttpError extends Error {
 }
 
 export class RcloneUnavailableError extends Error {}
+class RcloneTimeoutError extends Error {}
+
+function isNoClobber(params: RcRequests[keyof RcRequests] | undefined): boolean {
+  return !!params && '_config' in params && (params._config === NO_CLOBBER || params._config === NO_CLOBBER_ACROSS_CONFIGS);
+}
 
 const missingPathDiagnostics = ['object not found', 'file does not exist', 'directory not found'].map(fileSystemDiagnostic);
 
@@ -132,17 +140,55 @@ export class RcloneClient {
   }
 
   async call<K extends keyof RcRequests>(method: K, ...args: {} extends RcRequests[K] ? [RcRequests[K]?] : [RcRequests[K]]): Promise<RcResponse<K>> {
-    return this.request(method, args[0]);
+    if (!FILE_MUTATIONS.has(method)) return this.request(method, args[0]);
+    try {
+      return await this.runFileMutation(method, args[0]);
+    } catch (error) {
+      if (error instanceof Error) RcloneClient.#failedRequests.set(error, { client: this, method });
+      throw error;
+    }
   }
 
-  private async request<K extends keyof RcRequests>(method: K, params: RcRequests[K] | undefined, callerSignal?: AbortSignal): Promise<RcResponse<K>> {
-    const timeout = FILE_MUTATIONS.has(method)
-      ? FILE_MUTATION_TIMEOUT_MS
-      : method === 'mount/mount'
-        ? MOUNT_TIMEOUT_MS
-        : REMOTE_OPERATIONS.has(method)
-          ? REMOTE_OPERATION_TIMEOUT_MS
-          : REQUEST_TIMEOUT_MS;
+  private async runFileMutation<K extends keyof RcRequests>(method: K, params: RcRequests[K] | undefined): Promise<RcResponse<K>> {
+    const unconfirmed = `Could not confirm whether rclone ${method} completed.`;
+    const { jobid, executeId } = await this.exchange(method, { ...params, _async: true }, decodeJobSubmission)
+      .catch((error: unknown) => {
+        if (error instanceof RcloneHttpError && !GATEWAY_UNCONFIRMED_STATUSES.has(error.status)) throw error;
+        throw new RcloneUnavailableError(`${unconfirmed} The job submission could not be verified.`);
+      });
+    let statusFailureStartedAt: number | undefined;
+    for (;;) {
+      const pollStartedAt = performance.now();
+      const status = await this.request('job/status', { jobid }).catch((error: unknown) => {
+        if (error instanceof RcloneUnavailableError || error instanceof RcloneTimeoutError
+          || (error instanceof RcloneHttpError && GATEWAY_UNCONFIRMED_STATUSES.has(error.status))) {
+          statusFailureStartedAt ??= pollStartedAt;
+          if (performance.now() - statusFailureStartedAt < FILE_MUTATION_STATUS_GRACE_MS) return;
+        }
+        throw new RcloneUnavailableError(`${unconfirmed} The job result is unavailable.`);
+      });
+      if (status) {
+        statusFailureStartedAt = undefined;
+        if (status.executeId !== executeId) throw new RcloneUnavailableError(`${unconfirmed} The daemon session could not be verified.`);
+        if (status.finished) {
+          if (status.success) return decodeRcResponse(method, status.output ?? {});
+          const failure = rcJobFailure(method, status.error, isNoClobber(params));
+          throw new RcloneHttpError(method, failure.status, failure.diagnostic);
+        }
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, FILE_MUTATION_POLL_INTERVAL_MS));
+    }
+  }
+
+  private request<K extends keyof RcRequests>(method: K, params: RcRequests[K] | undefined, callerSignal?: AbortSignal): Promise<RcResponse<K>> {
+    return this.exchange(method, params, (value) => decodeRcResponse(method, value), callerSignal);
+  }
+
+  private async exchange<Result>(
+    method: keyof RcRequests, params: RcRequests[keyof RcRequests] | undefined, decode: (value: unknown) => Result, callerSignal?: AbortSignal,
+  ): Promise<Result> {
+    const timeout = method === 'mount/mount' ? MOUNT_TIMEOUT_MS
+      : REMOTE_OPERATIONS.has(method) ? REMOTE_OPERATION_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
     const timeoutSignal = AbortSignal.timeout(timeout);
     const signal = callerSignal ? AbortSignal.any([timeoutSignal, callerSignal]) : timeoutSignal;
     const url = new URL(method, this.endpoint);
@@ -151,17 +197,13 @@ export class RcloneClient {
       const response = await fetch(url, {
         method: 'POST', headers: this.headers, signal, redirect: 'error', body,
       }).catch(() => {
-        if (timeoutSignal.aborted) throw new Error(`rclone ${method} timed out.`);
         throw new RcloneUnavailableError(`Could not reach rclone for ${method}.`);
       });
       if (!response.ok) {
-        const noClobber = !!params && '_config' in params
-          && (params._config === NO_CLOBBER || params._config === NO_CLOBBER_ACROSS_CONFIGS);
-        throw new RcloneHttpError(method, response.status, await rcFailureDiagnostic(method, response, noClobber));
+        throw new RcloneHttpError(method, response.status, await rcFailureDiagnostic(method, response, isNoClobber(params)));
       }
-      const result = decodeRcResponse(method, await response.json().catch(() => {
-        if (FILE_MUTATIONS.has(method)) {
-          if (timeoutSignal.aborted) throw new Error(`rclone ${method} timed out.`);
+      const result = decode(await response.json().catch((error: unknown) => {
+        if (method === 'job/status' && error instanceof TypeError) {
           throw new RcloneUnavailableError(`Could not read the reply from rclone for ${method}.`);
         }
         return null;
@@ -169,9 +211,8 @@ export class RcloneClient {
       this.#successCount += 1;
       return result;
     } catch (error) {
-      if (callerSignal && signal.aborted) {
-        error = new Error(signal.reason === timeoutSignal.reason ? `rclone ${method} timed out.` : `rclone ${method} was cancelled.`);
-      }
+      if (signal.aborted) error = signal.reason === timeoutSignal.reason
+        ? new RcloneTimeoutError(`rclone ${method} timed out.`) : new Error(`rclone ${method} was cancelled.`);
       if (error instanceof Error) RcloneClient.#failedRequests.set(error, { client: this, method });
       throw error;
     }
