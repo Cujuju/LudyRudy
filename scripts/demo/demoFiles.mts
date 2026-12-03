@@ -56,7 +56,7 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
   const listings = new Map(Object.entries(structuredClone(LISTINGS)).map(([name, dirs]) => [
     name, new Map(Object.values(dirs).flatMap((entries) => entries.map((entry) => [entry.Path, entry] as const))),
   ]));
-  let failedListingPath: string | undefined;
+  let listingFailure: { file: string; deleted: boolean } | undefined;
   let largeListing: { path: string; count: number } | undefined;
 
   function configValues(parameters: unknown, opt: unknown): Record<string, string> {
@@ -228,8 +228,8 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
       const { name, entries, key, pinnedRoot } = fsPath(fs, remote);
       const { recurse, showEncrypted } = (opt ?? {}) as { recurse?: boolean; showEncrypted?: boolean };
       const listPath = (path: string) => pinnedRoot ? posix.relative(pinnedRoot, path) : path;
-      if (name === 'gdrive' && key === failedListingPath) {
-        failedListingPath = undefined;
+      if (name === 'gdrive' && listingFailure?.deleted && (key || '.') === posix.dirname(listingFailure.file)) {
+        listingFailure = undefined;
         throw new DemoOperationError('Listing unavailable.');
       }
       if (name === 'gdrive' && largeListing && key === largeListing.path) {
@@ -264,6 +264,7 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
       const path = fsPath(fs, remote);
       if (path.entries.get(path.key)?.IsDir !== false) throw new Error('File does not exist.');
       deleteEntry(path, false);
+      if (path.name === 'gdrive' && path.key === listingFailure?.file) listingFailure.deleted = true;
       return {};
     },
     '/operations/purge': ({ fs, remote }) => {
@@ -294,7 +295,7 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
       const entry = item('Documents/new-root-file.txt', 'text/plain');
       listings.get('gdrive')?.set(entry.Path, entry);
     },
-    failNextBrowserListing(path: string) { failedListingPath = path; },
+    failBrowserListingAfterDelete(file: string) { listingFailure = { file, deleted: false }; },
     setLargeBrowserListing(path: string, count: number) {
       listings.get('gdrive')?.set(path, item(path));
       largeListing = { path, count };

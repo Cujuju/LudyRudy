@@ -56,7 +56,7 @@ export async function verifyBrowser(
     await page.eval(`document.querySelector(${JSON.stringify(`${row} button[aria-label="Delete"]`)}).focus()`);
     await key('Enter');
     await contains(`Delete ${path.split('/').at(-1)}?`, 'dialog[open]');
-    daemon.failNextBrowserListing('Documents');
+    daemon.failBrowserListingAfterDelete(path);
     await page.eval("document.querySelector('dialog[open] button[type=submit]').focus()");
     await key('Enter');
     await contains('rclone operations/list returned HTTP 500.', '.file-panel [role="alert"]');

@@ -130,6 +130,30 @@ it('keeps the issued folder ID when adding an unrelated remote', async () => {
   expect(await directories.browse(docs)).toMatchObject([{ path: 'Docs/Original' }]);
 });
 
+const report = { parent: root, name: 'report.pdf', id: 'selected-id' };
+const reportFile = (ID: string): RcItem => ({ Name: report.name, Path: report.name, ID, Size: 1, IsDir: false });
+
+it.each([
+  { files: [reportFile('another-id'), reportFile(report.id)],
+    error: 'More than one file named report.pdf. Rename one in the provider and try again.' },
+  { files: [reportFile('another-id')], error: 'This file changed on the remote. Refresh and try again.' },
+])('refuses a Drive file delete when the live listing yields $error', async ({ files, error }) => {
+  const { directories, fetch, requests } = fakeRc();
+  fetch.mockImplementation(async (url) => Response.json(new URL(String(url)).pathname === '/operations/list' ? { list: files } : {}));
+
+  await expect(directories.deleteFile(report)).rejects.toThrow(error);
+  expect(requests()).toEqual([listRequest('cloud:', '')]);
+});
+
+it('deletes a Drive file when its live ID matches the selection', async () => {
+  const { directories, fetch, requests } = fakeRc();
+  fetch.mockImplementation(async (url) => Response.json(new URL(String(url)).pathname === '/operations/list'
+    ? { list: [folder(report.name, 'folder-id'), reportFile(report.id)] } : {}));
+
+  await directories.deleteFile(report);
+  expect(requests()).toEqual([listRequest('cloud:', ''), ['/operations/deletefile', { fs: 'cloud:', remote: report.name }]]);
+});
+
 it('refuses to purge the first of two Drive folders with the same name at the root', async () => {
   const { directories, fetch, requests } = fakeRc();
   const listing = () => Response.json({ list: [folder(docs.path, docs.id), folder(docs.path, 'another-id')] });

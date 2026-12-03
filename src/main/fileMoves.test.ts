@@ -10,13 +10,14 @@ const SOURCE = 'Docs';
 const DESTINATION = 'Archive';
 const ref = (path: string, id?: string) => ({ parent: { remote: REMOTE, path: parentRemotePath(path) }, name: path.split('/').at(-1)!, id });
 const FILE = ref('old.txt');
+const DRIVE_FILE = ref(FILE.name, 'file-id');
 const FOLDER = ref(SOURCE);
 
 const json = (value: object) => Response.json(value);
 const stat = (path?: string) => json({ item: path ? { Path: path, Name: path, Size: -1, IsDir: true } : null });
-const list = (...paths: string[]) => json({
-  list: paths.map((path) => ({ Path: path, Name: path.split('/').at(-1), Size: 1, IsDir: false })),
-});
+const file = (Path: string, ID?: string) => ({ Path, Name: Path.split('/').at(-1), ID, Size: 1, IsDir: false });
+const list = (...paths: string[]) => json({ list: paths.map((path) => file(path)) });
+const driveFileListing = () => json({ list: [file(DRIVE_FILE.name, DRIVE_FILE.id)] });
 const folder = (Path: string, ID?: string) => ({ Path, Name: Path.split('/').at(-1), ID, Size: -1, IsDir: true });
 const folders = (...entries: ReturnType<typeof folder>[]) => json({ list: entries });
 const features = (caseInsensitive = false) => json({ Name: REMOTE, Features: { CaseInsensitive: caseInsensitive } });
@@ -46,6 +47,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('refuses to move the second of two Drive files with the same name', async () => {
+  const report = ref('report.pdf', 'selected-id');
+  const { moveFile, remote, requests } = setup(
+    features(), stat(), json({ list: [file(report.name, 'another-id'), file(report.name, report.id)] }),
+  );
+  remote.type = 'drive';
+
+  await expect(moveFile(report, 'renamed.pdf'))
+    .rejects.toThrow('More than one file named report.pdf. Rename one in the provider and try again.');
+  expect(requests()).toEqual([
+    ['/operations/fsinfo', { fs: 'drive:' }],
+    ['/operations/stat', { fs: 'drive:', remote: 'renamed.pdf' }],
+    ['/operations/list', { fs: 'drive:', remote: '', _config: { UseServerModTime: true } }],
+  ]);
+});
+
 it('rejects a file created after preflight at the mutation boundary', async () => {
   const { moveFile, requests } = setup(features(), stat(), list(), rcError('immutable file modified'));
   await expect(moveFile(FILE, 'new.txt')).rejects.toThrow('The destination already exists.');
@@ -65,13 +82,15 @@ it('rejects an occupied virtual prefix even when stat returns no item', async ()
 
 it('moves a Drive file to a name served by a stale directory cache entry', async () => {
   const root = { remote: REMOTE, path: '' };
-  const { directories, remote, moveFile, fetch } = setup(folders(folder(DESTINATION, 'renamed-id')), features(), features(), stat());
+  const { directories, remote, moveFile, fetch } = setup(
+    folders(folder(DESTINATION, 'renamed-id')), features(), features(), stat(), driveFileListing(),
+  );
   remote.type = 'drive';
   await directories.browse(root);
   fetch.mockImplementationOnce(async (url) => new URL(String(url)).pathname === '/operations/movefile' ? json({}) : list('keep.txt'));
   fetch.mockResolvedValueOnce(list(DESTINATION));
-  await expect(moveFile(FILE, DESTINATION)).resolves.toBeUndefined();
-  expect(fetch).toHaveBeenCalledTimes(6);
+  await expect(moveFile(DRIVE_FILE, DESTINATION)).resolves.toBeUndefined();
+  expect(fetch).toHaveBeenCalledTimes(7);
 });
 
 it('reports a folder created after preflight alongside the moved file', async () => {
@@ -94,15 +113,16 @@ it('moves between issued Drive folders and checks the deepest destination parent
   const archive = folder(DESTINATION, 'archive-id');
   const deep = folder('Deep', 'deep-id');
   const { directories, remote, moveFile, requests } = setup(
-    folders(from), features(), features(), folders(archive), folders(deep), stat(), json({}), list('new.txt'),
+    folders(from), features(), features(), folders(archive), folders(deep), stat(), driveFileListing(), json({}), list('new.txt'),
   );
   remote.type = 'drive';
   await directories.browse(root);
-  await expect(moveFile({ ...FILE, parent: { ...root, path: SOURCE, id: from.ID } }, 'Archive/Deep/new.txt')).resolves.toBeUndefined();
+  await expect(moveFile({ ...DRIVE_FILE, parent: { ...root, path: SOURCE, id: from.ID } }, 'Archive/Deep/new.txt')).resolves.toBeUndefined();
   const fs = (id: string | undefined) => ({ _name: REMOTE, root_folder_id: id, shared_with_me: 'false', starred_only: 'false' });
   const parentList = ['/operations/list', { fs: fs(deep.ID), remote: '', _config: { UseServerModTime: true } }];
   expect(requests().slice(5)).toEqual([
     ['/operations/stat', { fs: fs(deep.ID), remote: 'new.txt' }],
+    ['/operations/list', { fs: fs(from.ID), remote: '', _config: { UseServerModTime: true } }],
     ['/operations/movefile', {
       srcFs: fs(from.ID), srcRemote: FILE.name, dstFs: fs(deep.ID), dstRemote: 'new.txt',
       _config: { ...NO_CLOBBER, ServerSideAcrossConfigs: true },
@@ -115,11 +135,11 @@ it('allows a server-side move from an issued Drive folder to the remote root', a
   const root = { remote: REMOTE, path: '' };
   const id = 'source-id';
   const { directories, remote, moveFile, requests } = setup(
-    folders(folder(SOURCE, id)), features(), features(), stat(), json({}), list('new.txt'),
+    folders(folder(SOURCE, id)), features(), features(), stat(), driveFileListing(), json({}), list('new.txt'),
   );
   remote.type = 'drive';
   await directories.browse(root);
-  await expect(moveFile({ ...FILE, parent: { ...root, path: SOURCE, id } }, 'new.txt')).resolves.toBeUndefined();
+  await expect(moveFile({ ...DRIVE_FILE, parent: { ...root, path: SOURCE, id } }, 'new.txt')).resolves.toBeUndefined();
   expect(requests()).toContainEqual(['/operations/movefile', {
     srcFs: { _name: REMOTE, root_folder_id: id, shared_with_me: 'false', starred_only: 'false' },
     srcRemote: FILE.name, dstFs: 'drive:', dstRemote: 'new.txt',
