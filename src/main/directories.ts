@@ -13,6 +13,7 @@ const VERIFIED_PROVIDERS = new Map([
   }],
 ]);
 const FOLDER_CHANGED = 'This folder changed on the remote. Refresh and try again.';
+const FILE_CHANGED = 'This file changed on the remote. Refresh and try again.';
 
 interface FolderPinning {
   ids: Set<string>;
@@ -24,9 +25,10 @@ function entryName(name: string, platform: string | null): string {
   return name;
 }
 
-function matchingFolder(entries: RemoteEntry[], name: string): RemoteEntry | undefined {
-  const matches = entries.filter((entry) => entry.isDir && entry.name === name);
-  if (matches.length > 1) throw new Error(`More than one folder named ${name}. Rename one in the provider and try again.`);
+function matchingEntry(entries: RemoteEntry[], name: string, kind: 'folder' | 'file'): RemoteEntry | undefined {
+  const isDir = kind === 'folder';
+  const matches = entries.filter((entry) => entry.isDir === isDir && entry.name === name);
+  if (matches.length > 1) throw new Error(`More than one ${kind} named ${name}. Rename one in the provider and try again.`);
   return matches[0];
 }
 
@@ -102,7 +104,7 @@ export function openDirectories(daemon: RcloneSupervisor) {
     const parts = path ? path.split('/').slice(underBase && basePath ? basePath.split('/').length : 0) : [];
     let location = directoryFs(dir);
     for (const [index, name] of parts.entries()) {
-      const child = matchingFolder(await browse(dir, location), name);
+      const child = matchingEntry(await browse(dir, location), name, 'folder');
       if (!child) {
         if (refreshOnMiss && location.provider) {
           // Drive can still resolve a missing segment to a cached folder ID.
@@ -130,9 +132,17 @@ export function openDirectories(daemon: RcloneSupervisor) {
     if (location.path !== path || (entry.id ? location.id !== entry.id : location.provider)) throw new Error(FOLDER_CHANGED);
   }
 
+  async function verifiedFile(entry: EntryRef): Promise<void> {
+    const { rc, parentRequest, provider, requireCurrent } = entryFs(entry);
+    if (!entry.id && !provider) return;
+    const file = matchingEntry(await rc.listAt(parentRequest), entry.name, 'file');
+    if (!entry.id || file?.id !== entry.id) throw new Error(FILE_CHANGED);
+    requireCurrent(FILE_CHANGED);
+  }
+
   return {
     browse: (dir: DirectoryRef, signal?: AbortSignal) => browse(dir, directoryFs(dir), signal),
-    directoryFs, entryFs, entryPath, resolvePath, verifyPath,
+    directoryFs, entryFs, entryPath, resolvePath, verifyPath, verifiedFile,
     async mkdir(base: DirectoryRef, path: string, recheck?: () => Promise<unknown>): Promise<void> {
       path = remotePath(path, false, daemon.current().daemon.hostPlatform);
       const { rc, request, requireCurrent } = await resolvePath(base, path, { recheck });
@@ -142,6 +152,7 @@ export function openDirectories(daemon: RcloneSupervisor) {
     },
     async deleteFile(entry: EntryRef, recheck?: () => Promise<unknown>): Promise<void> {
       const { rc, request, requireCurrent } = entryFs(entry);
+      await verifiedFile(entry);
       if (recheck) await recheck();
       requireCurrent();
       await rc.call('operations/deletefile', request);
@@ -149,7 +160,7 @@ export function openDirectories(daemon: RcloneSupervisor) {
     async purge(entry: EntryRef, recheck?: () => Promise<unknown>): Promise<void> {
       const { rc, request, parentRequest, provider, requireCurrent } = entryFs(entry);
       if (entry.id || provider) {
-        const folder = matchingFolder(await rc.listAt(parentRequest), entry.name);
+        const folder = matchingEntry(await rc.listAt(parentRequest), entry.name, 'folder');
         requireCurrent();
         if (!entry.id || folder?.id !== entry.id) throw new Error(FOLDER_CHANGED);
       }

@@ -69,6 +69,8 @@ async function moveFile(
     ? source.fs !== target.fs
     : source.fs.root_folder_id !== target.fs.root_folder_id;
 
+  // Destination lookups can re-cache a path-addressed source parent, so verify the source last.
+  await directories.verifiedFile(entry);
   if (recheck) await recheck();
   requireCurrent(DAEMON_CHANGED);
   // A backend without conditional writes can overwrite a file created after rclone checks the destination.

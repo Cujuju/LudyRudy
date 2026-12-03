@@ -86,7 +86,7 @@ export async function startDemoRclone() {
   let closing: Promise<void> | undefined;
 
   const jobs = createDemoJobs(executeId);
-  const { fsPath, methods: fileMethods, replaceBrowserListing, failNextBrowserListing, setLargeBrowserListing } =
+  const { fsPath, methods: fileMethods, replaceBrowserListing, failBrowserListingAfterDelete, setLargeBrowserListing } =
     createDemoFiles(recordCopy, jobs.run);
 
   function vfsSource(fs: unknown): string {
@@ -193,7 +193,7 @@ export async function startDemoRclone() {
     endpoint: `http://127.0.0.1:${address.port}`, auth, configPath: DEMO_CONFIG_PATH,
     close,
     replaceBrowserListing,
-    failNextBrowserListing,
+    failBrowserListingAfterDelete,
     setLargeBrowserListing,
     replaceTransferHistory(name: string) { demoCompleted.name = name; malformedHistory = true; },
   };
