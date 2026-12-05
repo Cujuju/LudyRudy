@@ -70,6 +70,22 @@ it('refuses to move the second of two Drive files with the same name', async () 
   ]);
 });
 
+it('refuses to move a Drive file that can resolve to a native Google Doc', async () => {
+  const entry = ref('Report.docx', 'file-id');
+  const destination = 'Renamed.docx';
+  const { moveFile, remote, requests } = setup(
+    features(), stat(), json({ list: [
+      { ...file('Report', 'doc-id'), Size: -1, MimeType: 'application/vnd.google-apps.document' },
+      file(entry.name, entry.id),
+    ] }), ...moveJob(), list(destination),
+  );
+  remote.type = 'drive';
+
+  await expect(moveFile(entry, destination))
+    .rejects.toThrow('Report.docx can resolve to the Google Docs file Report. Rename one in the provider and try again.');
+  expect(requests().map(([method]) => method)).toEqual(['/operations/fsinfo', '/operations/stat', '/operations/list']);
+});
+
 it('rejects a file created after preflight at the mutation boundary', async () => {
   const { moveFile, requests } = setup(features(), stat(), list(), ...moveJob('immutable file modified'));
   await expect(moveFile(FILE, 'new.txt')).rejects.toThrow('The destination already exists.');
