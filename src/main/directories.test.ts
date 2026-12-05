@@ -197,6 +197,30 @@ it('deletes a Drive file when its live ID matches the selection', async () => {
   expect(requests()).toEqual([listRequest('cloud:', ''), ['/operations/deletefile', { fs: 'cloud:', remote: report.name }]]);
 });
 
+const googleDocSibling = (name: string, id: string) => Response.json({ list: [
+  { Name: 'Report', Path: 'Report', ID: 'doc-id', Size: -1, IsDir: false, MimeType: 'application/vnd.google-apps.document' },
+  { Name: name, Path: name, ID: id, Size: 1, IsDir: false },
+] });
+
+it('refuses to delete a Drive file that can resolve to a native Google Doc', async () => {
+  const { directories, fetch, requests } = fakeRc();
+  const entry = { parent: root, name: 'Report.docx', id: 'file-id' };
+  fetch.mockResolvedValueOnce(googleDocSibling(entry.name, entry.id)).mockResolvedValueOnce(Response.json({}));
+
+  await expect(directories.deleteFile(entry))
+    .rejects.toThrow('Report.docx can resolve to the Google Docs file Report. Rename one in the provider and try again.');
+  expect(requests()).toEqual([listRequest('cloud:', '')]);
+});
+
+it('deletes a Drive file with a different stem from a native Google Doc', async () => {
+  const { directories, fetch, requests } = fakeRc();
+  const entry = { parent: root, name: 'Reports.docx', id: 'file-id' };
+  fetch.mockResolvedValueOnce(googleDocSibling(entry.name, entry.id)).mockResolvedValueOnce(Response.json({}));
+
+  await directories.deleteFile(entry);
+  expect(requests()).toEqual([listRequest('cloud:', ''), ['/operations/deletefile', { fs: 'cloud:', remote: entry.name }]]);
+});
+
 it('refuses to purge the first of two Drive folders with the same name at the root', async () => {
   const { directories, fetch, requests } = fakeRc();
   const listing = () => Response.json({ list: [folder(docs.path, docs.id), folder(docs.path, 'another-id')] });

@@ -15,6 +15,8 @@ const VERIFIED_PROVIDERS = new Map([
 ]);
 const FOLDER_CHANGED = 'This folder changed on the remote. Refresh and try again.';
 const FILE_CHANGED = 'This file changed on the remote. Refresh and try again.';
+// With show_all_gdocs, rclone lists native Docs with their raw names and MIME types and still resolves their export aliases.
+const GOOGLE_APPS_MIME_PREFIX = 'application/vnd.google-apps.';
 
 interface FolderPinning {
   ids: Set<string>;
@@ -30,6 +32,11 @@ function matchingEntry(entries: RemoteEntry[], name: string, kind: 'folder' | 'f
   const isDir = kind === 'folder';
   const matches = entries.filter((entry) => entry.isDir === isDir && entry.name === name);
   if (matches.length > 1) throw new Error(`More than one ${kind} named ${name}. Rename one in the provider and try again.`);
+  if (!isDir) {
+    const doc = entries.find((entry) => !entry.isDir && entry.mimeType.startsWith(GOOGLE_APPS_MIME_PREFIX)
+      && name.startsWith(`${entry.name}.`));
+    if (doc) throw new Error(`${name} can resolve to the Google Docs file ${doc.name}. Rename one in the provider and try again.`);
+  }
   return matches[0];
 }
 
