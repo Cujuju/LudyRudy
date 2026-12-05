@@ -23,6 +23,9 @@ const folders = (...entries: ReturnType<typeof folder>[]) => json({ list: entrie
 const features = (caseInsensitive = false) => json({ Name: REMOTE, Features: { CaseInsensitive: caseInsensitive } });
 const rcError = (error: string) => Response.json({ error }, { status: 500 });
 const jobSubmitted = { jobid: 1, executeId: 'daemon' };
+const sessionList = () => json({ jobids: [], executeId: jobSubmitted.executeId });
+const pinningProbe = () => [sessionList(), features(), sessionList()];
+const sessionRequest = ['/job/list', {}];
 const jobStatus = (error = '') => json({ executeId: jobSubmitted.executeId, finished: true, success: !error, error });
 const moveJob = (error?: string) => [json(jobSubmitted), jobStatus(error)];
 const statusRequest = ['/job/status', { jobid: jobSubmitted.jobid }];
@@ -33,7 +36,7 @@ function setup(...responses: Response[]) {
   const config = { fingerprint: 'fixture', appDataRoot: false, hasResourceKey: false };
   const isCurrentClient = vi.fn(() => true);
   const daemon = {
-    current: () => ({ daemon: { hostPlatform: 'win32', state: 'running' }, remotes: [remote] }),
+    current: () => ({ daemon: { hostPlatform: 'win32', state: 'running', sessionId: jobSubmitted.executeId }, remotes: [remote] }),
     forRemote: () => rc, isCurrentClient, remoteInventoryEpoch: () => 0, remoteConfigIdentity: () => config,
   } as unknown as RcloneSupervisor;
   const fetch = vi.fn<typeof globalThis.fetch>();
@@ -88,14 +91,14 @@ it('rejects an occupied virtual prefix even when stat returns no item', async ()
 it('moves a Drive file to a name served by a stale directory cache entry', async () => {
   const root = { remote: REMOTE, path: '' };
   const { directories, remote, moveFile, fetch } = setup(
-    folders(folder(DESTINATION, 'renamed-id')), features(), features(), stat(), driveFileListing(),
+    folders(folder(DESTINATION, 'renamed-id')), ...pinningProbe(), features(), stat(), driveFileListing(),
   );
   remote.type = 'drive';
   await directories.browse(root);
   fetch.mockImplementationOnce(async (url) => new URL(String(url)).pathname === '/operations/movefile' ? json(jobSubmitted) : list('keep.txt'));
   fetch.mockResolvedValueOnce(jobStatus()).mockResolvedValueOnce(list(DESTINATION));
   await expect(moveFile(DRIVE_FILE, DESTINATION)).resolves.toBeUndefined();
-  expect(fetch).toHaveBeenCalledTimes(8);
+  expect(fetch).toHaveBeenCalledTimes(10);
 });
 
 it('reports a folder created after preflight alongside the moved file', async () => {
@@ -118,14 +121,15 @@ it('moves between issued Drive folders and checks the deepest destination parent
   const archive = folder(DESTINATION, 'archive-id');
   const deep = folder('Deep', 'deep-id');
   const { directories, remote, moveFile, requests } = setup(
-    folders(from), features(), features(), folders(archive), folders(deep), stat(), driveFileListing(), ...moveJob(), list('new.txt'),
+    folders(from), ...pinningProbe(), features(), folders(archive), folders(deep), sessionList(),
+    stat(), driveFileListing(), ...moveJob(), list('new.txt'),
   );
   remote.type = 'drive';
   await directories.browse(root);
   await expect(moveFile({ ...DRIVE_FILE, parent: { ...root, path: SOURCE, id: from.ID } }, 'Archive/Deep/new.txt')).resolves.toBeUndefined();
   const fs = (id: string | undefined) => ({ _name: REMOTE, root_folder_id: id, shared_with_me: 'false', starred_only: 'false' });
   const parentList = ['/operations/list', { fs: fs(deep.ID), remote: '', _config: { UseServerModTime: true } }];
-  expect(requests().slice(5)).toEqual([
+  expect(requests().slice(8)).toEqual([
     ['/operations/stat', { fs: fs(deep.ID), remote: 'new.txt' }],
     ['/operations/list', { fs: fs(from.ID), remote: '', _config: { UseServerModTime: true } }],
     ['/operations/movefile', {
@@ -141,7 +145,7 @@ it('allows a server-side move from an issued Drive folder to the remote root', a
   const root = { remote: REMOTE, path: '' };
   const id = 'source-id';
   const { directories, remote, moveFile, requests } = setup(
-    folders(folder(SOURCE, id)), features(), features(), stat(), driveFileListing(), ...moveJob(), list('new.txt'),
+    folders(folder(SOURCE, id)), ...pinningProbe(), features(), stat(), driveFileListing(), ...moveJob(), list('new.txt'),
   );
   remote.type = 'drive';
   await directories.browse(root);
@@ -190,7 +194,7 @@ it.each([
   const source = ref('Docs/Source', 'selected');
   const parent = () => folders(folder(SOURCE, 'parent'));
   const { moveDirectory, remote, fetch, requests } = setup(
-    features(), json({}), parent(), features(), folders(folder(source.name, source.id)), parent(), stat(),
+    features(), json({}), parent(), ...pinningProbe(), folders(folder(source.name, source.id)), sessionList(), parent(), stat(),
   );
   remote.type = 'drive';
   fetch.mockImplementationOnce(async (_url, request) => JSON.parse(String(request?.body)).remote === 'Again'
@@ -203,7 +207,7 @@ it.each([
 it('reports the moved and remaining files after a late directory collision', async () => {
   const source = ref(SOURCE, 'selected');
   const { moveDirectory, remote, requests } = setup(
-    features(), json({}), folders(folder(SOURCE, source.id)), features(), stat(), rcError('directory not found'),
+    features(), json({}), folders(folder(SOURCE, source.id)), ...pinningProbe(), stat(), rcError('directory not found'),
     list('Docs/sub/first.txt', 'Docs/second.txt'),
     ...moveJob('immutable file modified'), list('Docs/second.txt'), list('Archive/sub/first.txt', 'Archive/second.txt'),
   );
@@ -214,7 +218,9 @@ it('reports the moved and remaining files after a late directory collision', asy
   expect(requests().slice(1)).toEqual([
     ['/fscache/clear', {}],
     ['/operations/list', { fs: 'drive:', remote: '', _config: { UseServerModTime: true } }],
+    sessionRequest,
     ['/operations/fsinfo', { fs: 'drive:' }],
+    sessionRequest,
     ['/operations/stat', { fs: 'drive:', remote: DESTINATION }],
     ['/operations/list', { fs: 'drive:', remote: DESTINATION, _config: { UseServerModTime: true } }],
     ['/operations/list', { fs: 'drive:', remote: SOURCE, opt: { recurse: true } }],
@@ -231,12 +237,13 @@ it.each([
   { children: [], error: 'This folder changed on the remote.' },
 ])('refuses to move a Drive folder when verification returns $children', async ({ children, error }) => {
   const { moveDirectory, remote, requests } = setup(
-    features(), json({}), folders(folder(SOURCE, 'parent')), features(), folders(...children),
+    features(), json({}), folders(folder(SOURCE, 'parent')), ...pinningProbe(), folders(...children), sessionList(),
   );
   remote.type = 'drive';
   await expect(moveDirectory(ref('Docs/nested', 'selected'), DESTINATION)).rejects.toThrow(error);
   expect(requests().map(([method]) => method)).toEqual([
-    '/operations/fsinfo', '/fscache/clear', '/operations/list', '/operations/fsinfo', '/operations/list',
+    '/operations/fsinfo', '/fscache/clear', '/operations/list', '/job/list', '/operations/fsinfo', '/job/list',
+    '/operations/list', '/job/list',
   ]);
 });
 

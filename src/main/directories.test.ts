@@ -13,6 +13,7 @@ const folder = (name: string, ID: string): RcItem => ({ Name: name, Path: name, 
 const docsListing = () => Response.json({ list: [folder(docs.path, docs.id)] });
 const fsInfo = (Name = root.remote) => Response.json({ Name });
 const fsInfoRequest = ['/operations/fsinfo', { fs: 'cloud:' }];
+const sessionRequest = ['/job/list', {}];
 
 vi.mock('./paths', () => ({ argument: () => undefined, resolveRclone: () => ({ binaryPath: null, binarySource: null }) }));
 vi.mock('./prereqs', () => ({ mountBackend: () => ({ available: false }) }));
@@ -23,24 +24,28 @@ afterEach(() => vi.unstubAllGlobals());
 function fakeRc(type = 'drive') {
   const rc = new RcloneClient('http://localhost:5572');
   const fetch = vi.fn<typeof globalThis.fetch>();
-  vi.stubGlobal('fetch', fetch);
+  const sessionId = 'session-a';
+  const session = { executeId: sessionId };
+  const allFetch = vi.fn<typeof globalThis.fetch>(async (url, options) => new URL(String(url)).pathname === '/job/list'
+    ? Response.json({ jobids: [], executeId: session.executeId }) : fetch(url, options));
+  vi.stubGlobal('fetch', allFetch);
   const config = { fingerprint: 'fixture', appDataRoot: false, hasResourceKey: false };
   const daemon = {
-    current: () => ({ daemon: { state: 'running', hostPlatform: 'linux', pid: 1 },
+    current: () => ({ daemon: { state: 'running', hostPlatform: 'linux', pid: 1, sessionId },
       remotes: [{ name: root.remote, type, isCrypt: type === 'crypt' }] }),
     forRemote: () => rc,
     isCurrentClient: (client: RcloneClient) => client === rc,
     remoteInventoryEpoch: () => 0,
     remoteConfigIdentity: () => config,
   } as unknown as RcloneSupervisor;
-  const requests = () => fetch.mock.calls.map(([url, options]) => [
+  const requests = (mock = fetch) => mock.mock.calls.map(([url, options]) => [
     new URL(String(url)).pathname, JSON.parse(String(options?.body)) as unknown,
   ]);
-  return { directories: openDirectories(daemon), fetch, requests };
+  return { directories: openDirectories(daemon), fetch, requests, allRequests: () => requests(allFetch), session };
 }
 
 async function attachedRc(config: Record<string, string> = {}, fsName = root.remote) {
-  const { fetch, requests } = fakeRc();
+  const { fetch, requests, allRequests, session } = fakeRc();
   const inventory: Record<string, Record<string, string>> = { [root.remote]: { type: 'drive', ...config } };
   fetch.mockImplementation(async (url, options) => {
     switch (new URL(String(url)).pathname) {
@@ -60,7 +65,7 @@ async function attachedRc(config: Record<string, string> = {}, fsName = root.rem
   });
   const daemon = openDaemon();
   await daemon.start();
-  return { directories: openDirectories(daemon), fetch, requests, daemon, inventory };
+  return { directories: openDirectories(daemon), fetch, requests, allRequests, daemon, inventory, session };
 }
 
 const listRequest = (fs: unknown, remote: string, showEncrypted = false) => [
@@ -78,6 +83,44 @@ it('lists issued Drive folder IDs and rebases paths under the display path', asy
     { path: 'Docs/Nested', id: 'nested-id' }, { path: 'Docs/report.txt' },
   ]);
   expect(requests()).toEqual([listRequest('cloud:', ''), fsInfoRequest, listRequest(fsFor(docs.id), '')]);
+});
+
+it.each(['succeeds', 'rejects'])('retires Drive folder IDs after daemon restart when the pinned listing %s', async (result) => {
+  const { directories, fetch, allRequests, session } = await attachedRc();
+  fetch.mockResolvedValueOnce(docsListing());
+  await directories.browse(root);
+  session.executeId = 'session-b';
+  if (result === 'rejects') fetch.mockResolvedValueOnce(Response.json({ error: 'backend unavailable' }, { status: 500 }));
+  const start = allRequests().length;
+
+  expect(await directories.browse(docs)).toMatchObject([{ path: 'Original' }]);
+  expect(allRequests().slice(start)).toEqual([listRequest(fsFor(docs.id), ''), sessionRequest, listRequest('cloud:', docs.path)]);
+
+  fetch.mockResolvedValueOnce(docsListing());
+  await directories.browse(root);
+  await directories.browse(docs);
+  expect(allRequests().slice(start + 3)).toEqual([listRequest('cloud:', ''), listRequest('cloud:', docs.path)]);
+});
+
+it('uses the path when the daemon restarts between the listing and pinning probe', async () => {
+  const { directories, fetch, requests, session } = await attachedRc();
+  fetch.mockImplementationOnce(async () => {
+    session.executeId = 'session-b';
+    return docsListing();
+  });
+  await directories.browse(root);
+  await directories.browse(docs);
+  expect(requests().at(-1)).toEqual(listRequest('cloud:', docs.path));
+});
+
+it('returns the pinned listing after one session check when the daemon session is unchanged', async () => {
+  const { directories, fetch, allRequests } = await attachedRc();
+  fetch.mockResolvedValueOnce(docsListing());
+  await directories.browse(root);
+  const start = allRequests().length;
+
+  expect(await directories.browse(docs)).toMatchObject([{ path: 'Docs/Original' }]);
+  expect(allRequests().slice(start)).toEqual([listRequest(fsFor(docs.id), ''), sessionRequest]);
 });
 
 it.each([

@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 import { remotePath } from '@shared/remotePath';
 import type { DirectoryRef, EntryRef, RemoteEntry } from '@shared/types';
 import { emptyIfPathMissing, remoteFs, type RcFile, type RcloneClient, type RemoteConfigIdentity } from './rcloneClient';
+import { readSession } from './rcloneIdentity';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
 const VERIFIED_PROVIDERS = new Map([
@@ -17,7 +18,7 @@ const FILE_CHANGED = 'This file changed on the remote. Refresh and try again.';
 
 interface FolderPinning {
   ids: Set<string>;
-  probe?: Promise<boolean>;
+  session?: Promise<string | undefined>;
 }
 
 function entryName(name: string, platform: string | null): string {
@@ -46,7 +47,7 @@ export function openDirectories(daemon: RcloneSupervisor) {
   function directoryFs(dir: DirectoryRef) {
     const rc = daemon.forRemote(dir.remote);
     const epoch = daemon.remoteInventoryEpoch();
-    const { daemon: { hostPlatform }, remotes } = daemon.current();
+    const { daemon: { hostPlatform, sessionId }, remotes } = daemon.current();
     const path = remotePath(dir.path, true, hostPlatform);
     const remote = remotes.find(({ name }) => name === dir.remote);
     const config = remote && daemon.remoteConfigIdentity(dir.remote);
@@ -61,7 +62,7 @@ export function openDirectories(daemon: RcloneSupervisor) {
         throw new Error(message);
       }
     }
-    return { rc, request, path, id: dir.id, pinned: !!pinnedFs, provider, pinning, showEncrypted: remote?.isCrypt ?? false, requireCurrent };
+    return { rc, request, path, id: dir.id, pinned: !!pinnedFs, provider, pinning, sessionId, showEncrypted: remote?.isCrypt ?? false, requireCurrent };
   }
 
   function entryFs({ parent, name }: EntryRef) {
@@ -77,15 +78,34 @@ export function openDirectories(daemon: RcloneSupervisor) {
   }
 
   async function browse(dir: DirectoryRef, location = directoryFs(dir), signal?: AbortSignal): Promise<RemoteEntry[]> {
-    const { rc, request, path, pinned, pinning, showEncrypted, requireCurrent } = location;
-    const entries = await rc.listAt(request, showEncrypted, signal);
+    const { rc, request, path, pinned, pinning, sessionId, showEncrypted, requireCurrent } = location;
+    const entries = await rc.listAt(request, showEncrypted, signal).catch((error: unknown) => ({ error }));
+    const failed = 'error' in entries;
+    if (pinned && pinning && (!failed || !signal?.aborted)) {
+      if (!failed) requireCurrent();
+      const session = await readSession(rc);
+      if (session === undefined || session !== await pinning.session) {
+        pinning.ids.clear();
+        pinning.session = Promise.resolve(undefined);
+        requireCurrent();
+        return browse(dir, directoryFs(dir), signal);
+      }
+    }
+    if (failed) throw entries.error;
     requireCurrent();
-    if (pinning && entries.some((entry) => entry.isDir && entry.id)) {
+    if (pinning && sessionId !== null && entries.some((entry) => entry.isDir && entry.id)) {
       // rclone appends a hash to the name when daemon flags or environment override backend options.
-      pinning.probe ??= rc.call('operations/fsinfo', { fs: remoteFs(dir.remote) }).then(({ Name }) => Name === dir.remote, () => false);
-      const canIssue = await pinning.probe;
+      const probe = pinning.session ??= (async () => {
+        if (await readSession(rc) !== sessionId) return;
+        const info = await rc.call('operations/fsinfo', { fs: remoteFs(dir.remote) }).catch(() => undefined);
+        const after = await readSession(rc);
+        return info?.Name === dir.remote && after === sessionId ? sessionId : undefined;
+      })();
+      const session = await probe;
       requireCurrent();
-      if (canIssue) for (const entry of entries) if (entry.isDir && entry.id) pinning.ids.add(entry.id);
+      if (session !== undefined && pinning.session === probe) {
+        for (const entry of entries) if (entry.isDir && entry.id) pinning.ids.add(entry.id);
+      }
     }
     return pinned ? entries.map((entry) => ({ ...entry, path: posix.join(path, entry.path) })) : entries;
   }
