@@ -79,7 +79,7 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
   const scope = () => props.store.daemonScope();
   const needsBinding = () => !!props.profile && (props.profile.configId === null || props.profile.configId !== daemon()?.configId);
   // Only claim absence once the remote list is known to be complete.
-  const remoteMissing = () => !!props.profile && !needsBinding() && !remote() && daemon()?.state === 'running' && !props.store.snapshot()?.dataError;
+  const remoteMissing = () => !!props.profile && !needsBinding() && !remote() && daemon()?.state === 'running' && !props.store.snapshot()?.stale.remotes;
   let row!: HTMLElement;
   const bind = async (scope: DaemonScope) => {
     const hadFocus = row.contains(document.activeElement);
@@ -159,19 +159,19 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
 export function MountLedger(props: PageProps & { add: () => void }) {
   const external = () => props.store.snapshot()?.mounts.filter(({ profileId }) => !profileId) ?? [];
   const connected = () => props.store.snapshot()?.daemon.state === 'running';
-  const dataError = () => !!props.store.snapshot()?.dataError;
+  const remotesStale = () => !!props.store.snapshot()?.stale.remotes;
   const hasRemotes = () => (props.store.snapshot()?.remotes.length ?? 0) > 0;
-  const emptyRemotes = () => connected() && !dataError() && !hasRemotes();
+  const emptyRemotes = () => connected() && !remotesStale() && !hasRemotes();
   return (
     <>
       <section class="panel">
         <SectionHeader title="Active drive bay">
           <button type="button" class="button primary" disabled={!hasRemotes()}
-            title={hasRemotes() ? undefined : emptyRemotes() ? 'Connect a remote first.' : dataError() ? 'Remote list could not be verified.' : 'Connect to rclone first.'}
+            title={hasRemotes() ? undefined : emptyRemotes() ? 'Connect a remote first.' : remotesStale() ? 'Remote list could not be verified.' : 'Connect to rclone first.'}
             onClick={() => props.add()}><Plus size={15} />New mount</button>
         </SectionHeader>
         <For each={props.store.settings().mounts.map(({ id }) => id)} fallback={<Empty>
-          {emptyRemotes() ? 'Connect a remote before creating a mount profile.' : connected() && dataError() && !hasRemotes() ? 'Some rclone data could not be loaded.' : 'No saved mount profiles.'}
+          {emptyRemotes() ? 'Connect a remote before creating a mount profile.' : connected() && remotesStale() && !hasRemotes() ? 'The remote list could not be loaded.' : 'No saved mount profiles.'}
         </Empty>}>{(id) => (
           <MountRow store={props.store} navigate={props.navigate}
             profile={props.store.settings().mounts.find((profile) => profile.id === id)} />

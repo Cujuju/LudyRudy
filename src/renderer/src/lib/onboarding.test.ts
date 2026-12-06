@@ -16,7 +16,7 @@ const snapshot: AppSnapshot = {
     platform: 'win32', rcloneInstalled: true, rcloneVersion: null, rclonePath: null,
     mountBackend: { available: true, name: 'WinFsp', details: '', installUrl: 'https://winfsp.dev/' },
   },
-  remotes: [], mounts: [], stats: null, logs: [], dataError: null, jobRuns: [],
+  remotes: [], mounts: [], stats: null, logs: [], stale: {}, jobRuns: [],
 };
 
 const remote: RemoteSummary = {
@@ -90,7 +90,11 @@ describe('deriveOnboarding', () => {
   });
 
   it('hides the guide when remotes could not be loaded', () => {
-    expect(deriveOnboarding({ ...snapshot, dataError: 'Failed to list remotes.' })).toEqual({ show: false, canDismiss: false, steps: [] });
+    expect(deriveOnboarding({ ...snapshot, stale: { remotes: 'Failed to list remotes.' } })).toEqual({ show: false, canDismiss: false, steps: [] });
+  });
+
+  it('does not hide the guide when only mounts are stale', () => {
+    expect(deriveOnboarding({ ...snapshot, stale: { mounts: 'x' } }).show).toBe(true);
   });
 
   it.each(['stopped', 'starting', 'error'] as const)('offers settings when the managed binary is missing while %s', (state) => {

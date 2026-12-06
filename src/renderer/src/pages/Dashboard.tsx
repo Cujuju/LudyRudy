@@ -101,7 +101,7 @@ export function Dashboard(props: PageProps) {
           <For each={remotes().map(({ name }) => name)} fallback={
             <Show when={connected()} fallback={<Empty>Connect to rclone to see configured remotes.</Empty>}>
               <div class="empty-action">
-                <span>{props.store.snapshot()?.dataError ? 'Remote status is temporarily unavailable.' : 'No remotes connected yet.'}</span>
+                <span>{props.store.snapshot()?.stale.remotes ? 'Remote status is temporarily unavailable.' : 'No remotes connected yet.'}</span>
                 <button type="button" class="button" onClick={() => setDrawer('remote')}><Plus size={14} /> Add remote</button>
               </div>
             </Show>

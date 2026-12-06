@@ -1,5 +1,6 @@
-import { createEffect, createSignal, on, onCleanup, onMount, Show, type Component } from 'solid-js';
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type Component } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
+import type { DataSource } from '@shared/ipc';
 import { SYSTEM_THEME } from '@shared/themes';
 import { Sidebar, type Page } from './components/Sidebar';
 import { applyTheme } from './lib/format';
@@ -13,6 +14,14 @@ import { Transfers } from './pages/Transfers';
 import { createAppStore, SETTINGS_SECTIONS, type PageProps, type SettingsSection } from './store';
 
 const PAGES: Record<Page, Component<PageProps>> = { Dashboard, Storage, Browser, Transfers, Logs, Settings };
+/** Data each page displays; a stale source shows a notice above that page. */
+const PAGE_DATA: Record<Page, readonly DataSource[]> = {
+  Dashboard: ['remotes', 'mounts', 'stats', 'bandwidth'], Storage: ['remotes', 'mounts'], Browser: ['remotes'],
+  Transfers: ['stats', 'bandwidth'], Logs: [], Settings: [],
+};
+const STALE_LABELS: Record<DataSource, string> = {
+  remotes: 'Remote list', mounts: 'Mounted drives', stats: 'Transfer stats', bandwidth: 'Bandwidth limit',
+};
 const isPage = (value: unknown): value is Page => typeof value === 'string' && Object.hasOwn(PAGES, value);
 const isSettingsSection = (value: string): value is SettingsSection => (SETTINGS_SECTIONS as readonly string[]).includes(value);
 const isScrollOffset = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -110,7 +119,8 @@ export function App(props: { onInitialMaximized?: (value: boolean) => void }) {
           >
             <Show when={store.error()}>{(message) => <p class="banner error" role="alert">{message()}</p>}</Show>
             <Show when={store.settingsProblem()}>{(message) => <p class="banner error" role="alert">{message()}</p>}</Show>
-            <Show when={store.snapshot()?.dataError}>{(message) => <p class="banner" role="status">{message()}</p>}</Show>
+            <For each={PAGE_DATA[page()].filter((source) => store.snapshot()?.stale[source])}>{(source) =>
+              <p class="banner" role="status">{STALE_LABELS[source]} may be out of date. {store.snapshot()?.stale[source]}</p>}</For>
             <Dynamic component={PAGES[page()]} store={store} navigate={navigate} />
           </Show>
         </div>
