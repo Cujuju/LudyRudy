@@ -10,13 +10,24 @@ param(
     [string[]]$DefaultEnv = @(),
     [switch]$SingleInstance,
     [switch]$AfterExit,
-    [switch]$HideElectronShortcut
+    [switch]$HideElectronShortcut,
+    [string]$LaunchRequest
 )
 $ErrorActionPreference = 'Stop'
+# Each RunArgs or DefaultEnv element is one argument or entry. LaunchRequest carries arrays through powershell.exe -File.
+if ($LaunchRequest) {
+    $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($LaunchRequest))
+    $values = ConvertFrom-Json -InputObject $json
+    $requestKeys = 'Project', 'Name', 'RunArgs', 'TaskName', 'MutexName', 'LogName', 'DefaultEnv', 'SingleInstance', 'HideElectronShortcut'
+    foreach ($property in $values.PSObject.Properties) {
+        if ($property.Name -cnotin $requestKeys) {
+            [Console]::Error.WriteLine("Unknown launch request key '$($property.Name)'.")
+            exit 1
+        }
+        Set-Variable -Name $property.Name -Value $property.Value
+    }
+}
 $Project = (Resolve-Path -LiteralPath $Project).Path.TrimEnd('\')
-# powershell.exe -File passes comma-joined tokens as one string; normalize so both -File and -Command work.
-$RunArgs = @($RunArgs | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' })
-$DefaultEnv = @($DefaultEnv | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' })
 if (-not $TaskName) { $TaskName = "DevApp-$Name" }
 if (-not $MutexName) { $MutexName = "Local\DevApp-$Name" }
 if (-not $LogName) { $LogName = "$Name-dev.log" }
@@ -112,6 +123,10 @@ if ($desktop -ne $interactiveDesktop) {
         [Console]::Error.WriteLine("Cannot launch $Name from non-interactive desktop '$desktop': Scheduled Task '$TaskName' is not registered. Run the repo's dev:shortcut script once to register it.")
         exit 1
     }
+    if (-not ($task.Actions.Arguments -clike '*$(Arg0)*')) {
+        [Console]::Error.WriteLine("Scheduled Task '$TaskName' predates launch requests. Run the repo's dev:shortcut script again to register it.")
+        exit 1
+    }
     if ($AfterExit) {
         $waitLock = [Threading.Mutex]::new($false, $MutexName)
         $deadline = (Get-Date).AddSeconds($restartWaitSeconds)
@@ -124,7 +139,21 @@ if ($desktop -ne $interactiveDesktop) {
             $waitLock.Dispose()
         }
     }
-    Start-ScheduledTask -TaskName $TaskName
+    $json = @{
+        Project = $Project
+        Name = $Name
+        RunArgs = @($RunArgs)
+        TaskName = $TaskName
+        MutexName = $MutexName
+        LogName = $LogName
+        DefaultEnv = @($DefaultEnv)
+        SingleInstance = [bool]$SingleInstance
+        HideElectronShortcut = [bool]$HideElectronShortcut
+    } | ConvertTo-Json -Compress
+    $request = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
+    $scheduler = New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    [void]$scheduler.GetFolder('\').GetTask($TaskName).Run($request)
     exit 0
 }
 
