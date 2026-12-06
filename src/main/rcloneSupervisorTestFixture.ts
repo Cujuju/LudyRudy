@@ -82,6 +82,7 @@ export function fixture(quit: () => void = () => {}, os?: string) {
       }
       case '/config/listremotes': return Response.json({ remotes: ['drive'] });
       case '/config/dump': return Response.json({ drive: { type: 'drive' } });
+      case '/core/command': return Response.json({ error: false, result: '[\n]\n' });
       case '/mount/listmounts': return Response.json({ mountPoints: [] });
       case '/mount/types': return Response.json({ mountTypes: ['cmount', 'nfsmount'] });
       case '/core/stats': return Response.json({ bytes: 0, totalBytes: 0, speed: 0, eta: null, transfers: 0, totalTransfers: 0, checks: 0, errors: 0 });

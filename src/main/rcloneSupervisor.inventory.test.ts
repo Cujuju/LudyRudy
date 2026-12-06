@@ -171,7 +171,8 @@ describe('RcloneSupervisor', () => {
 
     const result = invoke(INVOKE.deleteRemote, 'drive');
     await expect(result).rejects.toThrow(message);
-    const writeError: unknown = await call.mock.results[0]!.value.catch((error: unknown) => error);
+    const writeIndex = call.mock.calls.findIndex(([method]) => method === 'config/delete');
+    const writeError: unknown = await call.mock.results[writeIndex]!.value.catch((error: unknown) => error);
     await expect(result).rejects.toBe(writeError);
     expect(invalidate).toHaveBeenCalledTimes(1);
     expect(refreshInventory).toHaveBeenCalledTimes(1);

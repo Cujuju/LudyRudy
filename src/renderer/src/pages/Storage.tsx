@@ -82,12 +82,13 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible:
             </div>
             {testConnection()}
             <Show when={remote().isCrypt}><span class="chip encrypted">Encrypted</span></Show>
+            <Show when={remote().source === 'environment'}><span class="chip" title="Defined by environment variables where rclone runs. Change it there.">Environment</span></Show>
           </div>
           <div class="actions remote-actions">
             <Show when={!routes().size}>{browse('')}</Show>
             <Show when={!remote().isCrypt}><button class="button" onClick={() => props.open({ kind: 'crypt', target: props.name })}><LockKeyhole size={15} /> Create vault</button></Show>
             <button class="button" onClick={() => props.open({ kind: 'mount', remote: props.name })}><Plus size={15} /> Add mount</button>
-            {configurationActions()}
+            <Show when={remote().source === 'file'}>{configurationActions()}</Show>
           </div>
         </div>
       <For each={[...routes().keys()].filter((id) => !props.mountedOnly || routes().get(id)?.activeId)}>

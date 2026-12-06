@@ -110,6 +110,22 @@ describe('remote names and catalog', () => {
   });
 });
 
+describe('environment remotes', () => {
+  it('rejects updates and deletes before dispatching either mutation', async () => {
+    const { service, fetch } = fixture({ envr: { type: 'local' } });
+    const fallback = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (url, init) => String(url).endsWith('/core/command')
+      ? Response.json({ error: false, result: JSON.stringify([{ name: 'envr', type: 'local', source: 'environment' }]) })
+      : fallback(url, init));
+    const message = 'This remote is defined by environment variables. Change it where rclone is started.';
+    await expect(service.updateRemote({ name: 'envr', type: 'local', parameters: {} })).rejects.toThrow(message);
+    await expect(service.deleteRemote('envr')).rejects.toThrow(message);
+    const paths = fetch.mock.calls.map(([url]) => new URL(String(url)).pathname);
+    expect(paths).not.toContain('/config/update');
+    expect(paths).not.toContain('/config/delete');
+  });
+});
+
 describe('effective OAuth configuration', () => {
   it('uses draft options for a new remote and never accepts a pre-existing token', async () => {
     const { service, token } = fixture({});

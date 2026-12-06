@@ -35,6 +35,7 @@ type VfsPaths = VfsTarget & Record<string, string | boolean | undefined>;
 export interface RcRequests {
   'rc/noop': Record<string, unknown>;
   'core/version': NoParams;
+  'core/command': { command: 'listremotes'; arg: ['--json', '--config='] };
   'core/obscure': { clear: string };
   'core/pid': NoParams;
   'core/quit': NoParams;

@@ -20,7 +20,7 @@ const snapshot: AppSnapshot = {
 };
 
 const remote: RemoteSummary = {
-  name: 'drive', type: 'drive', isCrypt: false, usesSharedClient: true, targetRemote: null, targetPath: null,
+  name: 'drive', source: 'file', type: 'drive', isCrypt: false, usesSharedClient: true, targetRemote: null, targetPath: null,
   filenameEncryption: null, directoryNameEncryption: null, config: {},
 };
 

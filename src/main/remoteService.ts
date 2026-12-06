@@ -74,6 +74,10 @@ function parameters(raw: RemoteParameters): RemoteParameters {
   return Object.fromEntries(values);
 }
 
+function requireWritableRemote(remote: RemoteSummary | undefined): void {
+  if (remote?.source === 'environment') throw new Error('This remote is defined by environment variables. Change it where rclone is started.');
+}
+
 async function cryptRootToProbe(
   rc: RcloneClient, remotes: RemoteSummary[], target: string, windows: boolean, path = '', source?: string,
 ): Promise<string | null> {
@@ -276,6 +280,7 @@ export function openRemotes({ client, isCurrentClient, platform }: RemoteContext
         const remotes = await rc.listRemotes(windows);
         const existing = remotes.find(({ name }) => name === draft.name);
         if (!existing) throw new Error('Unknown rclone remote.');
+        requireWritableRemote(existing);
         if (draft.type !== existing.type) throw new Error('The remote provider cannot be changed.');
         const identity = await configIdentity(rc);
         const config = await configFor(rc, draft, identity, true);
@@ -313,8 +318,13 @@ export function openRemotes({ client, isCurrentClient, platform }: RemoteContext
     },
     deleteRemote(name: string): Promise<void> {
       return write(async () => {
-        requireRemoteName(name, usesWindowsPaths());
-        await client().call('config/delete', { name });
+        const windows = usesWindowsPaths();
+        requireRemoteName(name, windows);
+        const rc = client();
+        const remotes = await rc.listRemotes(windows);
+        requireWritableRemote(remotes.find((remote) => remote.name === name));
+        if (!isCurrentClient(rc)) throw new Error('The rclone connection changed.');
+        await rc.call('config/delete', { name });
         continuations.delete(name);
       });
     },

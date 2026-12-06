@@ -4,7 +4,7 @@ import type { ActiveMount, CompletedTransfer, RemoteEntry, RemoteFsFeatures, Rem
 import { remotePath } from '@shared/remotePath';
 import { daemonPath, isDaemonAbsolute, isWindowsDrivePath } from './daemonPaths';
 import { fileSystemDiagnostic, rcFailureDiagnostic, rcJobFailure } from './rcloneErrors';
-import { decodeJobSubmission, decodeRcResponse, type RcItem, type RcResponse } from './rcloneResponses';
+import { decodeEnvironmentRemotes, decodeJobSubmission, decodeRcResponse, type RcItem, type RcResponse } from './rcloneResponses';
 import { NO_CLOBBER, NO_CLOBBER_ACROSS_CONFIGS, type RcFile, type RcRequests } from './rcloneRequests';
 
 export { NO_CLOBBER, NO_CLOBBER_ACROSS_CONFIGS, REPLACE_EXISTING, type RcCopyFile, type RcFile, type RcFs, type RcListRequest, type RcMountOptions } from './rcloneRequests';
@@ -88,6 +88,11 @@ function inventoryToken(value: string): string | Record<string, unknown> {
   }
 }
 
+function inventorySettings(config: Record<string, string>) {
+  const token = config.token === undefined ? undefined : inventoryToken(config.token);
+  return Object.keys(config).sort().map((key) => [key, key === 'token' ? token : config[key]]);
+}
+
 export class RcloneHttpError extends Error {
   constructor(method: string, readonly status: number, diagnostic?: string, readonly transient = false) {
     super(diagnostic ?? `rclone ${method} returned HTTP ${status}.`);
@@ -113,6 +118,7 @@ export class RcloneClient {
   readonly endpoint: string;
   private readonly headers: Headers;
   private readonly mountKey = randomBytes(32);
+  private environmentRemotes?: Promise<Map<string, string>>;
   #successCount = 0;
 
   static failedRequest(error: unknown) {
@@ -233,37 +239,49 @@ export class RcloneClient {
   }
 
   async remoteInventory(windows = false): Promise<{ remotes: RemoteSummary[]; fingerprint: string; configs: Map<string, RemoteConfigIdentity> }> {
-    const [{ remotes }, dump] = await Promise.all([this.call('config/listremotes'), this.call('config/dump')]);
-    const names = remotes ?? [];
-    const rawConfig = (name: string) => Object.hasOwn(dump, name) ? dump[name] ?? {} : {};
+    const [{ remotes }, dump, environment] = await Promise.all([
+      this.call('config/listremotes'), this.call('config/dump'),
+      this.environmentRemotes ??= this.call('core/command', { command: 'listremotes', arg: ['--json', '--config='] })
+        .then(decodeEnvironmentRemotes).catch(() => {
+          this.environmentRemotes = undefined;
+          return new Map<string, string>();
+        }),
+    ]);
     const configs = new Map<string, RemoteConfigIdentity>();
-    const inventory = [...names].sort().map((name) => {
-      const raw = rawConfig(name);
-      const token = raw.token === undefined ? undefined : inventoryToken(raw.token);
-      const options = Object.keys(raw).sort().map((key) => [key, key === 'token' ? token : raw[key]]);
-      configs.set(name, {
-        fingerprint: createHash('sha256').update(JSON.stringify(options)).digest('hex'),
-        appDataRoot: raw.root_folder_id === 'appDataFolder', hasResourceKey: !!raw.resource_key,
-      });
-      return [name, options];
+    const entries = (remotes ?? []).map((name) => {
+      // rclone lowercases names in the environment-only listing.
+      const envType = environment.get(name.toLowerCase());
+      const file = Object.hasOwn(dump, name) ? dump[name] : undefined;
+      const source: RemoteSummary['source'] = envType === undefined && file ? 'file' : 'environment';
+      const raw: Record<string, string> = (envType === undefined ? file : { type: envType }) ?? {};
+      return { name, source, type: raw.type ?? 'unknown', raw, file };
     });
+    const inventory = entries.map(({ name, source, type, raw, file }) => {
+      const identityConfig = file ?? raw;
+      const fileSettings = file && inventorySettings(file);
+      const record = JSON.stringify([name, source, type, fileSettings]);
+      configs.set(name, {
+        fingerprint: createHash('sha256').update(record).digest('hex'),
+        appDataRoot: identityConfig.root_folder_id === 'appDataFolder', hasResourceKey: !!identityConfig.resource_key,
+      });
+      return record;
+    }).sort();
     // Keep the config fingerprint in main; the renderer receives only a revision counter.
     const fingerprint = createHash('sha256').update(JSON.stringify(inventory)).digest('hex');
-    const summaries = names.map((name) => {
-      const raw = rawConfig(name);
+    const summaries = entries.map(({ name, source, type, raw }) => {
       const config = Object.fromEntries(SAFE_CONFIG_KEYS.flatMap((key) => typeof raw[key] === 'string' ? [[key, raw[key]]] : []));
-      const type = config.type ?? 'unknown';
       const isCrypt = type === 'crypt';
+      const hasCryptSettings = isCrypt && source === 'file';
       const target = describeFs(isCrypt && typeof raw.remote === 'string' ? raw.remote : '', windows);
       if (target.display) config.remote = target.display;
       return {
-        name, type, isCrypt,
+        name, source, type, isCrypt,
         // rclone's drive backend falls back to its shared OAuth client only without a client ID, service account, or env_auth.
-        usesSharedClient: type === 'drive' && !raw.client_id && !raw.service_account_file && !raw.service_account_credentials
+        usesSharedClient: source === 'file' && type === 'drive' && !raw.client_id && !raw.service_account_file && !raw.service_account_credentials
           && !/^(?:1|t|true)$/i.test(raw.env_auth ?? ''),
         targetRemote: target.remote, targetPath: target.path,
-        filenameEncryption: isCrypt ? config.filename_encryption ?? 'standard' : null,
-        directoryNameEncryption: isCrypt ? !/^(?:false|f|0)$/i.test(config.directory_name_encryption ?? '') : null,
+        filenameEncryption: hasCryptSettings ? config.filename_encryption ?? 'standard' : null,
+        directoryNameEncryption: hasCryptSettings ? !/^(?:false|f|0)$/i.test(config.directory_name_encryption ?? '') : null,
         config,
       };
     });
