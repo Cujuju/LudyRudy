@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { openDirectories } from './directories';
@@ -12,6 +13,7 @@ const executeId = 'daemon';
 const jobSubmitted = (jobid: number) => Response.json({ jobid, executeId });
 const jobStatus = (error = '') => Response.json({ executeId, finished: true, success: !error, error });
 vi.mock('electron', () => ({ dialog, shell: {} }));
+vi.mock('node:fs/promises', { spy: true });
 vi.mock('./paths', () => ({}));
 vi.mock('./window', () => ({ mainWindow: () => undefined }));
 vi.mock('./rcloneSupervisor', () => ({
@@ -33,6 +35,23 @@ function managedFiles() {
   } as unknown as RcloneSupervisor;
   return nativeFiles(daemon, openDirectories(daemon));
 }
+
+it('lists only unused Windows drive roots in letter order', async () => {
+  const existing = await stat(import.meta.filename);
+  vi.mocked(stat).mockImplementation(async (path) => {
+    if (path === 'C:\\' || path === 'E:\\') return existing;
+    const code = path === 'F:\\' ? 'EBUSY' : 'ENOENT';
+    throw Object.assign(new Error(code), { code });
+  });
+  const files = managedFiles();
+  const taken = ['g:\\', 'H:', 'I:/', 'J:\\Mounts\\x'];
+  vi.stubGlobal('process', { ...process, platform: 'win32' });
+  const letters = await files.unusedDriveLetters(taken);
+  expect(letters.slice(0, 3)).toEqual(['D:\\', 'J:\\', 'K:\\']);
+  expect(letters).toHaveLength(18);
+  vi.stubGlobal('process', { ...process, platform: 'linux' });
+  await expect(files.unusedDriveLetters(taken)).resolves.toEqual([]);
+});
 
 it('starts the directory picker at the nearest existing directory', async () => {
   dialog.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] });

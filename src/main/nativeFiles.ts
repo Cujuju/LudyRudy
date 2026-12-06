@@ -12,6 +12,7 @@ import { profileFile } from './paths';
 import { mainWindow } from './window';
 
 const MAX_LISTED_NAMES = 10;
+const MOUNT_DRIVE_LETTERS = 'DEFGHIJKLMNOPQRSTUVWXYZ';
 
 async function withDialogFocus<T>(open: (parent: ReturnType<typeof mainWindow>) => Promise<T>): Promise<T> {
   const parent = mainWindow();
@@ -49,6 +50,21 @@ export function nativeFiles(daemon: RcloneSupervisor, directories: ReturnType<ty
   }
 
   return {
+    async unusedDriveLetters(taken: readonly string[]): Promise<string[]> {
+      if (process.platform !== 'win32') return [];
+      const reserved = new Set(taken.filter((path) => /^[a-z]:[\\/]?$/i.test(path)).map((path) => path.charAt(0).toUpperCase()));
+      const candidates = [...MOUNT_DRIVE_LETTERS].filter((letter) => !reserved.has(letter));
+      const roots = await Promise.all(candidates.map(async (letter) => {
+        const root = letter + ':\\';
+        try {
+          await stat(root);
+          return null;
+        } catch (error) {
+          return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? root : null;
+        }
+      }));
+      return roots.filter((root) => root !== null);
+    },
     async pickDirectory(defaultPath?: string): Promise<string | null> {
       const { filePaths, canceled } = await openDialog({
         properties: ['openDirectory', 'createDirectory'], defaultPath: await directoryDialogPath(defaultPath),

@@ -176,6 +176,8 @@ textarea { resize: vertical; min-height: 68px; }
   padding-inline: var(--spacing-3);
   min-height: var(--control-height);
 }
+.drive-letter-select { display: flex; flex-shrink: 0; border-inline-start: var(--border-width) solid var(--color-border); }
+.drive-letter-select .cujuju-select-flyout-trigger { height: 100%; border: 0; border-radius: 0; background: var(--color-surface-raised); }
 .search-field { align-items: center; padding-inline-start: var(--spacing-3); color: var(--color-text-secondary); }
 .search-field > svg { flex-shrink: 0; }
 .search-field > input[type='search'] { padding-inline-start: var(--spacing-2); color: var(--color-text); }
