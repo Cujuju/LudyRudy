@@ -63,7 +63,7 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
       platform: process.platform, rcloneInstalled: !!binary.binaryPath,
       rcloneVersion: null, rclonePath: binary.binaryPath, mountBackend: mountBackend(),
     },
-    remotes: [], remoteRevision: 0, mounts: [], stats: null, dataError: null, logs: [], jobRuns: [],
+    remotes: [], remoteRevision: 0, mounts: [], stats: null, stale: {}, logs: [], jobRuns: [],
   };
   let rc: RcloneClient | undefined;
   let managed: ManagedProcess | undefined;

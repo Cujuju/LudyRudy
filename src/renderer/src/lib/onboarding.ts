@@ -102,7 +102,7 @@ export function deriveOnboarding(snapshot: AppSnapshot, mountProfileCount = 0): 
   const hasMounts = mountProfileCount > 0 || snapshot.mounts.length > 0;
   const missingManagedBinary = daemon.mode === 'managed' && daemon.binarySource === 'missing' && !hasRemotes;
   const needsSetup = daemon.state === 'running' && (!hasRemotes || !hasMounts);
-  const show = !snapshot.dataError && (needsSetup || missingManagedBinary);
+  const show = !snapshot.stale.remotes && (needsSetup || missingManagedBinary);
   if (!show) return { show: false, canDismiss: false, steps: [] };
   return {
     show: true,

@@ -31,7 +31,7 @@ const initial: Awaited<ReturnType<DesktopApi['initialize']>> = {
       platform: 'win32', rcloneInstalled: false, rcloneVersion: null, rclonePath: null,
       mountBackend: { available: false, name: 'WinFsp', details: '', installUrl: '' },
     },
-    remotes: [], remoteRevision: 0, mounts: [], stats: null, logs: [], dataError: null, jobRuns: [],
+    remotes: [], remoteRevision: 0, mounts: [], stats: null, logs: [], stale: {}, jobRuns: [],
   },
   settingsProblem: 'Settings could not be loaded.',
   launchAtLoginSupported: true,

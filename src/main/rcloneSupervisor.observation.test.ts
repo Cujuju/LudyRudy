@@ -53,12 +53,32 @@ describe('RcloneSupervisor', () => {
       return fallback(url, init);
     });
     await daemon.refreshInventory();
-    expect(daemon.current().dataError).toContain('config/dump');
-    expect(daemon.current().dataError).toContain('mount/listmounts');
+    expect(daemon.current().stale).toEqual({
+      remotes: 'rclone config/dump returned an invalid response.',
+      mounts: 'rclone mount/listmounts returned an invalid response.',
+    });
 
     fetch.mockImplementation(fallback);
     await daemon.refreshMounts();
-    expect(daemon.current().dataError).toBe('rclone config/dump returned an invalid response.');
+    expect(daemon.current().stale).toEqual({ remotes: 'rclone config/dump returned an invalid response.' });
+  });
+
+  it('marks only remotes stale and publishes fresh mounts when only config/dump fails', async () => {
+    const fetch = fixture(undefined, 'linux');
+    const fallback = fetch.getMockImplementation()!;
+    const daemon = attachedDaemon();
+    await daemon.start();
+    fetch.mockImplementation((url, init) => {
+      if (String(url).endsWith('/config/dump')) return Promise.resolve(Response.json({ drive: { type: [] } }));
+      if (String(url).endsWith('/mount/listmounts')) {
+        return Promise.resolve(Response.json({ mountPoints: [{ Fs: 'drive:', MountPoint: '/mnt/drive' }] }));
+      }
+      return fallback(url, init);
+    });
+
+    await daemon.refresh();
+    expect(daemon.current().stale).toEqual({ remotes: 'rclone config/dump returned an invalid response.' });
+    expect(daemon.current().mounts.map(({ mountPoint }) => mountPoint)).toEqual(['/mnt/drive']);
   });
 
   it('retains inventory and telemetry errors until their own refresh succeeds', async () => {
@@ -76,18 +96,20 @@ describe('RcloneSupervisor', () => {
     });
 
     await daemon.refresh();
-    expect(daemon.current().dataError).toContain('config/dump');
-    expect(daemon.current().dataError).toContain('core/stats');
+    expect(daemon.current().stale).toEqual({
+      remotes: 'rclone config/dump returned an invalid response.',
+      stats: 'rclone core/stats returned an invalid response.',
+    });
     failures.delete('/config/dump');
     await daemon.refreshInventory();
-    expect(daemon.current().dataError).toBe('rclone core/stats returned an invalid response.');
+    expect(daemon.current().stale).toEqual({ stats: 'rclone core/stats returned an invalid response.' });
     failures.set('/config/dump', { drive: { type: [] } });
     failures.delete('/core/stats');
     await daemon.refresh();
-    expect(daemon.current().dataError).toBe('rclone config/dump returned an invalid response.');
+    expect(daemon.current().stale).toEqual({ remotes: 'rclone config/dump returned an invalid response.' });
     failures.clear();
     await daemon.refreshInventory();
-    expect(daemon.current().dataError).toBeNull();
+    expect(daemon.current().stale).toEqual({});
   });
 
   it('preserves bandwidth fields during telemetry polls and discards a pre-mutation bandwidth read', async () => {
@@ -159,10 +181,10 @@ describe('RcloneSupervisor', () => {
 
     expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/core/stats', '/core/version']);
     expect(daemon.current()).toMatchObject({
-      daemon: { state: 'running' }, remotes, mounts, stats, dataError: 'Could not reach rclone for core/stats.',
+      daemon: { state: 'running' }, remotes, mounts, stats, stale: { stats: 'Could not reach rclone for core/stats.' },
     });
     await daemon.refreshTelemetry();
-    expect(daemon.current().dataError).toBeNull();
+    expect(daemon.current().stale).toEqual({});
   });
 
   it('disconnects when telemetry and the version probe fail and reconnects on the next tick', async () => {
@@ -209,7 +231,7 @@ describe('RcloneSupervisor', () => {
     expect(send).toHaveBeenCalledExactlyOnceWith(updated);
     expect(updated).toMatchObject({
       daemon: { state: 'running' }, remotes: [{ name: 'drive', type: 'memory' }],
-      remoteRevision: initialRevision + 1, dataError: null,
+      remoteRevision: initialRevision + 1, stale: {},
     });
     rejectProbe(new Error('Dropped probe connection'));
     await telemetry;

@@ -5,6 +5,8 @@ import type { ActiveMount, AuthSession, CompletedTransfer, CryptDraft, DaemonSco
 
 export const NOTICE_OVERLAY_ARG = '--ludyrudy-notice-overlay';
 
+export type DataSource = 'remotes' | 'mounts' | 'stats' | 'bandwidth';
+
 export interface AppSnapshot {
   daemon: DaemonStatus;
   prereqs: PrereqStatus;
@@ -13,7 +15,7 @@ export interface AppSnapshot {
   mounts: ActiveMount[];
   stats: TransferStats | null;
   logs: LogLine[];
-  dataError: string | null;
+  stale: Partial<Record<DataSource, string>>;
   jobRuns: SyncJobRun[];
 }
 

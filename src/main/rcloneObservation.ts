@@ -22,7 +22,7 @@ interface DaemonAccess {
   onUnavailable: (error: string) => void;
   /** Announces a snapshot change made outside a caller-awaited refresh. */
   change: () => void;
-  publish: (patch: DataPatch & Pick<AppSnapshot, 'dataError'>) => void;
+  publish: (patch: DataPatch & Pick<AppSnapshot, 'stale'>) => void;
 }
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'An unexpected rclone error occurred.';
@@ -47,7 +47,7 @@ export function observeDaemonData({
   let oldestValidMountsEpoch = 0;
   const serializeBandwidth = createSerialQueue();
 
-  function reset(): Pick<AppSnapshot, 'remotes' | 'mounts' | 'stats' | 'dataError'> {
+  function reset(): Pick<AppSnapshot, 'remotes' | 'mounts' | 'stats' | 'stale'> {
     invalidateInventory();
     remoteConfigs.clear();
     remoteConfigsPid = null;
@@ -56,12 +56,16 @@ export function observeDaemonData({
     telemetryRequest = undefined;
     inventoryError = mountsError = telemetryError = bandwidthError = null;
     bandwidth = undefined;
-    return { remotes: [], mounts: [], stats: null, dataError: null };
+    return { remotes: [], mounts: [], stats: null, stale: {} };
   }
 
   function updateData(patch: DataPatch): void {
-    const dataError = [inventoryError, mountsError, telemetryError, bandwidthError].filter(Boolean).join(' ') || null;
-    publish({ ...patch, dataError });
+    const stale: AppSnapshot['stale'] = {};
+    if (inventoryError) stale.remotes = inventoryError;
+    if (mountsError) stale.mounts = mountsError;
+    if (telemetryError) stale.stats = telemetryError;
+    if (bandwidthError) stale.bandwidth = bandwidthError;
+    publish({ ...patch, stale });
   }
 
   function refreshTelemetry(): Promise<void> {
