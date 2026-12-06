@@ -50,7 +50,10 @@ describe('RcloneSupervisor daemon scope', () => {
         ...context, profiles: () => mounts, save: vi.fn(), defaults: () => 'off',
         managed: () => true, mountBackendAvailable: () => true, reveal: vi.fn(),
       });
-      const jobManager = openJobManager({ ...context, jobs: () => jobs, save: vi.fn(), hasRemote: () => true, change: vi.fn() });
+      const jobManager = openJobManager({
+        ...context, jobs: () => jobs, save: vi.fn(), hasRemote: () => true, change: vi.fn(),
+        store: { load: () => [], save: vi.fn() },
+      });
       fetch.mockClear();
       await expect(mountManager.mountProfile('mount')).rejects.toThrow(message);
       await expect(jobManager.runJob('job')).rejects.toThrow(message);

@@ -8,9 +8,11 @@ import { installAppMenu } from './appMenu';
 import { systemHourCycle } from './hourCycle';
 import { registerIpc } from './ipc';
 import { openJobManager } from './jobManager';
+import { openJobRunStore } from './jobRunStore';
 import { applyLoginSettings, LOGIN_MINIMIZED_ARG } from './loginItem';
 import { openMountManager, type Notify } from './mountManager';
 import { startNotices } from './notifier';
+import { profileFile } from './paths';
 import { openAuth } from './rcloneAuth';
 import { createSnapshotPublisher, errorMessage, openDaemon, startPolling } from './rcloneSupervisor';
 import { openRemotes } from './remoteService';
@@ -72,7 +74,9 @@ else {
     let jobsPoll: Promise<void> | undefined;
     const jobs = openJobManager({
       verifyIdentity: daemon.verifyIdentity,
+      managedProcess: daemon.managedProcess,
       client: daemon.client, isCurrentClient: daemon.isCurrentClient, jobs: () => getSettings().jobs, save: (jobs) => { updateSettings({ jobs }); },
+      store: openJobRunStore(profileFile('job-runs.json')),
       platform,
       hasRemote: (name) => daemon.current().remotes.some((remote) => remote.name === name),
       notify, change: () => { publishIfChanged(); settleDisconnectedJobs(); },
@@ -138,6 +142,7 @@ else {
     startUpdateInstaller();
     updates.setAutoCheck(getSettings().updates.autoCheck);
     publish();
+    settleDisconnectedJobs();
     if (daemon.current().daemon.mode === 'attached' || getSettings().daemon.autoStart) void daemon.start().catch(report);
     else void daemon.refreshLocal().then(publish).catch(report);
     const stopPolling = startPolling(daemon, pollJobs, publisher, report);

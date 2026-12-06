@@ -18,6 +18,7 @@ function jobManager({ rc, daemon, configPath }: ContractTarget) {
   let jobs: SyncJob[] = [];
   return openJobManager({
     client: () => rc, isCurrentClient: (client) => client === rc,
+    managedProcess: () => daemon?.managedProcess() ?? false,
     verifyIdentity: daemon?.verifyIdentity ?? (async () => {
       const { executeId } = await rc.call('job/list');
       if (!executeId) throw new Error('Missing contract daemon session ID.');
@@ -25,6 +26,7 @@ function jobManager({ rc, daemon, configPath }: ContractTarget) {
     }),
     platform: () => process.platform, hasRemote: (name) => [MEMORY_REMOTE, CRYPT_REMOTE].includes(name),
     jobs: () => jobs, save: (next) => { jobs = next; }, notify: () => undefined, change: () => undefined,
+    store: { load: () => [], save: () => undefined },
   });
 }
 

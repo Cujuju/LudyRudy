@@ -1,31 +1,32 @@
 import { randomUUID } from 'node:crypto';
 import type { DesktopApi } from '@shared/ipc';
 import type { DaemonScope, SyncJob, SyncJobRun } from '@shared/types';
+import type { PersistedRun } from './jobRunStore';
 import type { Notify } from './mountManager';
 import { daemonPath, isDaemonAbsolute, isWindowsDrivePath } from './daemonPaths';
-import { remoteFs, validRemoteName, type RcloneClient } from './rcloneClient';
-import { fileSystemDiagnostic } from './rcloneErrors';
+import { RcloneHttpError, remoteFs, validRemoteName, type RcloneClient } from './rcloneClient';
+import { fileSystemDiagnostic, rcJobFailure } from './rcloneErrors';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 
 const RECENT_RUN_LIMIT = 50;
 const SESSION_CHANGED = 'The rclone daemon restarted before the job result was known.';
+const WAITING_FOR_DAEMON = 'Waiting for the rclone daemon.';
+const WAITING_FOR_STATUS = 'Waiting for rclone job status.';
+const RECONNECT_TO_STOP = 'Reconnect to the rclone daemon that runs this job.';
+const JOB_NOT_FOUND = rcJobFailure('job/status', 'job not found', false).diagnostic;
+const JOB_RESULT_EXPIRED = 'rclone no longer has this job’s result.';
 
-interface JobContext extends Pick<RcloneSupervisor, 'client' | 'isCurrentClient' | 'verifyIdentity'> {
+interface JobContext extends Pick<RcloneSupervisor, 'client' | 'isCurrentClient' | 'managedProcess' | 'verifyIdentity'> {
   platform: () => string | null;
   hasRemote: (name: string) => boolean;
   jobs: () => SyncJob[];
   save: (jobs: SyncJob[]) => void;
+  store: { load(): PersistedRun[]; save(runs: PersistedRun[]): void };
   notify: Notify;
   change: () => void;
 }
 
-interface ActiveRun {
-  client: RcloneClient;
-  sessionId: string;
-  job: SyncJob;
-  run: SyncJobRun;
-  stopRequested: boolean;
-}
+type ActiveRun = PersistedRun;
 
 function normalizeTarget(target: unknown, platform: string | null, hasRemote: JobContext['hasRemote']): string {
   if (typeof target !== 'string' || /[\r\n\0]/.test(target)) throw new Error('Invalid job path.');
@@ -44,7 +45,9 @@ function normalizeTarget(target: unknown, platform: string | null, hasRemote: Jo
 }
 
 export function openJobManager(context: JobContext) {
-  const active = new Set<ActiveRun>();
+  const active = new Set<ActiveRun>(context.store.load().map((entry) => ({
+    ...entry, run: { ...entry.run, state: 'reconnecting', error: WAITING_FOR_DAEMON },
+  })));
   const starting = new Set<string>();
   let recent: SyncJobRun[] = [];
   let polling: Promise<void> | undefined;
@@ -56,38 +59,73 @@ export function openJobManager(context: JobContext) {
   }
 
   function complete(entry: ActiveRun, state: SyncJobRun['state'], error: string | null): void {
-    if (!active.delete(entry)) return;
+    if (!active.has(entry)) return;
+    active.delete(entry);
     entry.run = { ...entry.run, state, error, finishedAt: new Date().toISOString() };
     recent = [entry.run, ...recent].slice(0, RECENT_RUN_LIMIT);
+    context.store.save([...active]);
     if (state === 'finished') context.notify('jobCompleted', 'Job completed', entry.job.name);
     if (state === 'failed') context.notify('jobFailed', 'Job failed', entry.job.name);
     context.change();
   }
 
-  function checkCurrentClient(entry: ActiveRun): boolean {
+  function setStopRequested(entry: ActiveRun, stopRequested: boolean): void {
+    if (!active.has(entry) || entry.stopRequested === stopRequested) return;
+    entry.stopRequested = stopRequested;
+    context.store.save([...active]);
+  }
+
+  function reconnecting(entry: ActiveRun, error: string): void {
+    if (!active.has(entry) || (entry.run.state === 'reconnecting' && entry.run.error === error)) return;
+    entry.run = { ...entry.run, state: 'reconnecting', error };
+    context.change();
+  }
+
+  function disconnected(entry: ActiveRun): void {
+    if (entry.managed && !context.managedProcess()) {
+      complete(entry, 'unknown', 'The rclone connection ended before the job result was known.');
+    } else reconnecting(entry, WAITING_FOR_DAEMON);
+  }
+
+  async function currentConnection() {
+    let rc: RcloneClient;
+    try {
+      rc = context.client();
+    } catch {
+      return null;
+    }
+    const identity = await context.verifyIdentity().catch(() => null);
+    return { rc, identity };
+  }
+
+  function checkCurrentClient(entry: ActiveRun, rc: RcloneClient): boolean {
     if (!active.has(entry)) return false;
-    if (context.isCurrentClient(entry.client)) return true;
-    complete(entry, 'unknown', 'The rclone connection ended before the job result was known.');
+    if (context.isCurrentClient(rc)) return true;
+    disconnected(entry);
     return false;
   }
 
-  function checkSession(entry: ActiveRun, sessionId: string | undefined): boolean {
-    if (!checkCurrentClient(entry)) return false;
-    if (!sessionId) throw new Error('Could not verify the rclone job session.');
+  function checkSession(entry: ActiveRun, rc: RcloneClient, sessionId: string | undefined): boolean {
+    if (!checkCurrentClient(entry, rc)) return false;
+    if (!sessionId) {
+      reconnecting(entry, WAITING_FOR_STATUS);
+      return false;
+    }
     if (sessionId === entry.sessionId) return true;
     complete(entry, 'unknown', SESSION_CHANGED);
     return false;
   }
 
-  async function pollRun(entry: ActiveRun): Promise<void> {
-    if (!checkCurrentClient(entry)) return;
-    let listed: boolean | undefined;
+  async function pollRun(entry: ActiveRun, rc: RcloneClient): Promise<void> {
     try {
-      const { executeId, jobids } = await entry.client.call('job/list');
-      if (!checkSession(entry, executeId)) return;
-      listed = jobids.includes(entry.run.rcloneJobId);
-      const status = await entry.client.call('job/status', { jobid: entry.run.rcloneJobId });
-      if (!checkSession(entry, status.executeId)) return;
+      const { executeId, jobids } = await rc.call('job/list');
+      if (!checkSession(entry, rc, executeId)) return;
+      if (!jobids.includes(entry.run.rcloneJobId)) {
+        complete(entry, 'unknown', JOB_RESULT_EXPIRED);
+        return;
+      }
+      const status = await rc.call('job/status', { jobid: entry.run.rcloneJobId });
+      if (!checkSession(entry, rc, status.executeId)) return;
       if (status.finished) {
         if (status.success) {
           if (entry.stopRequested) complete(entry, 'unknown', 'Stop was requested, but rclone reported success. Check the destination.');
@@ -101,17 +139,33 @@ export function openJobManager(context: JobContext) {
         entry.run = { ...entry.run, state: 'running', error: null };
         context.change();
       }
-    } catch {
-      if (!checkCurrentClient(entry)) return;
-      if (listed === false) {
-        complete(entry, 'unknown', 'rclone no longer has this job’s result.');
+    } catch (error) {
+      if (!checkCurrentClient(entry, rc)) return;
+      if (error instanceof RcloneHttpError && error.message === JOB_NOT_FOUND) {
+        complete(entry, 'unknown', JOB_RESULT_EXPIRED);
         return;
       }
-      if (entry.run.state !== 'reconnecting') {
-        entry.run = { ...entry.run, state: 'reconnecting', error: 'Waiting for rclone job status.' };
-        context.change();
-      }
+      reconnecting(entry, WAITING_FOR_STATUS);
     }
+  }
+
+  async function pollActive(): Promise<void> {
+    if (!context.managedProcess()) {
+      for (const entry of active) if (entry.managed) disconnected(entry);
+    }
+    if (!active.size) return;
+    const entries = [...active];
+    const connection = await currentConnection();
+    if (connection && !context.isCurrentClient(connection.rc)) return;
+    if (!connection?.identity) {
+      entries.forEach(connection ? (entry) => reconnecting(entry, WAITING_FOR_STATUS) : disconnected);
+      return;
+    }
+    const { rc, identity: { configId, sessionId } } = connection;
+    await Promise.all(entries.map(async (entry) => {
+      if (entry.configId !== configId) reconnecting(entry, WAITING_FOR_DAEMON);
+      else if (checkSession(entry, rc, sessionId)) await pollRun(entry, rc);
+    }));
   }
 
   return {
@@ -152,7 +206,7 @@ export function openJobManager(context: JobContext) {
         if (job.configId === null) throw new Error('Bind this job to the current rclone configuration first.');
         if (job.configId !== configId) throw new Error('This job belongs to a different rclone configuration.');
         if (!context.isCurrentClient(rc)) throw new Error('The rclone daemon changed.');
-        if ([...active].some((entry) => entry.run.jobId === id && entry.client === rc && entry.sessionId === sessionId)) {
+        if ([...active].some((entry) => entry.run.jobId === id && entry.configId === configId && entry.sessionId === sessionId)) {
           throw new Error('This sync job is already running.');
         }
         const platform = context.platform();
@@ -160,14 +214,18 @@ export function openJobManager(context: JobContext) {
         const dstFs = normalizeTarget(job.destination, platform, context.hasRemote);
         if (srcFs === dstFs) throw new Error('The source and destination are the same.');
         const dryRun = options?.dryRun ?? job.dryRunDefault;
+        const managed = context.managedProcess();
         const { jobid, executeId } = await rc.call(job.mode === 'sync' ? 'sync/sync' : 'sync/copy', {
           srcFs, dstFs, _async: true, _config: { DryRun: dryRun }, _filter: { ExcludeRule: job.excludes },
         });
         const run: SyncJobRun = { runId: randomUUID(), jobId: id, rcloneJobId: jobid, dryRun, state: 'running', startedAt: new Date().toISOString(), finishedAt: null, error: null };
-        const entry = { job, run, client: rc, sessionId, stopRequested: false };
+        const entry = { job, run, configId, sessionId, managed, stopRequested: false };
         active.add(entry);
         if (executeId && executeId !== sessionId) complete(entry, 'unknown', SESSION_CHANGED);
-        else if (checkCurrentClient(entry)) context.change();
+        else {
+          context.store.save([...active]);
+          if (checkCurrentClient(entry, rc)) context.change();
+        }
         return entry.run;
       } finally {
         starting.delete(id);
@@ -176,22 +234,35 @@ export function openJobManager(context: JobContext) {
     async stopJob(runId: string): Promise<void> {
       const entry = [...active].find(({ run }) => run.runId === runId);
       if (!entry) throw new Error('Unknown running job.');
-      if (!checkCurrentClient(entry)) return;
-      const rc = entry.client;
+      const connection = await currentConnection();
+      if (!active.has(entry)) return;
+      if (!connection) {
+        disconnected(entry);
+        throw new Error(RECONNECT_TO_STOP);
+      }
+      const { rc, identity } = connection;
+      if (!context.isCurrentClient(rc)) throw new Error(RECONNECT_TO_STOP);
+      if (!identity || entry.configId !== identity.configId) {
+        reconnecting(entry, identity ? WAITING_FOR_DAEMON : WAITING_FOR_STATUS);
+        throw new Error(RECONNECT_TO_STOP);
+      }
+      if (!checkSession(entry, rc, identity.sessionId)) throw new Error(RECONNECT_TO_STOP);
       const session = await rc.call('job/list');
-      if (!checkSession(entry, session.executeId)) return;
+      if (!active.has(entry)) return;
+      if (!checkSession(entry, rc, session.executeId)) throw new Error(RECONNECT_TO_STOP);
       const jobid = entry.run.rcloneJobId;
       const { executeId, finished } = await rc.call('job/status', { jobid });
-      if (!checkSession(entry, executeId)) return;
+      if (!active.has(entry)) return;
+      if (!checkSession(entry, rc, executeId)) throw new Error(RECONNECT_TO_STOP);
       if (finished) {
-        await pollRun(entry);
+        await pollRun(entry, rc);
         return;
       }
-      entry.stopRequested = true;
-      try { await rc.call('job/stop', { jobid }); } catch (error) { entry.stopRequested = false; throw error; }
+      setStopRequested(entry, true);
+      try { await rc.call('job/stop', { jobid }); } catch (error) { setStopRequested(entry, false); throw error; }
     },
     poll() {
-      polling ??= Promise.all([...active].map(pollRun)).then(() => undefined).finally(() => { polling = undefined; });
+      polling ??= pollActive().finally(() => { polling = undefined; });
       return polling;
     },
   };
