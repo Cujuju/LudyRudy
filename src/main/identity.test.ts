@@ -30,23 +30,36 @@ afterEach(() => {
 });
 
 it.each([
-  ['dev build', {}, 9339],
+  ['dev build', {}, 0],
   ['packaged build', { packaged: true }, null],
   ['non-dev build', { devBuild: false }, null],
   ['explicit port', { hasExplicitPortSwitch: true }, null],
+  ['ephemeral env port', { envPort: '0' }, 0],
+  ['trimmed ephemeral env port', { envPort: ' 0 ' }, 0],
   ['custom env port', { envPort: ' 9444 ' }, 9444],
-  ['empty env port', { envPort: '' }, 9339],
-  ['whitespace env port', { envPort: '  ' }, 9339],
+  ['min fixed env port', { envPort: '1' }, 1],
+  ['max fixed env port', { envPort: '65535' }, 65_535],
+  ['empty env port', { envPort: '' }, 0],
+  ['whitespace env port', { envPort: '  ' }, 0],
 ] as const)('resolves the CDP port for %s', (_label, override, expected) => {
   expect(resolveDevCdpPort({ ...dev, ...override })).toBe(expected);
 });
 
-it.each(['0', ' OFF ', 'FaLsE', 'disabled', ' NONE ', 'invalid', '65536', '9339.5'])(
+it.each([' OFF ', 'FaLsE', 'disabled', ' NONE ', 'invalid', '-1', '65536', '9339.5'])(
   'disables CDP for env port %j',
   (envPort) => expect(resolveDevCdpPort({ ...dev, envPort })).toBeNull(),
 );
 
-it('applies both CDP switches for a dev build', () => {
+it('applies ephemeral CDP switches by default for a dev build', () => {
+  const appendSwitch = vi.fn();
+  expect(applyDevCdp(dev, { appendSwitch })).toBe(0);
+  expect(appendSwitch.mock.calls).toEqual([
+    ['remote-debugging-address', '127.0.0.1'],
+    ['remote-debugging-port', '0'],
+  ]);
+});
+
+it('applies fixed CDP switches when overridden by env', () => {
   const appendSwitch = vi.fn();
   expect(applyDevCdp({ ...dev, envPort: '9444' }, { appendSwitch })).toBe(9444);
   expect(appendSwitch.mock.calls).toEqual([
@@ -87,6 +100,6 @@ it.each([
   expect(app.commandLine.hasSwitch).toHaveBeenCalledWith('remote-debugging-port');
   expect(app.commandLine.appendSwitch.mock.calls).toEqual(devBuild && !hasExplicitPortSwitch ? [
     ['remote-debugging-address', '127.0.0.1'],
-    ['remote-debugging-port', '9339'],
+    ['remote-debugging-port', '0'],
   ] : []);
 });
