@@ -5,12 +5,12 @@ import { appIdentity, IS_DEV_BUILD } from '@shared/app';
 import { argument } from './paths';
 
 export const DEV_CDP_HOST = '127.0.0.1';
-export const DEV_CDP_PORT = 9339;
+export const DEV_CDP_PORT = 0;
 export const DEV_CDP_PORT_ENV = 'LUDYRUDY_CDP_PORT';
 export const MIN_PORT = 1;
 export const MAX_PORT = 65_535;
 
-const DEV_CDP_OPT_OUT_VALUES = new Set(['0', 'off', 'false', 'disabled', 'none']);
+const DEV_CDP_OPT_OUT_VALUES = new Set(['off', 'false', 'disabled', 'none']);
 
 export interface DevCdpContext {
   devBuild: boolean;
@@ -36,7 +36,7 @@ export function resolveDevCdpPort(context: DevCdpContext): number | null {
   if (DEV_CDP_OPT_OUT_VALUES.has(envPort) || !/^\d+$/.test(envPort)) return null;
 
   const port = Number(envPort);
-  return port >= MIN_PORT && port <= MAX_PORT ? port : null;
+  return port === DEV_CDP_PORT || (port >= MIN_PORT && port <= MAX_PORT) ? port : null;
 }
 
 export function applyDevCdp(
