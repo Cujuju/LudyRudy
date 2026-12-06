@@ -18,14 +18,16 @@ import { getSettings, onSettingsChange, updateSettings } from './settingsStore';
 import { createTray } from './tray';
 import { startUpdateInstaller } from './updateInstaller';
 import { updates } from './updater';
-import { createMainWindow, isQuitting, mainWindow, markQuitting, showMainWindow, syncWindowBackground } from './window';
+import { createActivationGate, createMainWindow, isQuitting, mainWindow, markQuitting, syncWindowBackground } from './window';
 
 // Dev loads package.json, which has no real version; packaged builds carry it (electron-builder.ts).
 if (!app.isPackaged) app.setVersion(__APP_VERSION__);
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (app.isReady()) showMainWindow(); });
+  const activation = createActivationGate();
+  app.on('second-instance', activation.activate);
+  app.on('activate', activation.activate);
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
   void app.whenReady().then(() => {
@@ -124,7 +126,7 @@ else {
     applyLoginSettings();
     const minimized = process.argv.includes(LOGIN_MINIMIZED_ARG) || getSettings().general.startMinimized;
     createMainWindow(minimized);
-    app.on('activate', showMainWindow);
+    activation.markInitialized();
     startUpdateInstaller();
     updates.setAutoCheck(getSettings().updates.autoCheck);
     publish();
