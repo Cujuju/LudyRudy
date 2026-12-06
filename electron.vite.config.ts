@@ -42,7 +42,7 @@ export default defineConfig(({ command }) => {
         alias: { ...shared, '@': resolve(root, 'src/renderer/src') },
         conditions: [sourceCondition, ...defaultClientConditions], dedupe: ['solid-js'],
       },
-      server: { fs: { allow: [root, resolve(root, '../solidjs-toolkit')] } },
+      server: { host: '127.0.0.1', fs: { allow: [root, resolve(root, '../solidjs-toolkit')] } },
       build: { rollupOptions: { input: {
         index: resolve(root, 'src/renderer/index.html'), notice: resolve(root, 'src/renderer/notice.html'),
       } } },
