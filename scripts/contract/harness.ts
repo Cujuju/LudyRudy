@@ -58,7 +58,10 @@ export function createConfig(rc: RcloneClient, name: string, type: string, param
 }
 
 export function remoteService(rc: RcloneClient) {
-  return openRemotes({ client: () => rc, isCurrentClient: (client) => client === rc, platform: () => process.platform }, {
+  return openRemotes({
+    client: () => rc, isCurrentClient: (client) => client === rc, platform: () => process.platform,
+    references: () => ({ profiles: [], jobs: [], configId: null }),
+  }, {
     token: () => { throw new Error('RC contract tests cannot authorize against a cloud provider.'); },
   });
 }

@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
+import { dependentsMessage, remoteDependents } from '@shared/remoteDependents';
 import { remotePath } from '@shared/remotePath';
-import type { CryptDraft, PendingRemoteConfig, ProviderInfo, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, RemoteParameters, RemoteRootFeatures, RemoteSummary } from '@shared/types';
+import type { CryptDraft, MountProfile, PendingRemoteConfig, ProviderInfo, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, RemoteParameters, RemoteRootFeatures, RemoteSummary, SyncJob } from '@shared/types';
 import type { AuthorizationConfig, RcloneAuth } from './rcloneAuth';
 import { describeFs, RcloneClient, remoteFs, validRemoteName } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
@@ -123,9 +124,12 @@ async function validateCryptParameters(rc: RcloneClient, remotes: RemoteSummary[
   config.remote = remoteFs(target.remote, path);
 }
 
-type RemoteContext = Pick<RcloneSupervisor, 'client' | 'isCurrentClient'> & { platform: () => string | null };
+type RemoteContext = Pick<RcloneSupervisor, 'client' | 'isCurrentClient'> & {
+  platform: () => string | null;
+  references: () => { profiles: MountProfile[]; jobs: SyncJob[]; configId: string | null };
+};
 
-export function openRemotes({ client, isCurrentClient, platform }: RemoteContext, auth: Pick<RcloneAuth, 'token'>) {
+export function openRemotes({ client, isCurrentClient, platform, references }: RemoteContext, auth: Pick<RcloneAuth, 'token'>) {
   const write = createSerialQueue();
   const usesWindowsPaths = () => platform() === 'win32';
   const continuations = new Map<string, ConfigContinuation>();
@@ -323,7 +327,10 @@ export function openRemotes({ client, isCurrentClient, platform }: RemoteContext
         const rc = client();
         const remotes = await rc.listRemotes(windows);
         requireWritableRemote(remotes.find((remote) => remote.name === name));
+        const mounts = (await rc.observeMounts(windows)).map(({ source, view }) => ({ fs: source, mountPoint: view.mountPoint }));
         if (!isCurrentClient(rc)) throw new Error('The rclone connection changed.');
+        const message = dependentsMessage(name, remoteDependents(name, { ...references(), remotes, mounts }));
+        if (message !== null) throw new Error(message);
         await rc.call('config/delete', { name });
         continuations.delete(name);
       });

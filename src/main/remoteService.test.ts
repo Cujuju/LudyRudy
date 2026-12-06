@@ -23,6 +23,7 @@ const fixture = (
         return Response.json(responses.shift() ?? {});
       }
       case '/config/update': return Response.json(responses.shift() ?? {});
+      case '/mount/listmounts': return Response.json({ mountPoints: [] });
       case '/operations/fsinfo': return Response.json(fsInfo[JSON.parse(String(options?.body)).fs] ?? {});
       case '/config/providers': return Response.json({ providers: [
         { Name: 'z-other', Prefix: 'other', Description: 'Other', Options: [] },
@@ -51,7 +52,8 @@ const fixture = (
   const client = new RcloneClient('http://localhost:5572');
   const token = vi.fn(() => secret());
   const platform = () => daemon.hostPlatform;
-  return { fetch, daemon, token, service: openRemotes({ client: () => client, isCurrentClient: () => daemon.connected, platform }, { token }) };
+  const references = () => ({ profiles: [], jobs: [], configId: null });
+  return { fetch, daemon, token, service: openRemotes({ client: () => client, isCurrentClient: () => daemon.connected, platform, references }, { token }) };
 };
 
 const crypt = (targetRemote: string): CryptDraft => ({
@@ -123,6 +125,28 @@ describe('environment remotes', () => {
     const paths = fetch.mock.calls.map(([url]) => new URL(String(url)).pathname);
     expect(paths).not.toContain('/config/update');
     expect(paths).not.toContain('/config/delete');
+  });
+});
+
+describe('remote deletion', () => {
+  it('refuses a remote with an active mount and sends no config/delete', async () => {
+    const { service, fetch } = fixture({ drive: { type: 'sftp' } });
+    const fallback = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (url, init) => String(url).endsWith('/mount/listmounts')
+      ? Response.json({ mountPoints: [{ Fs: 'drive{abc}:path', MountPoint: '/mnt/drive' }] })
+      : fallback(url, init));
+
+    await expect(service.deleteRemote('drive')).rejects.toThrow('Remove what uses drive first: mounted drives /mnt/drive.');
+    const paths = fetch.mock.calls.map(([url]) => new URL(String(url)).pathname);
+    expect(paths).not.toContain('/config/delete');
+  });
+
+  it('deletes a remote without dependents', async () => {
+    const { service, fetch } = fixture({ drive: { type: 'sftp' } });
+
+    await expect(service.deleteRemote('drive')).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenLastCalledWith(new URL('http://localhost:5572/config/delete'),
+      expect.objectContaining({ body: JSON.stringify({ name: 'drive' }) }));
   });
 });
 

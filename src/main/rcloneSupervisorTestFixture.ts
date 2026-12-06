@@ -114,7 +114,9 @@ export function registerDaemonIpc(daemon: ReturnType<typeof openDaemon>, setting
     managed: () => false, mountBackendAvailable: () => true, reveal: vi.fn(),
   });
   registerIpc({
-    daemon, auth, remotes: openRemotes(context, auth), mounts,
+    daemon, auth, remotes: openRemotes({
+      ...context, references: () => ({ profiles: settings.mounts, jobs: settings.jobs, configId: daemon.current().daemon.configId }),
+    }, auth), mounts,
     jobs: openJobManager({ ...context, jobs: () => settings.jobs, save: saveJobs, hasRemote: () => true, change: vi.fn() }),
     current: daemon.current, refresh: daemon.refresh, ...publisher, sendNotice: vi.fn(),
   });

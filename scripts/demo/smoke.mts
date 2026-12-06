@@ -121,6 +121,7 @@ export async function smoke(): Promise<string[]> {
       if (await api.bandwidthLimit('1M') !== '1Mi' || !(await api.completedTransfers()).length) return false;
       const vault = (await api.refresh()).remotes.find(({ name }) => name === 'smoke-vault');
       if (vault?.directoryNameEncryption !== false || 'password' in vault.config) return false;
+      await api.deleteJob(job.id);
       await api.deleteRemote('smoke-vault');
       await api.deleteRemote('smoke-files');
       return true;

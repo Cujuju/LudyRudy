@@ -1,6 +1,7 @@
 import '../styles/remotes.css';
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import { Activity, Copy, FolderOpen, LockKeyhole, Pencil, Plus, Trash2 } from 'lucide-solid';
+import { dependentsMessage, remoteDependents } from '@shared/remoteDependents';
 import type { MountProfile, RemoteSummary } from '@shared/types';
 import { CryptDrawer } from '../components/CryptDrawer';
 import { MountButton, MountRow, Prerequisites } from '../components/MountLedger';
@@ -60,6 +61,13 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible:
     }
     return routes;
   });
+  const deleteBlocker = createMemo(() => {
+    if (remote().source !== 'file') return null;
+    const snapshot = props.store.snapshot();
+    const settings = props.store.settings();
+    return dependentsMessage(props.name, remoteDependents(props.name, { remotes: remotes(), mounts: snapshot?.mounts ?? [],
+      profiles: settings.mounts, jobs: settings.jobs, configId: snapshot?.daemon.configId ?? null }));
+  });
   const scope = () => props.store.daemonScope();
   const browse = (path: string) => <button class="button route-button" title={`Browse ${props.name}:${path}`}
     onClick={() => { props.store.setBrowserTarget({ remote: props.name, path }); props.navigate('Browser'); }}><FolderOpen size={14} />Browse</button>;
@@ -68,8 +76,11 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible:
   const configurationActions = () => <>
     <button class="icon-button" aria-label={remote().isCrypt ? "Edit vault" : "Edit"} title={remote().isCrypt ? "Edit vault" : "Edit"} onClick={() => props.open({ kind: 'edit', remote: remote() })}><Pencil size={16} /></button>
     <Show when={remote().isCrypt}><button class="icon-button" aria-label="Use as template" title="Use as template" onClick={() => props.open({ kind: 'crypt', template: remote() })}><Copy size={15} /></button></Show>
-    <Confirm label={remote().isCrypt ? "Delete vault" : "Delete"} icon={<Trash2 size={16} />} question={`Delete ${props.name} from rclone configuration?`} disabled={action.pending()}
-      action={() => window.api.deleteRemote(props.name)} />
+    <Show when={deleteBlocker()} fallback={
+      <Confirm label={remote().isCrypt ? "Delete vault" : "Delete"} icon={<Trash2 size={16} />} question={`Delete ${props.name} from rclone configuration?`} disabled={action.pending()}
+        action={() => window.api.deleteRemote(props.name)} />}>{(blocker) =>
+      <button type="button" class="icon-button danger-text" aria-label={remote().isCrypt ? "Delete vault" : "Delete"} title={blocker()} disabled><Trash2 size={16} /></button>}
+    </Show>
   </>;
   return (
     <article class="remote-well" classList={{ 'vault-well': remote().isCrypt }} aria-label={props.name} data-remote={props.name}>
@@ -115,6 +126,7 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible:
         </section>}</Show>}
       </For>
       <Feedback action={action} />
+      <Show when={deleteBlocker()}>{(blocker) => <p class="banner" role="status">{blocker()}</p>}</Show>
       <For each={children().filter((name) => props.visible.has(name))}>{(name) => <RemoteRow {...props} name={name} />}</For>
     </article>
   );

@@ -54,7 +54,13 @@ else {
     });
     const auth = openAuth((session) => send(EVENTS.onAuth, session));
     const platform = () => daemon.current().daemon.hostPlatform;
-    const remotes = openRemotes({ client: daemon.client, isCurrentClient: daemon.isCurrentClient, platform }, auth);
+    const remotes = openRemotes({
+      client: daemon.client, isCurrentClient: daemon.isCurrentClient, platform,
+      references: () => {
+        const { mounts, jobs } = getSettings();
+        return { profiles: mounts, jobs, configId: daemon.current().daemon.configId };
+      },
+    }, auth);
     const mounts = openMountManager({
       verifyIdentity: daemon.verifyIdentity, logInfo: daemon.logInfo,
       client: daemon.client, profiles: () => getSettings().mounts, save: (mounts) => { updateSettings({ mounts }); },
