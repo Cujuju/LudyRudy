@@ -114,18 +114,22 @@ function Format-CmdArg([string]$Value) {
     if ($Value -match '[\s&|<>^"]') { '"' + ($Value -replace '"', '\"') + '"' } else { $Value }
 }
 
+function Stop-DesktopHandoff([string]$Message) {
+    [Console]::Error.WriteLine($Message)
+    $Message | Set-Content -LiteralPath $log
+    exit 1
+}
+
 # Non-Default desktops (e.g. agent sandboxes like WinSta0\exebox-*) have no user shell or tray;
 # hand off to the registered interactive Scheduled Task so the app starts on WinSta0\Default.
 $desktop = Get-CurrentDesktopName
 if ($desktop -ne $interactiveDesktop) {
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     if (-not $task) {
-        [Console]::Error.WriteLine("Cannot launch $Name from non-interactive desktop '$desktop': Scheduled Task '$TaskName' is not registered. Run the repo's dev:shortcut script once to register it.")
-        exit 1
+        Stop-DesktopHandoff "Cannot launch $Name from non-interactive desktop '$desktop': Scheduled Task '$TaskName' is not registered. Run the repo's dev:shortcut script once to register it."
     }
     if (-not ($task.Actions.Arguments -clike '*$(Arg0)*')) {
-        [Console]::Error.WriteLine("Scheduled Task '$TaskName' predates launch requests. Run the repo's dev:shortcut script again to register it.")
-        exit 1
+        Stop-DesktopHandoff "Scheduled Task '$TaskName' predates launch requests. Run the repo's dev:shortcut script again to register it."
     }
     if ($AfterExit) {
         $waitLock = [Threading.Mutex]::new($false, $MutexName)
