@@ -170,7 +170,7 @@ fieldset > .button { justify-self: start; }
 .folder-picker-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .folder-picker-chevron { flex-shrink: 0; color: var(--color-text-muted); opacity: 0.65; }
 .folder-picker-item:is(:hover, :focus-visible) .folder-picker-chevron { color: var(--color-text); opacity: 1; }
-.folder-picker-notice { padding: var(--spacing-2) var(--spacing-3) 0; }
+.folder-picker-notice { padding: var(--spacing-2) var(--spacing-3); }
 .folder-picker-notice .banner { font-size: var(--text-body); }
 .folder-picker-notice .banner svg { flex-shrink: 0; color: var(--color-amber); }
 .folder-picker-footer {

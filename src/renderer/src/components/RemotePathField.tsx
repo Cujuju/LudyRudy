@@ -31,7 +31,7 @@ export function RemotePathField(props: RemotePathFieldProps) {
   const target = createMemo<{ remote: string; scope: DaemonScope; key: string } | false>(() => {
     const currentScope = scope();
     const key = sessionKey();
-    return connected() && currentScope && key && props.remote
+    return props.mode === 'crypt' && connected() && currentScope && key && props.remote
       ? { remote: props.remote, scope: currentScope, key: `${key}\0${props.remote}` }
       : false;
   }, false, {

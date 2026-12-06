@@ -169,11 +169,11 @@ export function Storage(props: PageProps) {
         switch (current.kind) {
           case 'add': return <RemoteDrawer store={props.store} close={close} />;
           case 'edit': return <RemoteDrawer store={props.store} remote={current.remote} close={close} />;
-          case 'crypt': return <CryptDrawer remotes={remotes()} template={current.template} close={close} saved={(remote, mount) => {
+          case 'crypt': return <CryptDrawer store={props.store} remotes={remotes()} template={current.template} target={current.target} close={close} saved={(remote, mount) => {
             if (mount) setDrawer({ kind: 'mount', remote });
             else close();
           }} />;
-          case 'mount': return <MountDrawer profile={current.profile} remote={current.remote} remotes={remotes()} cache={props.store.settings().daemon.defaultVfsCacheMode}
+          case 'mount': return <MountDrawer store={props.store} profile={current.profile} remote={current.remote} remotes={remotes()} cache={props.store.settings().daemon.defaultVfsCacheMode}
             daemon={props.store.snapshot()?.daemon} backendAvailable={props.store.snapshot()?.prereqs.mountBackend.available ?? false} close={close} />;
         }
       }}</Show>

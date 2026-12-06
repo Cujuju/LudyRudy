@@ -6,12 +6,14 @@ import { useAction } from '../lib/actions';
 import { remoteOptions } from '../lib/remotes';
 import { ProviderIcon } from './ProviderIcon';
 import { RemoteConfigStep, useRemoteConfiguration } from './RemoteConfigStep';
+import { RemotePathField } from './RemotePathField';
 import { Drawer, Feedback, FormActions, SecretInput, Select, Segmented, Toggle } from './ui';
+import type { AppStore } from '../store';
 
 const CIPHER_MODES = ['standard', 'obfuscate', 'off'] as const;
 const VAULT_SECRET_BITS = 256;
 
-export function CryptDrawer(props: { remotes: RemoteSummary[]; template?: RemoteSummary; target?: string; close: () => void; saved: (remote: string, mount: boolean) => void }) {
+export function CryptDrawer(props: { store: AppStore; remotes: RemoteSummary[]; template?: RemoteSummary; target?: string; close: () => void; saved: (remote: string, mount: boolean) => void }) {
   function templateSettings(remote?: RemoteSummary) {
     const firstTarget = props.target ?? props.remotes[0]?.name ?? '';
     const savedTarget = remote?.targetPath != null && remote.targetRemote;
@@ -60,8 +62,10 @@ export function CryptDrawer(props: { remotes: RemoteSummary[]; template?: Remote
                 options={remoteOptions(props.remotes)} placeholder="Choose a remote" onChange={(value) => setDraft('targetRemote', value)} />
             </span>
           </label>
-          <label class="field">Storage subfolder<input class="path" placeholder="Remote root" value={draft.targetPath}
-            onInput={(event) => setDraft('targetPath', event.currentTarget.value)} /></label>
+          <RemotePathField store={props.store} remote={hasTarget() ? draft.targetRemote : ''}
+            remoteType={selectedRemote()?.type} value={draft.targetPath}
+            label="Storage subfolder" mode="crypt" disabled={action.pending() || !!configuration()}
+            onInput={(value) => setDraft('targetPath', value)} />
           <label class="field">Vault name<input required name="vaultName" value={draft.name} onInput={(event) => setDraft('name', event.currentTarget.value)} /></label>
           <SecretInput label="Vault password" value={draft.password} required={!draft.template} placeholder={secretHint()} onInput={(value) => setDraft('password', value)}>
             <button type="button" class="button input-addon" aria-label="Generate password" title={`Generate ${VAULT_SECRET_BITS}-bit password`}
