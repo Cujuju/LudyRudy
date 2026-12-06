@@ -11,7 +11,7 @@ import {
   visibleProviderOptions,
 } from '../lib/remoteOptions';
 import { providerName, remoteOptions } from '../lib/remotes';
-import { formatCryptRemoteOption, parseCryptRemoteOption } from '../lib/remotePathField';
+import { formatCryptRemoteOption, parseCryptRemoteOption, validateTypedRemotePath } from '../lib/remotePathField';
 import type { AppStore } from '../store';
 import { ProviderCatalogDialog } from './ProviderCatalogDialog';
 import { ProviderIcon } from './ProviderIcon';
@@ -97,8 +97,12 @@ function CryptTargetOption(props: {
 }) {
   const remotes = createMemo(() => (props.store.snapshot()?.remotes ?? []).filter((remote) => remote.name !== props.selfName));
   const raw = () => String(optionValue(props.option, props.values) ?? '');
-  const useStructured = untrack(() => !(props.edit && props.option.sensitive)
-    && (!props.edit || parseCryptRemoteOption(props.initialRemote, remotes(), props.selfName).structured));
+  const useStructured = untrack(() => {
+    if (props.edit && props.option.sensitive) return false;
+    if (!props.edit) return true;
+    const initial = parseCryptRemoteOption(props.initialRemote, remotes(), props.selfName);
+    return initial.structured && validateTypedRemotePath(initial.targetPath, false) === null;
+  });
   const parsed = createMemo(() => parseCryptRemoteOption(raw(), remotes(), props.selfName));
   const targetRemote = () => {
     const current = parsed();

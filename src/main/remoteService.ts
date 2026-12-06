@@ -110,7 +110,8 @@ async function validateCryptParameters(rc: RcloneClient, remotes: RemoteSummary[
   const target = typeof config.remote === 'string' ? describeFs(config.remote, windows) : undefined;
   if (!target?.remote || target.path === null) throw new Error('Invalid rclone remote name.');
   requireRemoteName(target.remote, windows);
-  const path = remotePath(target.path, true, null);
+  const normalized = remotePath(target.path, true, null);
+  const path = normalized.trim() ? normalized : '';
   const fs = await cryptRootToProbe(rc, remotes, target.remote, windows, path, name);
   if (fs !== null && requiresBucket(await rc.fsFeaturesAt(fs))) {
     throw new Error('Choose a bucket or share subfolder for this storage remote.');

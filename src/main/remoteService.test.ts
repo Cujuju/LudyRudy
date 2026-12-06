@@ -288,12 +288,19 @@ describe('crypt service', () => {
       ? service.createCryptRemote({ ...draft, targetPath: path })
       : service.updateRemote({ name: draft.name, type: 'crypt', parameters: { remote: `Oona:${path}` } });
 
-    await expect(save('')).rejects.toThrow(bucketRequired);
+    const rootPaths = ['', ' '];
+    for (const path of rootPaths) await expect(save(path)).rejects.toThrow(bucketRequired);
     await expect(save('./Share/private/')).resolves.toEqual({ state: 'complete' });
     const [url, options] = fetch.mock.lastCall!;
     expect(new URL(String(url)).pathname).toBe(`/config/${action}`);
     expect(JSON.parse(String(options?.body)).parameters.remote).toBe('Oona:Share/private');
-    expect(fetch.mock.calls.filter(([input]) => String(input).endsWith('/operations/fsinfo'))).toHaveLength(1);
+    expect(fetch.mock.calls.filter(([input]) => String(input).endsWith('/operations/fsinfo'))).toHaveLength(rootPaths.length);
+  });
+
+  it('preserves leading spaces in nonblank crypt folder names', async () => {
+    const { service, fetch } = fixture({ 'named-local': { type: 'local' } });
+    await expect(service.createCryptRemote({ ...crypt('named-local'), targetPath: ' vault' })).resolves.toEqual({ state: 'complete' });
+    expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body)).parameters.remote).toBe('named-local: vault');
   });
 
   it.each(['linux', 'darwin', 'win32'])('rejects invalid crypt paths on %s', async (platform) => {

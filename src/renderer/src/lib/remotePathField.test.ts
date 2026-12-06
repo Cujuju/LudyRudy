@@ -6,16 +6,18 @@ import {
 } from './remotePathField';
 
 describe('parseCryptRemoteOption', () => {
-  const remotes: RemoteSummary[] = [{
-    name: 'smb', type: 'smb', isCrypt: false, targetRemote: null, targetPath: null,
+  const remotes: RemoteSummary[] = [
+    { name: 'smb', type: 'smb' }, { name: 'named-local', type: 'local' }, { name: 'gdrive', type: 'drive' },
+  ].map((remote) => ({
+    ...remote, isCrypt: false, targetRemote: null, targetPath: null,
     filenameEncryption: null, directoryNameEncryption: null, config: {},
-  }];
+  }));
 
   it('starts with empty structured fields', () => {
     expect(parseCryptRemoteOption('', remotes)).toEqual({ structured: true, targetRemote: '', targetPath: '' });
   });
 
-  it.each(['', 'Share/vault:archive', 'Share\\vault'])('preserves the configured remote path %j', (targetPath) => {
+  it.each(['', 'Share/vault:archive', '..', 'Share\\vault'])('keeps configured remote draft %j structured', (targetPath) => {
     expect(parseCryptRemoteOption(`smb:${targetPath}`, remotes)).toEqual({
       structured: true, targetRemote: 'smb', targetPath,
     });
@@ -24,6 +26,14 @@ describe('parseCryptRemoteOption', () => {
   it.each(['smb,case_insensitive=false:Share', ':smb:Share', 'C:\\vault', '/tmp/vault', 'missing:vault'])(
     'preserves raw options for %j', (raw) => {
       expect(parseCryptRemoteOption(raw, remotes)).toEqual({ structured: false, raw });
+    },
+  );
+
+  it.each(['named-local:/tmp/vault', 'gdrive:\\Personal-Drive', 'smb:Share\\vault'])(
+    'flags unsupported saved paths %j for raw fallback validation', (raw) => {
+      const parsed = parseCryptRemoteOption(raw, remotes);
+      expect(parsed.structured).toBe(true);
+      if (parsed.structured) expect(validateTypedRemotePath(parsed.targetPath, false)).not.toBeNull();
     },
   );
 
@@ -73,6 +83,11 @@ describe('validateTypedRemotePath', () => {
     expect(validateTypedRemotePath('Share/vault', true)).toBeNull();
     expect(validateTypedRemotePath('', false)).toBeNull();
     expect(validateTypedRemotePath('./', true)).toBe('Choose a bucket or share subfolder for this remote.');
+  });
+
+  it('requires a bucket or share subfolder for whitespace-only input while preserving nonblank spaces', () => {
+    expect(validateTypedRemotePath('   ', true)).toBe('Choose a bucket or share subfolder for this remote.');
+    expect(validateTypedRemotePath(' vault', true)).toBeNull();
   });
 
   it.each(['Share\\vault', '/Share', 'Share/../vault'])('rejects invalid remote paths %j', (path) => {

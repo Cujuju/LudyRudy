@@ -55,6 +55,6 @@ export function validateTypedRemotePath(value: string, requireSubfolder: boolean
   } catch {
     return 'Use forward slashes without a leading slash, backslash, or .. segment.';
   }
-  if (requireSubfolder && !normalized) return 'Choose a bucket or share subfolder for this remote.';
+  if (requireSubfolder && !normalized.trim()) return 'Choose a bucket or share subfolder for this remote.';
   return null;
 }
