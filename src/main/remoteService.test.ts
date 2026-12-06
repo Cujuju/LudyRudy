@@ -2,9 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CryptDraft } from '@shared/types';
 import { generateSecret, openRemotes, requireRemoteName } from './remoteService';
 import { RcloneClient } from './rcloneClient';
+import type { RcResponse } from './rcloneResponses';
 
 const secret = () => crypto.randomUUID();
-const fixture = (dump: Record<string, Record<string, string>>, responses: Record<string, unknown>[] = []) => {
+const fixture = (
+  dump: Record<string, Record<string, string>>, responses: Record<string, unknown>[] = [],
+  fsInfo: Record<string, RcResponse<'operations/fsinfo'>> = {},
+) => {
   const daemon = { executeId: 'rclone-instance', configPath: '/fixture/rclone.conf', connected: true, hostPlatform: 'linux' };
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, options) => {
     switch (new URL(String(input)).pathname) {
@@ -19,6 +23,7 @@ const fixture = (dump: Record<string, Record<string, string>>, responses: Record
         return Response.json(responses.shift() ?? {});
       }
       case '/config/update': return Response.json(responses.shift() ?? {});
+      case '/operations/fsinfo': return Response.json(fsInfo[JSON.parse(String(options?.body)).fs] ?? {});
       case '/config/providers': return Response.json({ providers: [
         { Name: 'z-other', Prefix: 'other', Description: 'Other', Options: [] },
         { Name: 'crypt', Prefix: 'crypt', Description: 'Crypt', Options: [{ Name: 'password', IsPassword: true, Default: secret() }] },
@@ -53,6 +58,8 @@ const crypt = (targetRemote: string): CryptDraft => ({
   name: 'vault', targetRemote, targetPath: 'private', password: secret(), salt: secret(),
   filenameEncryption: 'standard', directoryNameEncryption: true,
 });
+const bucketFeatures = { Features: { BucketBased: true, BucketBasedRootOK: false } };
+const bucketRequired = 'Choose a bucket or share subfolder for this storage remote.';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -259,6 +266,8 @@ describe('crypt service', () => {
     await expect(service.createCryptRemote(crypt('vault'))).rejects.toThrow('Circular crypt');
     await expect(service.createCryptRemote(crypt('outer'))).rejects.toThrow('Circular crypt');
     expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/config/create'))).toBe(false);
+    await expect(service.remoteFeatures('missing')).rejects.toThrow('Unknown rclone remote.');
+    await expect(service.remoteFeatures('outer')).rejects.toThrow('Circular crypt remote chain.');
   });
 
   it('rejects an update that introduces a cycle through another crypt remote', async () => {
@@ -266,5 +275,119 @@ describe('crypt service', () => {
       outer: { type: 'crypt', remote: 'inner:' }, inner: { type: 'crypt', remote: 'drive:' }, drive: { type: 'drive' },
     });
     await expect(service.updateRemote({ name: 'inner', type: 'crypt', parameters: { remote: 'outer:' } })).rejects.toThrow('Circular crypt');
+  });
+
+  it.each(['create', 'update'] as const)('requires a bucket path on crypt %s and normalizes it', async (action) => {
+    const smb = { type: 'smb' };
+    const draft = crypt('Oona');
+    const { service, fetch } = fixture(
+      action === 'create' ? { Oona: smb } : { Oona: smb, vault: { type: 'crypt', remote: 'Oona:Share' } },
+      [], { 'Oona:': bucketFeatures },
+    );
+    const save = (path: string) => action === 'create'
+      ? service.createCryptRemote({ ...draft, targetPath: path })
+      : service.updateRemote({ name: draft.name, type: 'crypt', parameters: { remote: `Oona:${path}` } });
+
+    const rootPaths = ['', ' '];
+    for (const path of rootPaths) await expect(save(path)).rejects.toThrow(bucketRequired);
+    await expect(save('./Share/private/')).resolves.toEqual({ state: 'complete' });
+    const [url, options] = fetch.mock.lastCall!;
+    expect(new URL(String(url)).pathname).toBe(`/config/${action}`);
+    expect(JSON.parse(String(options?.body)).parameters.remote).toBe('Oona:Share/private');
+    expect(fetch.mock.calls.filter(([input]) => String(input).endsWith('/operations/fsinfo'))).toHaveLength(rootPaths.length);
+  });
+
+  it('preserves leading spaces in nonblank crypt folder names', async () => {
+    const { service, fetch } = fixture({ 'named-local': { type: 'local' } });
+    await expect(service.createCryptRemote({ ...crypt('named-local'), targetPath: ' vault' })).resolves.toEqual({ state: 'complete' });
+    expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body)).parameters.remote).toBe('named-local: vault');
+  });
+
+  it.each(['linux', 'darwin', 'win32'])('rejects invalid crypt paths on %s', async (platform) => {
+    const { service, daemon } = fixture({ Oona: { type: 'smb' }, vault: { type: 'crypt', remote: 'Oona:Share' } });
+    daemon.hostPlatform = platform;
+    for (const path of ['\\Personal-Drive', '/Share', 'Share/../private']) {
+      await expect(service.createCryptRemote({ ...crypt('Oona'), name: 'new-vault', targetPath: path })).rejects.toThrow('Invalid remote path.');
+      await expect(service.updateRemote({ name: 'vault', type: 'crypt', parameters: { remote: `Oona:${path}` } }))
+        .rejects.toThrow('Invalid remote path.');
+    }
+  });
+
+  it('requires an intermediate crypt to be anchored when wrapping a bucket-based remote', async () => {
+    const inner = { type: 'crypt', remote: 'smb:' };
+    const { service } = fixture({ smb: { type: 'smb' }, inner }, [], { 'smb:': bucketFeatures });
+    await expect(service.createCryptRemote(crypt('inner'))).rejects.toThrow(bucketRequired);
+    inner.remote = 'smb:Share';
+    await expect(service.createCryptRemote({ ...crypt('inner'), targetPath: '' })).resolves.toEqual({ state: 'complete' });
+  });
+
+  it('requires a share on the final backing edge of a three-hop crypt chain', async () => {
+    const { service } = fixture({
+      outer: { type: 'crypt', remote: 'middle:' },
+      middle: { type: 'crypt', remote: 'inner:Share' },
+      inner: { type: 'crypt', remote: 'smb:' },
+      smb: { type: 'smb' },
+    }, [], { 'smb:': bucketFeatures });
+    await expect(service.createCryptRemote(crypt('outer'))).rejects.toThrow(bucketRequired);
+    await expect(service.remoteFeatures('outer')).resolves.toMatchObject({ requiresBucket: true });
+  });
+
+  it.each([['/tmp/vault', 'linux'], ['C:\\vault', 'win32']])('can wrap a crypt remote with saved local path %s', async (path, platform) => {
+    const { service, daemon } = fixture({
+      inner: { type: 'crypt', remote: `named-local:${path}` },
+      'named-local': { type: 'local' },
+    });
+    daemon.hostPlatform = platform;
+    await expect(service.createCryptRemote(crypt('inner'))).resolves.toEqual({ state: 'complete' });
+  });
+
+  it('can wrap a crypt remote with a saved inline share', async () => {
+    const fs = 'smb,case_insensitive=false:Share';
+    const { service } = fixture({
+      inner: { type: 'crypt', remote: fs }, smb: { type: 'smb' },
+    }, [], { 'smb:': bucketFeatures, [fs]: { ...bucketFeatures, Root: 'Share' } });
+    await expect(service.createCryptRemote(crypt('inner'))).resolves.toEqual({ state: 'complete' });
+    await expect(service.remoteFeatures('inner')).resolves.toMatchObject({ requiresBucket: false });
+  });
+
+  it('probes the exact saved inline target when the share is missing', async () => {
+    const fs = 'smb,case_insensitive=false:';
+    const { service, fetch } = fixture({
+      inner: { type: 'crypt', remote: fs }, smb: { type: 'smb' },
+    }, [], { 'smb:': bucketFeatures, [fs]: { ...bucketFeatures, Root: '' } });
+    await expect(service.createCryptRemote(crypt('inner'))).rejects.toThrow(bucketRequired);
+    expect(fetch.mock.lastCall?.[1]?.body).toBe(JSON.stringify({ fs }));
+  });
+
+  it('preserves saved inline crypt hops without assuming the inner default', async () => {
+    const { service } = fixture({
+      middle: { type: 'crypt', remote: "inner,remote='smb:Share':" },
+      inner: { type: 'crypt', remote: 'smb:' },
+      smb: { type: 'smb' },
+    }, [], { 'smb:': bucketFeatures });
+    await expect(service.createCryptRemote(crypt('middle'))).resolves.toEqual({ state: 'complete' });
+  });
+
+  it('accepts an empty crypt path when the target has a configured root', async () => {
+    const { service } = fixture({ alias: { type: 'alias' } }, [], { 'alias:': { ...bucketFeatures, Root: 'Share' } });
+    await expect(service.createCryptRemote({ ...crypt('alias'), targetPath: '' })).resolves.toEqual({ state: 'complete' });
+  });
+
+  it('reports only bucket features for the root picker', async () => {
+    const { service } = fixture({
+      smb: { type: 'smb' },
+      unanchored: { type: 'crypt', remote: 'smb:' },
+      anchored: { type: 'crypt', remote: 'smb:Share' },
+      alias: { type: 'alias' },
+    }, [], {
+      'smb:': bucketFeatures,
+      'anchored:': { Features: { CaseInsensitive: true, BucketBased: true, BucketBasedRootOK: false } },
+      'alias:': { ...bucketFeatures, Root: 'Share' },
+    });
+    const features = { bucketBased: true, bucketBasedRootOk: false };
+    await expect(service.remoteFeatures('smb')).resolves.toEqual({ ...features, requiresBucket: true });
+    await expect(service.remoteFeatures('unanchored')).resolves.toEqual({ ...features, requiresBucket: true });
+    await expect(service.remoteFeatures('anchored')).resolves.toEqual({ ...features, requiresBucket: false });
+    await expect(service.remoteFeatures('alias')).resolves.toEqual({ ...features, requiresBucket: false });
   });
 });

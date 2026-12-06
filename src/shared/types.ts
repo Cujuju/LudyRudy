@@ -50,6 +50,16 @@ export interface RemoteSummary {
   config: Record<string, string>;
 }
 
+export interface RemoteFsFeatures {
+  caseInsensitive: boolean;
+  bucketBased: boolean;
+  bucketBasedRootOk: boolean;
+}
+
+export type RemoteRootFeatures = Pick<RemoteFsFeatures, 'bucketBased' | 'bucketBasedRootOk'> & {
+  requiresBucket: boolean;
+};
+
 export interface ProviderInfo {
   name: string;
   prefix: string;

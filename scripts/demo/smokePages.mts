@@ -136,7 +136,115 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   await page.send('Emulation.setEmulatedMedia', { features: [] });
 }
 
-export async function verifyRemotes({ page, abort, click, contains, escape, input, key }: SmokeDriver) {
+async function verifyRemoteFolderDrawers({ page, abort, click, contains, escape, input }: SmokeDriver, vault: string) {
+  const drawer = 'dialog.drawer[open]';
+  const picker = '.folder-picker-dialog:modal';
+  const drive = '[data-remote="gdrive"]';
+  const smb = '[data-remote="smoke-smb"]';
+  const mountBrowse = 'Browse remote subfolder';
+  const storageBrowse = 'Browse storage subfolder';
+  const subfolder = (browse: string) => `${drawer} input:has(+ button[aria-label="${browse}"])`;
+  const storageRemote = `document.querySelector('${drawer} [role="combobox"][aria-label="Storage remote"]')?.textContent.trim()`;
+  const waitFor = (label: string, expression: string) => until(label, async () => (await page.eval<boolean>(expression)) || null, abort);
+  const pickerButton = (label: string) => `[...document.querySelectorAll('${picker} button')]
+    .find((button) => button.textContent.trim() === ${JSON.stringify(label)})`;
+  const selectFolder = 'Select this folder';
+  const newFolder = 'New folder';
+  const openFolder = async (name: string) => {
+    const button = `[...document.querySelectorAll('${picker} .folder-picker-item:enabled')]
+      .find((item) => item.querySelector('.folder-picker-name')?.textContent === ${JSON.stringify(name)})`;
+    await waitFor(`${name} folder in picker`, `!!(${button})`);
+    await page.eval(`(${button}).click()`);
+  };
+  const expectSubfolder = (browse: string, value: string) => waitFor(`${value} in drawer subfolder field`,
+    `document.querySelector('${subfolder(browse)}')?.value === ${JSON.stringify(value)}`);
+
+  await click('Add mount', drive);
+  await contains('Mount point', drawer);
+  const mountTrigger = `${drawer} button[aria-label="${mountBrowse}"]`;
+  await page.eval(`document.querySelector('${mountTrigger}').focus()`);
+  await click(mountBrowse, drawer);
+  await waitFor('modal folder picker search focus', `document.activeElement?.matches('${picker} input[type=search]')`);
+  await escape();
+  await waitFor('Escape closes the picker and restores focus in the open mount drawer',
+    `!document.querySelector('.folder-picker-dialog') && document.activeElement?.matches('${mountTrigger}')`);
+  await click(mountBrowse, drawer);
+  await openFolder('Photos');
+  await click(selectFolder, picker);
+  await expectSubfolder(mountBrowse, 'Photos');
+  await click('Close drawer', drawer);
+
+  await click('Create vault', drive);
+  await contains('Vault password', drawer);
+  await click('Generate password', drawer);
+  await waitFor('generated password', 'document.querySelector("dialog input[type=password]")?.value.length === 64');
+  await click(storageBrowse, drawer);
+  await openFolder('Documents');
+  await contains('This folder already contains 1 item', `${picker} .folder-picker-notice [role=status]`);
+  await waitFor('non-empty vault folder can be selected', `(${pickerButton(selectFolder)})?.disabled === false`);
+  await click('gdrive:', picker);
+  await waitFor('new folder enabled at Drive root', `(${pickerButton(newFolder)})?.disabled === false`);
+  await click(newFolder, picker);
+  await input(`${picker} input[aria-label="New folder name"]`, 'VaultBox');
+  await click('Create', picker);
+  await contains('VaultBox', `${picker} [aria-current=location]`);
+  await contains('Empty folder. Ready for an encrypted vault.', `${picker} .folder-picker-list`);
+  await click(selectFolder, picker);
+  await expectSubfolder(storageBrowse, 'VaultBox');
+  const invalidPath = '\\Personal-Drive';
+  await input(subfolder(storageBrowse), invalidPath);
+  await contains('Use forward slashes', `${drawer} .field [role=alert]`);
+  await click('Close drawer', drawer);
+
+  if (!await page.eval<boolean>(`window.api.createRemote({ name: 'smoke-smb', type: 'smb', parameters: {} })
+    .then(({ state }) => state === 'complete')`)) throw new Error('Could not create the smoke SMB remote.');
+  try {
+    await page.eval(`(async () => {
+      const { sessionId, configId } = (await window.api.initialize()).snapshot.daemon;
+      await window.api.mkdir({ sessionId, configId }, { remote: 'smoke-smb', path: '' }, 'Personal-Drive');
+    })()`);
+    await contains('smoke-smb', smb);
+    await click('Create vault', smb);
+    await waitFor('SMB preselected as vault storage', `${storageRemote} === 'smoke-smb'`);
+    await contains('This remote requires a bucket or share subfolder.', `${drawer} .field-hint`);
+    await click(storageBrowse, drawer);
+    await contains('Choose a bucket or share below before selecting a folder.', `${picker} .folder-picker-notice [role=status]`);
+    const pickerButtonsDisabled = (disabled: boolean) => `(${pickerButton(selectFolder)})?.disabled === ${disabled} &&
+      (${pickerButton(newFolder)})?.disabled === ${disabled}`;
+    await waitFor('SMB root blocks selection and folder creation', pickerButtonsDisabled(true));
+    await openFolder('Personal-Drive');
+    await waitFor('SMB share allows selection and folder creation', pickerButtonsDisabled(false));
+    await click(selectFolder, picker);
+    await expectSubfolder(storageBrowse, 'Personal-Drive');
+    await click('Close drawer', drawer);
+    const cryptError = (targetPath: string) => page.eval<string>(`(async () => {
+      return window.api.createCryptRemote({ name: 'smoke-smb-vault', targetRemote: 'smoke-smb',
+        targetPath: ${JSON.stringify(targetPath)}, password: await window.api.generateSecret(),
+        filenameEncryption: 'standard', directoryNameEncryption: true }).then(() => '', (error) => error.message);
+    })()`);
+    const rootError = await cryptError('');
+    if (!rootError.includes('bucket or share')) throw new Error(`Unexpected SMB vault root result: ${rootError || 'accepted'}`);
+    const syntaxError = await cryptError(invalidPath);
+    if (!syntaxError.includes('Invalid remote path')) throw new Error(`Unexpected SMB vault path result: ${syntaxError || 'accepted'}`);
+  } finally {
+    await page.eval("window.api.deleteRemote('smoke-smb')");
+  }
+  await waitFor('temporary SMB remote removed', `!document.querySelector('${smb}')`);
+
+  await click('Edit vault', vault);
+  await waitFor('Drive selected as existing vault storage', `${storageRemote} === 'gdrive'`);
+  await expectSubfolder(storageBrowse, 'vault');
+  await click(storageBrowse, drawer);
+  await click('gdrive:', picker);
+  await openFolder('Documents');
+  await waitFor('Documents selectable for existing vault', `(${pickerButton(selectFolder)})?.disabled === false`);
+  await click(selectFolder, picker);
+  await expectSubfolder(storageBrowse, 'Documents');
+  await click('Close drawer', drawer);
+}
+
+export async function verifyRemotes(driver: SmokeDriver) {
+  const { page, abort, click, contains, escape, input, key } = driver;
   await openPage(page, 'Storage', abort);
   const vault = '[data-remote="gdrive"] > [data-remote="gdrive-vault"]';
   if (!await page.eval(`(() => {
@@ -184,14 +292,7 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
   await until('Tab past the last item closes mount options', async () => (await optionsMenuOpen(page, false)) || null, abort);
   await click('Test connection');
   await contains('Connection passed.');
-  await click('Add mount', '[data-remote="gdrive"]');
-  await contains('Mount point', 'dialog[open]');
-  await click('Close drawer', 'dialog[open]');
-  await click('Create vault', '[data-remote="gdrive"]');
-  await contains('Vault password', 'dialog[open]');
-  await click('Generate password', 'dialog[open]');
-  await until('generated password', async () => (await page.eval<boolean>('document.querySelector("dialog input[type=password]")?.value.length === 64')) || null, abort);
-  await click('Close drawer', 'dialog[open]');
+  await verifyRemoteFolderDrawers(driver, vault);
   await click('Use as template', vault);
   await contains('gdrive-vault (encrypted)', 'dialog[open]');
   if (!await page.eval<boolean>(`document.querySelector('dialog input.path')?.value === 'vault' &&

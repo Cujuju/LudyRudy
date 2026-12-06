@@ -7,8 +7,9 @@ import { defaultProfileMountType, mountTypeAvailable, NFS_MOUNT } from '@shared/
 import { useNativePicker } from '../lib/actions';
 import { remoteOptions } from '../lib/remotes';
 import { daemonHostLabel } from '../lib/platform';
-import { getDaemonScope } from '../store';
+import { getDaemonScope, type AppStore } from '../store';
 import { ProviderIcon } from './ProviderIcon';
+import { RemotePathField } from './RemotePathField';
 import { Drawer, Feedback, FormActions, Select, Segmented, Toggle } from './ui';
 
 type MountDraft = Parameters<typeof window.api.saveMountProfile>[1];
@@ -115,7 +116,7 @@ export function mountDraft(name: string, remote: string, cache: MountProfile['vf
 }
 
 export function MountDrawer(props: {
-  profile?: MountProfile; remote?: string; remotes: RemoteSummary[]; cache: MountProfile['vfsCacheMode']; daemon?: DaemonStatus;
+  store: AppStore; profile?: MountProfile; remote?: string; remotes: RemoteSummary[]; cache: MountProfile['vfsCacheMode']; daemon?: DaemonStatus;
   backendAvailable: boolean; close: () => void;
 }) {
   const scope = untrack(() => getDaemonScope(props.daemon));
@@ -182,7 +183,9 @@ export function MountDrawer(props: {
                 placeholder="Select a remote" onChange={(value) => setDraft('remote', value)} />
             </span>
           </label>
-          <label class="field">Remote subfolder<input class="path" placeholder="Remote root" value={draft.remotePath} onInput={(event) => setDraft('remotePath', event.currentTarget.value)} /></label>
+          <RemotePathField store={props.store} remote={selectedRemote()?.name ?? ''} remoteType={selectedRemote()?.type}
+            value={draft.remotePath} label="Remote subfolder" mode="mount" disabled={action.pending()}
+            onInput={(value) => setDraft('remotePath', value)} />
           <div class="field">
             <label for={mountPointId}>Mount point</label>
             <div class="input-group">

@@ -1,7 +1,7 @@
 import type { BuildInfo } from './buildInfo';
 import type { AppSettings } from './settings';
 import type { HourCycle } from './timeFormat';
-import type { ActiveMount, AuthSession, CompletedTransfer, CryptDraft, DaemonScope, DaemonStatus, DirectoryRef, EntryRef, MountProfile, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, SyncJob, SyncJobRun, LogLine, PrereqStatus, RemoteEntry, RemoteQuota, RemoteSummary, TransferStats, UpdateStatus } from './types';
+import type { ActiveMount, AuthSession, CompletedTransfer, CryptDraft, DaemonScope, DaemonStatus, DirectoryRef, EntryRef, MountProfile, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, SyncJob, SyncJobRun, LogLine, PrereqStatus, RemoteEntry, RemoteQuota, RemoteRootFeatures, RemoteSummary, TransferStats, UpdateStatus } from './types';
 
 export const NOTICE_OVERLAY_ARG = '--ludyrudy-notice-overlay';
 
@@ -46,6 +46,7 @@ export interface DesktopApi {
   completedTransfers(): Promise<CompletedTransfer[]>;
   resetStats(): Promise<void>;
   remoteEditor(remote?: Pick<RemoteSummary, 'name' | 'type'>): Promise<RemoteEditorData>;
+  remoteFeatures(scope: DaemonScope, remote: string): Promise<RemoteRootFeatures>;
   createRemote(draft: RemoteDraft): Promise<RemoteConfigResult>;
   updateRemote(draft: RemoteDraft): Promise<RemoteConfigResult>;
   continueRemoteConfig(id: string, answer: boolean): Promise<RemoteConfigResult>;
@@ -116,7 +117,7 @@ export const INVOKE = {
   browse: 'remote:browse', cancelBrowse: 'remote:browse-cancel', quota: 'remote:quota',
   updateDaemon: 'settings:daemon', startDaemon: 'daemon:start', stopDaemon: 'daemon:stop', restartDaemon: 'daemon:restart',
   bandwidthLimit: 'daemon:bandwidth', completedTransfers: 'daemon:transferred', resetStats: 'daemon:reset-stats',
-  remoteEditor: 'remote:editor', createRemote: 'remote:create', updateRemote: 'remote:update',
+  remoteEditor: 'remote:editor', remoteFeatures: 'remote:features', createRemote: 'remote:create', updateRemote: 'remote:update',
   continueRemoteConfig: 'remote:continue-config',
   deleteRemote: 'remote:delete', testRemote: 'remote:test', createCryptRemote: 'remote:crypt', generateSecret: 'remote:generate-secret',
   setConfigPassword: 'config:set-password', hasConfigPassword: 'config:has-password',

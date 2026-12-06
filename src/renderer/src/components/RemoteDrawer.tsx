@@ -10,11 +10,13 @@ import {
   requiresOptionValue,
   visibleProviderOptions,
 } from '../lib/remoteOptions';
-import { providerName } from '../lib/remotes';
+import { providerName, remoteOptions } from '../lib/remotes';
+import { formatCryptRemoteOption, parseCryptRemoteOption, validateTypedRemotePath } from '../lib/remotePathField';
 import type { AppStore } from '../store';
 import { ProviderCatalogDialog } from './ProviderCatalogDialog';
 import { ProviderIcon } from './ProviderIcon';
 import { RemoteConfigStep, useRemoteConfiguration } from './RemoteConfigStep';
+import { RemotePathField } from './RemotePathField';
 import { Drawer, Empty, Feedback, FormActions, SecretInput, Select, Toggle } from './ui';
 
 const KEEP_SAVED_VALUE = 'Leave blank to keep the saved value';
@@ -89,6 +91,48 @@ function ProviderOption(props: {
   );
 }
 
+function CryptTargetOption(props: {
+  store: AppStore; option: ProviderOptionSpec; values: RemoteParameters; initialRemote: string; variant: string; edit: boolean;
+  selfName?: string; disabled: boolean; update: (value: string) => void;
+}) {
+  const remotes = createMemo(() => (props.store.snapshot()?.remotes ?? []).filter((remote) => remote.name !== props.selfName));
+  const raw = () => String(optionValue(props.option, props.values) ?? '');
+  const useStructured = untrack(() => {
+    if (props.edit && props.option.sensitive) return false;
+    if (!props.edit) return true;
+    const initial = parseCryptRemoteOption(props.initialRemote, remotes(), props.selfName);
+    return initial.structured && validateTypedRemotePath(initial.targetPath, false) === null;
+  });
+  const parsed = createMemo(() => parseCryptRemoteOption(raw(), remotes(), props.selfName));
+  const targetRemote = () => {
+    const current = parsed();
+    return current.structured ? current.targetRemote : '';
+  };
+  const targetPath = () => {
+    const current = parsed();
+    return current.structured ? current.targetPath : '';
+  };
+  const selectedRemote = () => remotes().find((remote) => remote.name === targetRemote());
+  return (
+    <Show when={useStructured} fallback={
+      <ProviderOption option={props.option} values={props.values} variant={props.variant} edit={props.edit}
+        update={(value) => props.update(String(value))} />
+    }>
+      <label class="field">Storage remote
+        <span class="row provider-select">
+          <Show when={selectedRemote()}>{(remote) => <ProviderIcon type={remote().type} size="sm" />}</Show>
+          <Select label="Storage remote" value={targetRemote()} options={remoteOptions(remotes())}
+            placeholder="Choose a remote" disabled={props.disabled}
+            onChange={(value) => props.update(formatCryptRemoteOption(value, targetPath()))} />
+        </span>
+      </label>
+      <RemotePathField store={props.store} remote={targetRemote()} remoteType={selectedRemote()?.type}
+        value={targetPath()} label="Storage subfolder" mode="crypt" disabled={props.disabled || !targetRemote()}
+        onInput={(value) => props.update(formatCryptRemoteOption(targetRemote(), value))} />
+    </Show>
+  );
+}
+
 export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; close: () => void }) {
   const [editor, setEditor] = createSignal<RemoteEditorData>({ providers: [], values: {} });
   const providers = () => editor().providers;
@@ -131,8 +175,9 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
     const value = String(optionValue(option, values()) ?? '');
     return choices.length > 0 && (!value || !choices.some((example) => example.value === value));
   });
+  const missingCryptTarget = () => !props.remote && kind() === 'crypt' && !String(values().remote ?? '').trim();
   const cannotSave = () => !!configuration() || !provider() || authActive() || authAction.pending() || missingRequiredChoice()
-    || (!!provider()?.isOAuth && !props.remote && !authComplete());
+    || missingCryptTarget() || (!!provider()?.isOAuth && !props.remote && !authComplete());
 
   function load() {
     void lookup.run(async () => {
@@ -257,7 +302,13 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
             <EndpointRow endpoint={trio()} values={values()} edit={!!props.remote} update={change} />
           )}</Show>
           <For each={common()}>{(option) => (
-            <ProviderOption option={option} values={values()} variant={variant()} edit={!!props.remote} update={(value) => change(option.name, value)} />
+            <Show when={kind() === 'crypt' && option.name === 'remote'} fallback={
+              <ProviderOption option={option} values={values()} variant={variant()} edit={!!props.remote} update={(value) => change(option.name, value)} />
+            }>
+              <CryptTargetOption store={props.store} option={option} values={values()} initialRemote={String(editor().values.remote ?? '')}
+                variant={variant()} edit={!!props.remote} selfName={props.remote?.name} disabled={busy() || !!configuration()}
+                update={(value) => change(option.name, value)} />
+            </Show>
           )}</For>
           <Show when={advanced().length}>
             <details class="advanced"><summary>Advanced options</summary>

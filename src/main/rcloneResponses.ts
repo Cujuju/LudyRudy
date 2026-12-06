@@ -100,7 +100,12 @@ const responses = {
   'vfs/refresh': shape({ result: recordOf(string) }),
   'vfs/forget': isRecord,
   'operations/list': shape({ list: nullable(arrayOf(item)) }),
-  'operations/fsinfo': shape({ Name: optional(string), Features: optional(shape({ CaseInsensitive: optional(boolean) })) }),
+  'operations/fsinfo': shape({
+    Name: optional(string), Root: optional(string),
+    Features: optional(shape({
+      CaseInsensitive: optional(boolean), BucketBased: optional(boolean), BucketBasedRootOK: optional(boolean),
+    })),
+  }),
   'operations/about': shape({ total: quota, used: quota, free: quota, trashed: quota, other: quota }),
   'operations/stat': shape({ item: nullable(item) }),
   'operations/mkdir': isRecord,

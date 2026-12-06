@@ -43,6 +43,7 @@ export const PROVIDERS = [
   ['drive', 'Google Drive'], ['crypt', 'Encrypt and decrypt a remote'], ['b2', 'Backblaze B2'], ['s3', 'Amazon S3'],
   ['sftp', 'SSH File Transfer Protocol'], ['onedrive', 'Microsoft OneDrive'], ['dropbox', 'Dropbox'], ['webdav', 'WebDAV'],
   ['box', 'Box'], ['pcloud', 'pCloud'], ['mega', 'MEGA'], ['local', 'Local filesystem'], ['memory', 'In-memory storage'],
+  ['smb', 'SMB / CIFS'],
 ].map(([Name, Description]) => ({
   Name, Prefix: Name, Description, Options: Name === 'crypt' ? [
     { Name: 'remote', Required: true }, { Name: 'password', IsPassword: true, Required: true },
