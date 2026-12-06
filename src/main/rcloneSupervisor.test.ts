@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { normalizeSettings } from '@shared/settings';
 import { acquireConfigLease } from './configLock';
 import { RcloneClient } from './rcloneClient';
-import { openDaemon } from './rcloneSupervisor';
+import { openDaemon, type ManagedReady } from './rcloneSupervisor';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const stallProbe: typeof fetch = (_url, init) => new Promise((_, reject) => {
@@ -268,9 +268,12 @@ describe('RcloneSupervisor', () => {
     mocks.spawn.mockReturnValueOnce(first).mockReturnValueOnce(second);
     let child = first;
     const fetch = fixture(() => child.close());
-    const ready = vi.fn();
+    const ready = vi.fn<(event: ManagedReady) => void>();
     const daemon = openDaemon({ ready });
     await daemon.start();
+    const { signal } = ready.mock.calls[0]![0];
+    expect(ready).toHaveBeenCalledExactlyOnceWith({ client: daemon.client(), sessionId: 'fixture-session', signal });
+    expect(signal.aborted).toBe(false);
     const fallback = fetch.getMockImplementation()!;
     fetch.mockImplementation((url, init) => String(url).endsWith('/core/version')
       ? Promise.reject(new Error('Temporary connection failure')) : fallback(url, init));
@@ -282,10 +285,18 @@ describe('RcloneSupervisor', () => {
     expect(ready).toHaveBeenCalledTimes(1);
     expect(daemon.current().logs[0]?.message).toBe('Reconnected to managed rclone.');
 
+    let abortedAtUnmount: boolean | undefined;
+    fetch.mockImplementation((url, init) => {
+      if (String(url).endsWith('/mount/unmountall')) abortedAtUnmount = signal.aborted;
+      return fallback(url, init);
+    });
     await daemon.stop();
+    expect(abortedAtUnmount).toBe(true);
+    fetch.mockImplementation(fallback);
     child = second;
     await daemon.start();
     expect(ready).toHaveBeenCalledTimes(2);
+    expect(ready.mock.calls[1]![0].signal.aborted).toBe(false);
     await daemon.stop();
   });
 
@@ -324,9 +335,11 @@ describe('RcloneSupervisor', () => {
     mocks.spawn.mockReturnValueOnce(first).mockReturnValueOnce(second);
     fixture(() => second.close());
     const crashed = vi.fn();
-    const daemon = openDaemon({ crashed });
+    const ready = vi.fn<(event: ManagedReady) => void>();
+    const daemon = openDaemon({ crashed, ready });
     await daemon.start();
     first.close();
+    expect(ready.mock.calls[0]![0].signal.aborted).toBe(true);
     expect(daemon.current()).toMatchObject({ daemon: { state: 'error', pid: null }, remotes: [] });
     expect(crashed).toHaveBeenCalledTimes(1);
     await daemon.start();

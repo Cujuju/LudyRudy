@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NO_CLOBBER, RcloneClient, RcloneUnavailableError } from './rcloneClient';
+import { NO_CLOBBER, RcloneClient, RcloneTimeoutError, RcloneUnavailableError } from './rcloneClient';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -287,6 +287,25 @@ describe('RC response schemas', () => {
   const client = new RcloneClient('http://localhost:5572');
   const mount = () => client.call('mount/mount', { fs: 'drive:', mountPoint: '/mnt/drive' });
 
+  it.each(['timeout', 'session abort'])('ends a managed mount request on %s', async (reason) => {
+    const session = new AbortController();
+    const timeout = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal);
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((_url, init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), { once: true });
+    })));
+    try {
+      const request = client.callWithSignal('mount/mount', session.signal, { fs: 'drive:', mountPoint: '/mnt/drive' });
+      if (reason === 'timeout') {
+        timeout.abort();
+        await expect(request).rejects.toBeInstanceOf(RcloneTimeoutError);
+      } else {
+        session.abort();
+        await expect(request).rejects.toThrow('rclone mount/mount was cancelled.');
+      }
+    } finally { timeoutSpy.mockRestore(); }
+  });
+
   it.each([
     ['core/transferred', { transferred: {} }, () => client.transferred()],
     ['core/stats', { bytes: 0 }, () => client.call('core/stats')],
@@ -346,7 +365,7 @@ describe('RC failure diagnostics', () => {
   it.each([401, 403])('offers RC access guidance on HTTP %s', async (status) => {
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status })));
     await expect(mount()).rejects.toMatchObject({
-      status, message: 'Check the rclone RC credentials and permissions.',
+      status, transient: false, message: 'Check the rclone RC credentials and permissions.',
     });
   });
 
@@ -358,9 +377,24 @@ describe('RC failure diagnostics', () => {
       }, { status: 500 }))
       .mockResolvedValueOnce(Response.json({ error: `unrecognized backend error: ${privateValue}` }, { status: 500 })));
     await expect(mount()).rejects.toMatchObject({
-      status: 500, message: 'Choose a mount type supported by the daemon.',
+      status: 500, transient: false, message: 'Choose a mount type supported by the daemon.',
     });
-    await expect(mount()).rejects.toMatchObject({ status: 500, message: 'rclone mount/mount returned HTTP 500.' });
+    await expect(mount()).rejects.toMatchObject({ status: 500, transient: false, message: 'rclone mount/mount returned HTTP 500.' });
+  });
+
+  it.each([
+    [500, 'lookup example.invalid: no such host', true], [500, 'DNS lookup timed out', true],
+    [500, 'lookup drive.example: This is usually a temporary error during hostname resolution and means that the local server did not receive a response from an authoritative server.', true],
+    [500, 'lookup drive.example: WSATRY_AGAIN', true],
+    [500, 'connectex: network is unreachable', true], [500, 'tls handshake timeout', true],
+    [408, '', true], [429, '', true], [502, '', true], [503, '', true], [504, '', true],
+    [503, 'googleapi: Error 403: connection reset', false], [500, 'invalid_grant: i/o timeout', false],
+    [503, "didn't find section in config file (drive)", false], [503, 'invalid mount type', false],
+    [503, 'object not found', false], [503, 'directory not found', false], [503, 'file does not exist', false],
+  ])('classifies mount HTTP %s (%s) as transient=%s without exposing error text', async (status, error, transient) => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ error }, { status })));
+    await expect(mount()).rejects.toMatchObject({ status, transient });
+    await expect(client.call('mount/types')).rejects.toMatchObject({ transient: false });
   });
 
   it('preserves no-clobber diagnostics for known collisions only', async () => {

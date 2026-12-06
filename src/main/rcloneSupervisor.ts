@@ -34,11 +34,17 @@ const QUIT_TIMEOUT_MS = 3_500;
 const MANAGED_FS_CACHE_EXPIRE_DURATION = '2h';
 const EXIT_TIMEOUT_MS = 1_500;
 
+export interface ManagedReady {
+  client: RcloneClient;
+  sessionId: string;
+  signal: AbortSignal;
+}
+
 interface Hooks {
   log?: (entry: LogLine) => void;
   change?: () => void;
   crashed?: () => void;
-  ready?: () => void;
+  ready?: (event: ManagedReady) => void;
 }
 
 export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = {}) {
@@ -108,15 +114,18 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
 
   function prepareRunning(attached: boolean, wasRunning: boolean): (() => void) | undefined {
     const child = managed;
+    const client = rc;
     if (!wasRunning) append({
       ts: new Date().toISOString(), level: 'info', source: 'app',
       message: attached ? 'Attached to rclone.' : child?.ready ? 'Reconnected to managed rclone.' : 'Started managed rclone.',
     });
-    if (!child) return undefined;
+    if (!child || !client) return undefined;
     return () => {
-      if (child.ready) return;
+      const { sessionId } = snapshot.daemon;
+      const { signal } = child.readyAbort;
+      if (child.ready || client !== rc || sessionId === null || signal.aborted) return;
       child.ready = true;
-      hooks.ready?.();
+      hooks.ready?.({ client, sessionId, signal });
     };
   }
 
@@ -132,6 +141,7 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
   }
 
   function processClosed(process: ManagedProcess): void {
+    process.readyAbort.abort();
     if (managed !== process) return;
     managed = undefined;
     rc = undefined;
@@ -143,6 +153,7 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
   async function stop(): Promise<void> {
     const client = rc;
     const process = managed;
+    process?.readyAbort.abort();
     rc = undefined;
     managed = undefined;
     disconnected('stopped', null);

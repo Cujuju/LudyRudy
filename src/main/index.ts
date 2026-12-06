@@ -44,9 +44,11 @@ else {
       crashed: () => {
         if (getSettings().notifications.daemonErrors) notify('daemonCrashed', 'rclone stopped unexpectedly', 'Restart the daemon to reconnect.');
       },
-      ready: () => {
+      ready: (event) => {
         if (getSettings().mounts.some((profile) => profile.autoMount)) {
-          void mounts.autoMount().then(refreshMounts).catch(report);
+          void mounts.autoMount(event).then(() => {
+            if (daemon.isCurrentClient(event.client)) return refreshMounts();
+          }).catch(report);
         }
       },
     });

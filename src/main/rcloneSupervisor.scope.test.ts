@@ -5,7 +5,7 @@ import { INVOKE } from '@shared/ipc';
 import { normalizeSettings } from '@shared/settings';
 import { openJobManager } from './jobManager';
 import { openMountManager } from './mountManager';
-import { configIdentity, openDaemon } from './rcloneSupervisor';
+import { configIdentity, openDaemon, type ManagedReady } from './rcloneSupervisor';
 
 describe('RcloneSupervisor daemon scope', () => {
   it('derives configId from the managed lease or the attached endpoint and reported path', () => {
@@ -24,7 +24,8 @@ describe('RcloneSupervisor daemon scope', () => {
     mocks.spawn.mockReturnValue(child);
     const fetch = fixture(() => child.close());
     const fallback = fetch.getMockImplementation()!;
-    const daemon = openDaemon();
+      const ready = vi.fn<(event: ManagedReady) => void>();
+      const daemon = openDaemon({ ready });
     await daemon.start();
     try {
       const { configId: current } = daemon.current().daemon;
@@ -54,7 +55,7 @@ describe('RcloneSupervisor daemon scope', () => {
       await expect(mountManager.mountProfile('mount')).rejects.toThrow(message);
       await expect(jobManager.runJob('job')).rejects.toThrow(message);
       context.notify.mockClear();
-      await mountManager.autoMount();
+      await mountManager.autoMount(ready.mock.calls[0]![0]);
       const verify = ['/job/list', '/config/paths', '/job/list'];
       expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname))
         .toEqual([...verify, ...verify, ...(scenario === 'unbound' ? [] : verify)]);

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { MountProfile } from '@shared/types';
-import { openMountManager, mountOptions } from './mountManager';
+import { openMountManager, mountOptions, type AutoMountRetryPolicy } from './mountManager';
 import { associateMounts } from './mountIdentity';
 import { RcloneClient } from './rcloneClient';
 import { configIdentity } from './rcloneIdentity';
@@ -13,7 +13,8 @@ const draft: MountProfile = {
   extraFlags: ['-o', 'ro'], mountType: 'cmount',
 };
 
-function fixture(initial: MountProfile[], managed = false, platform: string | null = process.platform, backendAvailable = true, types = ['cmount']) {
+function fixture(initial: MountProfile[], managed = false, platform: string | null = process.platform, backendAvailable = true,
+  types = ['cmount'], policy?: AutoMountRetryPolicy) {
   const active = new Map<string, { Fs: string; MountPoint: string }>();
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, opts) => {
     const args = JSON.parse(String(opts?.body));
@@ -40,9 +41,23 @@ function fixture(initial: MountProfile[], managed = false, platform: string | nu
     client: () => rc, profiles: () => profiles, save: (next) => { profiles = next; },
     managed: () => managed, platform: () => platform, mountBackendAvailable: () => backendAvailable,
     notify, reveal, defaults: () => 'full',
-  });
-  return { mounts, fetch, notify, reveal, active, rc, verifyIdentity };
+  }, policy);
+  const controller = new AbortController();
+  const ready = { client: rc, sessionId: 'session', signal: controller.signal };
+  return { mounts, fetch, notify, reveal, active, rc, verifyIdentity, ready, controller };
 }
+
+function retryFixture(policy: AutoMountRetryPolicy = {}, mountPoint = 'V:\\') {
+  const profile = { ...draft, mountPoint };
+  const setup = fixture([profile], true, 'win32', true, ['cmount'], { retryDelaysMs: [10], ...policy });
+  const fallback = setup.fetch.getMockImplementation()!;
+  const requestMount = vi.fn((respond: () => Promise<Response>) => respond());
+  setup.fetch.mockImplementation(async (url, init) => String(url).endsWith('/mount/mount')
+    ? requestMount(() => fallback(url, init)) : fallback(url, init));
+  return { ...setup, profile, requestMount };
+}
+
+const mountError = (error = 'lookup example.invalid: no such host') => Response.json({ error }, { status: 500 });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -226,7 +241,7 @@ describe('MountManager', () => {
   });
 
   it.each(['current', 'legacy'])('skips attached auto-mount and supports explicit mount and unmount (%s response)', async (response) => {
-    const { mounts, fetch, notify, active, rc } = fixture([draft]);
+    const { mounts, fetch, notify, active, rc, ready } = fixture([draft]);
     if (response === 'legacy') {
       const respond = fetch.getMockImplementation()!;
       fetch.mockImplementation(async (url, init) => {
@@ -234,7 +249,7 @@ describe('MountManager', () => {
         return new URL(String(url)).pathname === '/mount/mount' ? Response.json({}) : result;
       });
     }
-    await mounts.autoMount();
+    await mounts.autoMount(ready);
     expect(fetch).not.toHaveBeenCalled();
     await expect(mounts.mountProfile(draft.id)).resolves.toBe(draft.mountPoint);
     expect(notify).toHaveBeenCalledWith('mountReady', 'Mount ready', 'Vault');
@@ -303,9 +318,9 @@ describe('MountManager', () => {
     const directory = await mkdtemp(join(process.cwd(), '.mount-test-'));
     try {
       const mountPoint = join(directory, 'vault');
-      const { mounts, notify, active } = fixture([{ ...draft, mountPoint }], true);
-      await mounts.autoMount();
-      await mounts.autoMount();
+      const { mounts, notify, active, ready } = fixture([{ ...draft, mountPoint }], true);
+      await mounts.autoMount(ready);
+      await mounts.autoMount(ready);
       expect((await stat(mountPoint)).isDirectory()).toBe(true);
       expect(active.size).toBe(1);
       expect(notify).toHaveBeenCalledExactlyOnceWith('mountReady', 'Mount ready', 'Vault');
@@ -315,4 +330,96 @@ describe('MountManager', () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+
+  it('recovers after backoff while unrelated manual mounts proceed', async () => {
+    let started!: () => void;
+    let resume!: () => void;
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    const sleep = vi.fn(() => new Promise<void>((resolve) => { resume = resolve; started(); }));
+    const { mounts, ready, notify, requestMount } = retryFixture({ sleep });
+    requestMount.mockResolvedValueOnce(mountError());
+    const other = await mounts.save({ ...draft, id: undefined, autoMount: false, name: 'Other', mountPoint: 'W:\\' });
+    const run = mounts.autoMount(ready);
+    await waiting;
+    expect(sleep).toHaveBeenCalledExactlyOnceWith(10, expect.any(AbortSignal));
+    expect(notify).not.toHaveBeenCalled();
+    await expect(mounts.mountProfile(other.id)).resolves.toBe(other.mountPoint);
+    resume();
+    await run;
+    expect(requestMount).toHaveBeenCalledTimes(3);
+    expect(notify.mock.calls).toEqual([['mountReady', 'Mount ready', 'Other'], ['mountReady', 'Mount ready', 'Vault']]);
+  });
+
+  it('keeps a sleeping retry when the profile is renamed', async () => {
+    const sleep = vi.fn(async (_ms: number, _signal: AbortSignal) => {
+      await mounts.save({ ...profile, name: 'Renamed' });
+    });
+    const { mounts, profile, ready, notify, requestMount } = retryFixture({ sleep }, 'v:');
+    requestMount.mockResolvedValueOnce(mountError());
+    await mounts.autoMount(ready);
+    expect(sleep.mock.lastCall?.[1].aborted).toBe(false);
+    expect(requestMount).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenCalledExactlyOnceWith('mountReady', 'Mount ready', 'Renamed');
+  });
+
+  it.each([
+    ['delay exhaustion', undefined, undefined, 2],
+    ['window exhaustion', 9, undefined, 1],
+    ['permanent failure', undefined, 'invalid_grant', 1],
+  ] as const)('emits one mountFailed on %s', async (_scenario, maxWindowMs, error, attempts) => {
+    const sleep = vi.fn(async () => {});
+    const { mounts, ready, notify, requestMount } = retryFixture({ maxWindowMs, sleep, now: () => 0 });
+    requestMount.mockImplementation(async () => mountError(error));
+    await mounts.autoMount(ready);
+    expect(requestMount).toHaveBeenCalledTimes(attempts);
+    expect(sleep).toHaveBeenCalledTimes(attempts - 1);
+    expect(notify).toHaveBeenCalledExactlyOnceWith('mountFailed', 'Mount failed', 'Vault');
+  });
+
+  it.each([true, false])('reconciles an ambiguous mount success (visible immediately: %s)', async (immediately) => {
+    const sleep = vi.fn(async () => { active.set(profile.mountPoint, { Fs: 'vault:subdir', MountPoint: profile.mountPoint }); });
+    const { mounts, ready, notify, fetch, requestMount, active, profile } = retryFixture({ sleep });
+    requestMount.mockImplementationOnce(async (respond) => {
+      if (immediately) await respond();
+      throw new TypeError('Connection lost');
+    });
+    await mounts.autoMount(ready);
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/mount/listmounts'))).toHaveLength(immediately ? 2 : 3);
+    expect(requestMount).toHaveBeenCalledTimes(1);
+    expect(sleep).toHaveBeenCalledTimes(immediately ? 0 : 1);
+    expect(notify).toHaveBeenCalledExactlyOnceWith('mountReady', 'Mount ready', 'Vault');
+  });
+
+  it.each(['daemon abort', 'new run', 'manual mount', 'unmount', 'unmount all', 'delete', 'disable', 'update'])(
+    'cancels the sleeping retry on %s without a failure notice', async (action) => {
+      let started!: (signal: AbortSignal) => void;
+      const waiting = new Promise<AbortSignal>((resolve) => { started = resolve; });
+      const sleep = (_ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
+        signal.addEventListener('abort', () => resolve(), { once: true });
+        started(signal);
+      });
+      const { mounts, profile, ready, controller, notify, rc, active, requestMount } = retryFixture({ sleep });
+      requestMount.mockResolvedValueOnce(mountError());
+      const run = mounts.autoMount(ready);
+      const signal = await waiting;
+      switch (action) {
+        case 'daemon abort': controller.abort(); break;
+        case 'new run': await mounts.autoMount(ready); break;
+        case 'manual mount': await mounts.mountProfile(profile.id); break;
+        case 'unmount':
+          active.set('v:', { Fs: 'vault:subdir', MountPoint: 'v:' });
+          await mounts.unmount((await rc.mounts(true))[0]!.id);
+          expect(active.size).toBe(0);
+          break;
+        case 'unmount all': await mounts.unmountAll(); break;
+        case 'delete': mounts.delete(profile.id); break;
+        case 'disable': await mounts.save({ ...profile, autoMount: false }); break;
+        case 'update': await mounts.save({ ...profile, mountPoint: 'Y:\\' }); break;
+      }
+      expect(signal.aborted).toBe(true);
+      await run;
+      expect(requestMount).toHaveBeenCalledTimes(action === 'manual mount' || action === 'new run' ? 2 : 1);
+      expect(notify).not.toHaveBeenCalledWith('mountFailed', expect.anything(), expect.anything());
+    },
+  );
 });

@@ -89,13 +89,13 @@ function inventoryToken(value: string): string | Record<string, unknown> {
 }
 
 export class RcloneHttpError extends Error {
-  constructor(method: string, readonly status: number, diagnostic?: string) {
+  constructor(method: string, readonly status: number, diagnostic?: string, readonly transient = false) {
     super(diagnostic ?? `rclone ${method} returned HTTP ${status}.`);
   }
 }
 
 export class RcloneUnavailableError extends Error {}
-class RcloneTimeoutError extends Error {}
+export class RcloneTimeoutError extends Error {}
 
 function isNoClobber(params: RcRequests[keyof RcRequests] | undefined): boolean {
   return !!params && '_config' in params && (params._config === NO_CLOBBER || params._config === NO_CLOBBER_ACROSS_CONFIGS);
@@ -153,7 +153,8 @@ export class RcloneClient {
   callWithSignal<K extends keyof RcRequests>(
     method: K, signal: AbortSignal, ...args: {} extends RcRequests[K] ? [RcRequests[K]?] : [RcRequests[K]]
   ): Promise<RcResponse<K>> {
-    return this.request(method, args[0], { deadline: signal });
+    // A managed mount has both a session lifetime and its own request timeout.
+    return this.request(method, args[0], method === 'mount/mount' ? { cancellation: signal } : { deadline: signal });
   }
 
   private async runFileMutation<K extends keyof RcRequests>(method: K, params: RcRequests[K] | undefined): Promise<RcResponse<K>> {
@@ -208,10 +209,11 @@ export class RcloneClient {
         throw new RcloneUnavailableError(`Could not reach rclone for ${method}.`);
       });
       if (!response.ok) {
-        throw new RcloneHttpError(method, response.status, await rcFailureDiagnostic(method, response, isNoClobber(params)));
+        const { diagnostic, transient } = await rcFailureDiagnostic(method, response, isNoClobber(params));
+        throw new RcloneHttpError(method, response.status, diagnostic, transient);
       }
       const result = decode(await response.json().catch((error: unknown) => {
-        if (method === 'job/status' && error instanceof TypeError) {
+        if ((method === 'job/status' || method === 'mount/mount') && error instanceof TypeError) {
           throw new RcloneUnavailableError(`Could not read the reply from rclone for ${method}.`);
         }
         return null;

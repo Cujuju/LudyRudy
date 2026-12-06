@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import { parse } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import type { DaemonScope, MountProfile } from '@shared/types';
 import type { DesktopApi } from '@shared/ipc';
 import { VFS_CACHE_MODES } from '@shared/types';
@@ -9,9 +11,9 @@ import { validateOptionMap } from '@shared/mountOptions';
 import { mountPrerequisitesMet, mountTypeAdvertised } from '@shared/mountCapabilities';
 import { isDaemonAbsolute } from './daemonPaths';
 import { mountIdentity, mountPath } from './mountIdentity';
-import { remoteFs, validRemoteName, type RcMountOptions, type RcloneClient } from './rcloneClient';
+import { RcloneHttpError, RcloneTimeoutError, RcloneUnavailableError, remoteFs, validRemoteName, type RcMountOptions } from './rcloneClient';
 import { configHost } from './rcloneIdentity';
-import type { RcloneSupervisor } from './rcloneSupervisor';
+import type { ManagedReady, RcloneSupervisor } from './rcloneSupervisor';
 import { createSerialQueue } from './serialQueue';
 
 export type Notify = (kind: NoticeKind, title: string, body: string) => void;
@@ -25,6 +27,21 @@ interface MountContext extends Pick<RcloneSupervisor, 'client' | 'verifyIdentity
   platform: () => string | null;
   notify: Notify;
   reveal: (path: string) => Promise<string>;
+}
+
+export interface AutoMountRetryPolicy {
+  retryDelaysMs?: readonly number[];
+  maxWindowMs?: number;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  now?: () => number;
+}
+
+const AUTO_MOUNT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 20_000, 20_000] as const;
+const AUTO_MOUNT_MAX_WINDOW_MS = 90_000;
+type AutoMountAttempt = { event: ManagedReady; active: () => boolean; unconfirmed: boolean };
+
+function ambiguousMountError(error: unknown): boolean {
+  return error instanceof RcloneUnavailableError || error instanceof RcloneTimeoutError;
 }
 
 export function mountOptions(profile: MountProfile): RcMountOptions {
@@ -48,8 +65,13 @@ function storedMountPath(path: string, platform: string | null): string | undefi
   try { return mountPath(path, platform); } catch { return undefined; }
 }
 
-export function openMountManager(context: MountContext) {
+export function openMountManager(context: MountContext, policy: AutoMountRetryPolicy = {}) {
   const serialize = createSerialQueue();
+  const { retryDelaysMs = AUTO_MOUNT_RETRY_DELAYS_MS, maxWindowMs = AUTO_MOUNT_MAX_WINDOW_MS,
+    sleep = (ms, signal) => delay(ms, undefined, { signal }), now = () => performance.now() } = policy;
+  let pendingAutoMounts = new Map<string, AbortController>();
+  const cancelAutoMounts = () => { for (const controller of pendingAutoMounts.values()) controller.abort(); };
+  const mountFailed = (profile: MountProfile) => context.notify('mountFailed', 'Mount failed', profile.name);
 
   function profileFor(id: string): MountProfile {
     const profile = context.profiles().find((entry) => entry.id === id);
@@ -70,13 +92,13 @@ export function openMountManager(context: MountContext) {
     }
   }
 
-  function mount(id: string, automatic: false, verify?: () => Promise<DaemonScope>): Promise<string>;
-  function mount(id: string, automatic: true): Promise<string | undefined>;
-  async function mount(id: string, automatic: boolean, verify: () => Promise<DaemonScope> = context.verifyIdentity): Promise<string | undefined> {
-    const profile = profileFor(id);
+  function mount(profile: MountProfile, automatic?: undefined, verify?: () => Promise<DaemonScope>): Promise<string>;
+  function mount(profile: MountProfile, automatic: AutoMountAttempt): Promise<string | undefined>;
+  async function mount(profile: MountProfile, automatic?: AutoMountAttempt, verify: () => Promise<DaemonScope> = context.verifyIdentity): Promise<string | undefined> {
     try {
-      const rc = context.client();
+      const rc = automatic?.event.client ?? context.client();
       const identity = automatic && profile.configId === null ? null : await verify();
+      if (automatic && (!automatic.active() || (identity && identity.sessionId !== automatic.event.sessionId))) return;
       const scopeError = profile.configId === null ? 'Bind this mount to the current rclone configuration first.'
         : profile.configId !== identity?.configId ? 'This mount belongs to a different rclone configuration.' : null;
       if (scopeError) {
@@ -90,6 +112,7 @@ export function openMountManager(context: MountContext) {
       if (!validRemoteName(profile.remote, windows)) throw new Error('Invalid rclone remote name.');
       let path = mountPath(profile.mountPoint, platform);
       const { remotes } = await rc.call('config/listremotes');
+      if (automatic && !automatic.active()) return;
       if (!remotes?.includes(profile.remote)) throw new Error('Unknown rclone remote.');
       const mountHost = mountIdentity({ platform, local });
       if (local && !windows) {
@@ -100,12 +123,24 @@ export function openMountManager(context: MountContext) {
         path = resolved;
       }
       const options = mountOptions({ ...profile, mountPoint: path });
+      const ready = (mountPoint: string) => {
+        context.notify('mountReady', 'Mount ready', profile.name);
+        return mountPoint;
+      };
+      const reconcile = async (mountPoint: string) => {
+        if (!automatic?.active()) return;
+        const live = await verify();
+        if (automatic.active() && live.sessionId === identity?.sessionId && live.configId === identity.configId) return ready(mountPoint);
+      };
       const mounts = await rc.observeMounts(windows);
       const matching = await mountHost.atPoint(mounts, path);
+      if (automatic && !automatic.active()) return;
       if (rc !== context.client()) throw new Error('The rclone daemon changed during mount setup.');
       if (matching.length) {
         const [active] = matching;
-        if (matching.length === 1 && active?.source === mountHost.source(profile)) return active.view.mountPoint;
+        if (matching.length === 1 && active?.source === mountHost.source(profile)) {
+          return automatic?.unconfirmed ? await reconcile(active.view.mountPoint) : active.view.mountPoint;
+        }
         throw new Error('Another filesystem already uses that mount point.');
       }
       if (windows && mounts.some(({ view }) => mountHost.checkPoint(view.mountPoint)?.toLowerCase() === path.toLowerCase())) {
@@ -115,16 +150,58 @@ export function openMountManager(context: MountContext) {
       if (!mountPrerequisitesMet(options.mountType, platform, local, context.mountBackendAvailable())) {
         throw new Error('This mount type requires a local mount backend. Choose an available type or install its prerequisites.');
       }
+      if (automatic && !automatic.active()) return;
       const current = await verify();
+      if (automatic && !automatic.active()) return;
       if (rc !== context.client() || current.sessionId !== identity?.sessionId || current.configId !== identity.configId) {
+        if (automatic) return;
         throw new Error('The rclone daemon changed during mount setup.');
       }
-      const { mountPoint } = await rc.call('mount/mount', options);
-      context.notify('mountReady', 'Mount ready', profile.name);
-      return mountPoint ?? options.mountPoint;
+      try {
+        const { mountPoint } = automatic
+          ? await rc.callWithSignal('mount/mount', automatic.event.signal, options) : await rc.call('mount/mount', options);
+        if (!automatic || automatic.active()) return ready(mountPoint ?? options.mountPoint);
+      } catch (error) {
+        if (!automatic?.active() || !ambiguousMountError(error)) throw error;
+        automatic.unconfirmed = true;
+        const observed = await rc.observeMounts(windows).catch(() => []);
+        const [match, extra] = await mountHost.atPoint(observed, path);
+        if (!match || extra || match.source !== mountHost.source(profile)) throw error;
+        return await reconcile(match.view.mountPoint);
+      }
     } catch (error) {
-      context.notify('mountFailed', 'Mount failed', profile.name);
+      if (!automatic) mountFailed(profile);
       throw error;
+    }
+  }
+
+  async function mountWithRetry(id: string, event: ManagedReady, signal: AbortSignal): Promise<void> {
+    const active = () => {
+      if (signal.aborted || !context.managed()) return false;
+      try { return context.client() === event.client; } catch { return false; }
+    };
+    const automatic = { event, active, unconfirmed: false };
+    let deadline: number | undefined;
+    for (const retryDelay of [...retryDelaysMs, undefined]) {
+      const next = await serialize(async () => {
+        const profile = context.profiles().find((entry) => entry.id === id && entry.autoMount);
+        if (!profile || !active()) return;
+        const started = now();
+        deadline ??= started + maxWindowMs;
+        if (started <= deadline) {
+          try {
+            await mount(profile, automatic);
+            return;
+          } catch (error) {
+            if (!active()) return;
+            const transient = ambiguousMountError(error) || (error instanceof RcloneHttpError && error.transient);
+            if (transient && retryDelay !== undefined && now() + retryDelay <= deadline) return retryDelay;
+          }
+        }
+        mountFailed(profile);
+      });
+      if (next === undefined || signal.aborted) return;
+      await sleep(next, signal).catch((error: unknown) => { if (!signal.aborted) throw error; });
     }
   }
 
@@ -146,11 +223,19 @@ export function openMountManager(context: MountContext) {
         mountOpts: validateOptionMap('mount', draft.mountOpts), vfsOpts: validateOptionMap('vfs', draft.vfsOpts),
       };
       context.save([...context.profiles().filter(({ id }) => id !== profile.id), profile]);
-      return profileFor(profile.id);
+      const saved = profileFor(profile.id);
+      if (!saved.autoMount || !existing ||
+        (storedMountPath(existing.mountPoint, platform) ?? existing.mountPoint) !== profile.mountPoint ||
+        (Object.keys({ ...existing, ...saved }) as (keyof MountProfile)[])
+          .some((key) => key !== 'name' && key !== 'mountPoint' && !isDeepStrictEqual(existing[key], saved[key]))) {
+        pendingAutoMounts.get(profile.id)?.abort();
+      }
+      return saved;
     },
     delete(id: string): void {
       profileFor(id);
       context.save(context.profiles().filter((profile) => profile.id !== id));
+      pendingAutoMounts.get(id)?.abort();
     },
     bind(id: string, configId: string): void {
       const profile = profileFor(id);
@@ -158,20 +243,33 @@ export function openMountManager(context: MountContext) {
       assertMountPointAvailable(id, configId, storedMountPath(profile.mountPoint, platform), platform);
       context.save(context.profiles().map((profile) => profile.id === id ? { ...profile, configId } : profile));
     },
-    mountProfile: (id: string, verify?: () => Promise<DaemonScope>) => serialize(() => mount(id, false, verify)),
+    mountProfile(id: string, verify?: () => Promise<DaemonScope>): Promise<string> {
+      pendingAutoMounts.get(id)?.abort();
+      return serialize(() => mount(profileFor(id), undefined, verify));
+    },
     unmount(id: string, recheck?: () => Promise<DaemonScope>): Promise<void> {
       return serialize(async () => {
         const rc = context.client();
-        const mount = (await rc.mounts(context.platform() === 'win32')).find((entry) => entry.id === id);
+        const platform = context.platform();
+        const mount = (await rc.observeMounts(platform === 'win32')).find(({ view }) => view.id === id);
+        const host = mountIdentity({ platform, local: context.managed() });
+        const matching = mount && await Promise.all(context.profiles().map(async (profile) => {
+          const pending = pendingAutoMounts.get(profile.id);
+          if (pending && (await host.atPoint([mount], profile.mountPoint)).length) return pending;
+        }));
         if (recheck) await recheck();
         if (!mount || rc !== context.client()) throw new Error('The active mount changed. Refresh and try again.');
-        await rc.call('mount/unmount', { mountPoint: mount.mountPoint });
+        await rc.call('mount/unmount', { mountPoint: mount.view.mountPoint });
+        for (const pending of matching ?? []) pending?.abort();
       });
     },
-    unmountAll: (recheck?: () => Promise<DaemonScope>) => serialize(async () => {
-      if (recheck) await recheck();
-      await context.client().call('mount/unmountall');
-    }),
+    unmountAll(recheck?: () => Promise<DaemonScope>): Promise<void> {
+      cancelAutoMounts();
+      return serialize(async () => {
+        if (recheck) await recheck();
+        await context.client().call('mount/unmountall');
+      });
+    },
     async revealMount(id: string): Promise<void> {
       if (!context.managed()) throw new Error('Open this mount point on the rclone host.');
       const rc = context.client();
@@ -183,14 +281,15 @@ export function openMountManager(context: MountContext) {
       const shellPath = isDaemonAbsolute(mount.mountPoint, platform) ? mount.mountPoint : point;
       if (await context.reveal(shellPath)) throw new Error('Could not open the mount point.');
     },
-    async autoMount(): Promise<void> {
-      if (!context.managed()) return;
-      const rc = context.client();
-      for (const { id } of context.profiles().filter((profile) => profile.autoMount)) {
-        await serialize(async () => {
-          if (context.client() === rc) await mount(id, true);
-        }).catch(() => { /* Individual mount failures are reported by mount(). */ });
-      }
+    async autoMount(event: ManagedReady): Promise<void> {
+      if (!context.managed() || event.signal.aborted) return;
+      cancelAutoMounts();
+      const pending = new Map(context.profiles().filter(({ autoMount }) => autoMount).map(({ id }) => [id, new AbortController()]));
+      pendingAutoMounts = pending;
+      await Promise.all(Array.from(pending, async ([id, controller]) => {
+        const signal = AbortSignal.any([event.signal, controller.signal]);
+        try { await mountWithRetry(id, event, signal); } finally { pending.delete(id); }
+      }));
     },
   };
 }

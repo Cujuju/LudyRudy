@@ -1,4 +1,17 @@
 const MAX_ERROR_BODY_BYTES = 16 * 1024;
+const RETRYABLE_MOUNT_STATUSES = new Set([408, 429, 502, 503, 504]);
+const MOUNT_HTTP_STATUS = /\b(?:http(?:\/\d(?:\.\d)?)?|status(?:\s*code)?|googleapi: error)[\s:=]+(\d{3})\b/gi;
+const PERMANENT_MOUNT_FAILURES = [
+  /\b(?:invalid_grant|didn't find section in config file|missing config(?:uration)? section|config(?:uration)? section (?:not found|is missing))\b/i,
+  /\b(?:invalid mount (?:option|type)|mount (?:option|type)[^\n]*(?:not registered|invalid|not supported)|daemon option not supported over the API)\b/i,
+  /\b(?:object not found|directory not found|file does not exist)\b/i,
+];
+const TRANSIENT_MOUNT_FAILURES = [
+  /\b(?:no such host|server misbehaving|temporary failure in name resolution|lookup [^\n]*(?:timeout|timed? out))\b/i,
+  /\b(?:temporary error during hostname resolution|wsatry_again)\b/i,
+  /\b(?:network is unreachable|no route to host|host is unreachable|unreachable network|connection (?:refused|reset|timed out))\b/i,
+  /\b(?:i\/o timeout|tls handshake timeout|context deadline exceeded|unexpected eof|wsarecv|wsasend|connectex)\b/i,
+];
 
 export function fileSystemDiagnostic(error: string | undefined): string | undefined {
   switch (error) {
@@ -45,14 +58,23 @@ async function readRcError(response: Response): Promise<string | undefined> {
   }
 }
 
-export async function rcFailureDiagnostic(method: string, response: Response, noClobber: boolean): Promise<string | undefined> {
+export async function rcFailureDiagnostic(
+  method: string, response: Response, noClobber: boolean,
+): Promise<{ diagnostic?: string; transient: boolean }> {
   const status = response.status;
   if (status === 401 || status === 403) {
     await response.body?.cancel().catch(() => undefined);
-    return 'Check the rclone RC credentials and permissions.';
+    return { diagnostic: 'Check the rclone RC credentials and permissions.', transient: false };
   }
   // Error JSON can echo request parameters. Only fixed messages leave this module.
-  return rcDiagnostic(method, status, await readRcError(response), noClobber);
+  const error = await readRcError(response);
+  const diagnostic = rcDiagnostic(method, status, error, noClobber);
+  const text = error ?? '';
+  if (method !== 'mount/mount' || PERMANENT_MOUNT_FAILURES.some((pattern) => pattern.test(text))) return { diagnostic, transient: false };
+  const statuses = [status, ...Array.from(text.matchAll(MOUNT_HTTP_STATUS), (match) => Number(match[1]))];
+  const transient = !statuses.includes(401) && !statuses.includes(403)
+    && (statuses.some((code) => RETRYABLE_MOUNT_STATUSES.has(code)) || TRANSIENT_MOUNT_FAILURES.some((pattern) => pattern.test(text)));
+  return { diagnostic, transient };
 }
 
 export function rcJobFailure(method: string, error: string | undefined, noClobber: boolean) {
