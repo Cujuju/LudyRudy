@@ -4,9 +4,13 @@ import type { LogLine } from '@shared/types';
 import type { ConfigLease } from './configLock';
 import { streamDaemonLogs } from './daemonLog';
 
+const RC_ANNOUNCEMENT = /^Serving remote control on (http:\/\/127\.0\.0\.1:(\d+)\/)(?![\s\S])/;
+const MAX_TCP_PORT = 65_535;
+
 export interface ManagedProcess {
   child: ChildProcess;
   configPath: string;
+  readonly endpoint: Promise<string | null>;
   finished: boolean;
   ready: boolean;
   closed: Promise<void>;
@@ -28,11 +32,14 @@ export function launchManagedProcess(
   onClose: (process: ManagedProcess) => void,
 ): ManagedProcess {
   const child = spawn(path, args, { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  const process: ManagedProcess = { child, configPath: lease.configPath, finished: false, ready: false, closed: Promise.resolve() };
+  let resolveEndpoint!: (endpoint: string | null) => void;
+  const endpoint = new Promise<string | null>((resolve) => { resolveEndpoint = resolve; });
+  const process: ManagedProcess = { child, configPath: lease.configPath, endpoint, finished: false, ready: false, closed: Promise.resolve() };
   process.closed = new Promise((resolve) => {
     const finish = () => {
       if (process.finished) return;
       process.finished = true;
+      resolveEndpoint(null);
       resolve();
       try {
         onClose(process);
@@ -48,7 +55,13 @@ export function launchManagedProcess(
       append({ ts: new Date().toISOString(), level: 'error', source: 'app', message: 'Could not run the rclone process.' });
     });
   });
-  streamDaemonLogs(child.stdout, append, secrets);
-  streamDaemonLogs(child.stderr, append, secrets);
+  const onMessage = (message: string) => {
+    const match = RC_ANNOUNCEMENT.exec(message);
+    if (!match) return;
+    const port = Number(match[2]);
+    if (port >= 1 && port <= MAX_TCP_PORT) resolveEndpoint(match[1]!);
+  };
+  streamDaemonLogs(child.stdout, append, secrets, onMessage);
+  streamDaemonLogs(child.stderr, append, secrets, onMessage);
   return process;
 }
