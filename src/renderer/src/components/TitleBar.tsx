@@ -4,6 +4,7 @@ import { APP_NAME } from '@shared/app';
 import { isMac } from '../lib/platform';
 
 export function TitleBar(props: { maximized: boolean }) {
+  const hasApi = () => typeof window !== 'undefined' && Boolean(window.api);
   return (
     <header class="titlebar" classList={{ mac: isMac }}>
       <div class="brand">
@@ -12,11 +13,11 @@ export function TitleBar(props: { maximized: boolean }) {
       </div>
       <Show when={!isMac}>
         <div class="window-controls">
-          <button type="button" aria-label="Minimize" onClick={() => window.api.minimize()}><Minus size={15} /></button>
-          <button type="button" aria-label={props.maximized ? 'Restore' : 'Maximize'} onClick={() => window.api.toggleMaximize()}>
+          <button type="button" aria-label="Minimize" disabled={!hasApi()} onClick={() => window.api?.minimize()}><Minus size={15} /></button>
+          <button type="button" aria-label={props.maximized ? 'Restore' : 'Maximize'} disabled={!hasApi()} onClick={() => window.api?.toggleMaximize()}>
             <Show when={props.maximized} fallback={<Square size={13} />}><Copy size={13} /></Show>
           </button>
-          <button type="button" class="window-close" aria-label="Close" onClick={() => window.api.closeWindow()}><X size={16} /></button>
+          <button type="button" class="window-close" aria-label="Close" onClick={() => (window.api ? window.api.closeWindow() : window.close())}><X size={16} /></button>
         </div>
       </Show>
     </header>
