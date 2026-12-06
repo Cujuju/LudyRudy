@@ -70,7 +70,7 @@ describe('bundled provider icons', () => {
 });
 
 const remote = (name: string, type: string, targetRemote: string | null = null, targetPath: string | null = null): RemoteSummary => ({
-  name, type, isCrypt: type === 'crypt', targetRemote, targetPath,
+  name, type, isCrypt: type === 'crypt', usesSharedClient: type === 'drive', targetRemote, targetPath,
   filenameEncryption: null, directoryNameEncryption: null, config: {},
 });
 

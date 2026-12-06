@@ -38,14 +38,31 @@ describe('RcloneClient', () => {
 
   it('keeps secret config keys in the main process and identifies crypt target and defaults', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(Response.json({ remotes: ['vault'] }))
-      .mockResolvedValueOnce(Response.json({ vault: { type: 'crypt', remote: 'drive:private', password: crypto.randomUUID() } })));
+      .mockResolvedValueOnce(Response.json({ remotes: ['vault', 'drive', 'drive-empty', 'drive-custom', 'drive-service-file', 'drive-service-credentials', 'drive-env'] }))
+      .mockResolvedValueOnce(Response.json({
+        vault: { type: 'crypt', remote: 'drive:private', password: crypto.randomUUID() },
+        drive: { type: 'drive' },
+        'drive-empty': { type: 'drive', client_id: '' },
+        'drive-custom': { type: 'drive', client_id: 'x' },
+        'drive-service-file': { type: 'drive', service_account_file: 'account.json' },
+        'drive-service-credentials': { type: 'drive', service_account_credentials: '{}' },
+        'drive-env': { type: 'drive', env_auth: 'true' },
+      })));
     const client = new RcloneClient('http://localhost:5572');
-    await expect(client.listRemotes()).resolves.toEqual([{
+    const [vault, ...drives] = await client.listRemotes();
+    expect(vault).toEqual({
       name: 'vault', type: 'crypt', isCrypt: true, targetRemote: 'drive', targetPath: 'private',
-      filenameEncryption: 'standard', directoryNameEncryption: true,
+      filenameEncryption: 'standard', directoryNameEncryption: true, usesSharedClient: false,
       config: { type: 'crypt', remote: 'drive:private' },
-    }]);
+    });
+    expect(drives.map(({ name, usesSharedClient, config }) => ({ name, usesSharedClient, config }))).toEqual([
+      { name: 'drive', usesSharedClient: true, config: { type: 'drive' } },
+      { name: 'drive-empty', usesSharedClient: true, config: { type: 'drive' } },
+      { name: 'drive-custom', usesSharedClient: false, config: { type: 'drive' } },
+      { name: 'drive-service-file', usesSharedClient: false, config: { type: 'drive' } },
+      { name: 'drive-service-credentials', usesSharedClient: false, config: { type: 'drive' } },
+      { name: 'drive-env', usesSharedClient: false, config: { type: 'drive' } },
+    ]);
   });
 
   it('reports HTTP and malformed JSON failures', async () => {

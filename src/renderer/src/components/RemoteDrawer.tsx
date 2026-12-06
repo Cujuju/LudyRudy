@@ -13,6 +13,7 @@ import {
 import { providerName, remoteOptions } from '../lib/remotes';
 import { formatCryptRemoteOption, parseCryptRemoteOption, validateTypedRemotePath } from '../lib/remotePathField';
 import type { AppStore } from '../store';
+import { DriveClientTip } from './DriveClientTip';
 import { ProviderCatalogDialog } from './ProviderCatalogDialog';
 import { ProviderIcon } from './ProviderIcon';
 import { RemoteConfigStep, useRemoteConfiguration } from './RemoteConfigStep';
@@ -156,6 +157,9 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
   };
   const authActive = () => auth()?.state === 'starting' || auth()?.state === 'awaiting';
   const authComplete = () => auth()?.state === 'completed';
+  // Edits leave a saved client ID blank, so fall back to the saved summary until one is typed.
+  const sharedDriveClient = () => kind() === 'drive' && !String(values().client_id ?? '').trim()
+    && (!props.remote || props.remote.usesSharedClient);
   const popular = createMemo(() => providers().filter((item) => item.popular));
   const hasMore = createMemo(() => providers().some((item) => !item.popular));
   const selectedExtra = createMemo(() => {
@@ -320,6 +324,8 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
             </details>
           </Show>
         </fieldset>
+        {/* Outside the fieldset so its links stay usable during the shared-client confirmation. */}
+        <DriveClientTip show={sharedDriveClient()} />
         <Show when={configuration()} fallback={
           <>
             <Feedback action={saveAction} />
