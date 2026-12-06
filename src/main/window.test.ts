@@ -1,5 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const { app, general, readFileSync, writeFileAtomic } = vi.hoisted(() => ({
@@ -29,11 +31,11 @@ class MockWindow extends EventEmitter {
   webContents = Object.assign(new EventEmitter(), {
     executeJavaScript, setWindowOpenHandler: vi.fn(), send: vi.fn(), isLoadingMainFrame: vi.fn(() => false),
   });
-  loadURL = loadURL;
-  loadFile = vi.fn(async (_path: string) => {
-    await Promise.resolve();
-    this.webContents.emit('did-finish-load');
+  loadURL = vi.fn(async (url: string) => {
+    await loadURL(url);
+    if (url.startsWith('file:')) this.webContents.emit('did-finish-load');
   });
+  loadFile = vi.fn<(filePath: string) => Promise<void>>(async () => {});
   minimized = false;
   maximized = false;
   isMinimized = () => this.minimized;
@@ -104,13 +106,26 @@ it.each(['index.html', 'notice.html'] as const)('allows dev reloads of only the 
   expect(blocked('https://example.com/' + page)).toBe(true);
 });
 
-it.each([false, true])('blocks renderer navigation when loading from disk (packaged=%s)', (packaged) => {
+it.each([false, true])('allows reloads of only the loaded file (packaged=%s)', (packaged) => {
   app.isPackaged = packaged;
   vi.stubEnv('ELECTRON_RENDERER_URL', packaged ? DEV_SERVER : undefined);
   const { win, blocked } = loadWindow('index.html');
-  expect(win.loadFile).toHaveBeenCalledOnce();
-  expect(win.loadURL).not.toHaveBeenCalled();
+  expect(win.loadFile).not.toHaveBeenCalled();
+  expect(win.loadURL).toHaveBeenCalledOnce();
+  const [loadedUrl] = win.loadURL.mock.calls[0]!;
+  expect(loadedUrl).toBe(pathToFileURL(join(import.meta.dirname, '../renderer/index.html')).href);
+  expect(blocked(loadedUrl)).toBe(false);
+  if (process.platform === 'win32') {
+    const alternateDriveUrl = new URL(loadedUrl);
+    alternateDriveUrl.pathname = alternateDriveUrl.pathname.replace(/^\/[a-z]:/i, (drive) =>
+      drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase(),
+    );
+    expect(blocked(alternateDriveUrl.href)).toBe(false);
+  }
   expect(blocked('file:///renderer/index.html')).toBe(true);
+  expect(blocked(new URL('notice.html', loadedUrl).href)).toBe(true);
+  expect(blocked(loadedUrl + '?other')).toBe(true);
+  expect(blocked(loadedUrl + '#other')).toBe(true);
   expect(blocked(DEV_SERVER + 'index.html')).toBe(true);
 });
 
@@ -209,7 +224,7 @@ it.each(['dev', 'disk'])('limits renderer crash recovery from %s and ignores cle
   if (mode === 'dev') vi.stubEnv('ELECTRON_RENDERER_URL', DEV_SERVER);
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const win = createWindow();
-  const load = mode === 'dev' ? loadURL : win.loadFile;
+  const load = loadURL;
   await settle();
   win.webContents.emit('render-process-gone', {}, { reason: 'clean-exit' });
   await settle();

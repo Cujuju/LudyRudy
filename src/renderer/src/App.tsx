@@ -2,7 +2,6 @@ import { createEffect, createSignal, on, onCleanup, onMount, Show, type Componen
 import { Dynamic } from 'solid-js/web';
 import { SYSTEM_THEME } from '@shared/themes';
 import { Sidebar, type Page } from './components/Sidebar';
-import { TitleBar } from './components/TitleBar';
 import { applyTheme } from './lib/format';
 import { readView, writeView } from './lib/persisted';
 import { Browser } from './pages/Browser';
@@ -18,8 +17,8 @@ const isPage = (value: unknown): value is Page => typeof value === 'string' && O
 const isSettingsSection = (value: string): value is SettingsSection => (SETTINGS_SECTIONS as readonly string[]).includes(value);
 const isScrollOffset = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
-export function App() {
-  const store = createAppStore();
+export function App(props: { onInitialMaximized?: (value: boolean) => void }) {
+  const store = createAppStore({ onInitialMaximized: (value) => props.onInitialMaximized?.(value) });
   const saved = readView('page', 'Dashboard', (v): v is Page | 'Mounts' | 'Remotes' => isPage(v) || v === 'Mounts' || v === 'Remotes');
   const [page, setPage] = createSignal<Page>(saved === 'Mounts' || saved === 'Remotes' ? 'Storage' : saved);
   const darkMedia = matchMedia('(prefers-color-scheme: dark)');
@@ -88,25 +87,34 @@ export function App() {
   }
 
   return (
-    <div class="shell">
-      <TitleBar maximized={store.maximized()} />
-      <div class="shell-body">
-        <Sidebar page={page()} collapsed={collapsed()} daemon={store.snapshot()?.daemon} prereqs={store.snapshot()?.prereqs}
-          build={store.build()} mounts={store.snapshot()?.mounts.length ?? 0}
-          jobs={store.snapshot()?.jobRuns.filter((run) => run.finishedAt === null).length ?? 0} navigate={navigate}
-          openUpdates={() => openSettings('Updates')} toggle={toggle} />
-        <main class="page" ref={scroller} tabindex="-1" aria-label={page()}
-          onScroll={rememberScroll}>
-          <div class="page-content" ref={content}>
+    <div class="shell-body">
+      <Sidebar page={page()} collapsed={collapsed()} daemon={store.snapshot()?.daemon} prereqs={store.snapshot()?.prereqs}
+        build={store.build()} mounts={store.snapshot()?.mounts.length ?? 0}
+        jobs={store.snapshot()?.jobRuns.filter((run) => run.finishedAt === null).length ?? 0} navigate={navigate}
+        openUpdates={() => openSettings('Updates')} toggle={toggle} />
+      <main class="page" ref={scroller} tabindex="-1" aria-label={page()}
+        onScroll={rememberScroll}>
+        <div class="page-content" ref={content}>
+          <Show
+            when={store.ready()}
+            fallback={
+              <Show when={store.initError()} fallback={<p role="status">Loading LudyRudy…</p>}>
+                {(message) => (
+                  <div class="banner error" role="alert">
+                    <span>{message()}</span>
+                    <button type="button" class="button" disabled={store.initializing()} onClick={() => void store.retryInitialize()}>Retry</button>
+                  </div>
+                )}
+              </Show>
+            }
+          >
             <Show when={store.error()}>{(message) => <p class="banner error" role="alert">{message()}</p>}</Show>
-            <Show when={store.ready()} fallback={<Show when={!store.error()}><p role="status">Loading LudyRudy…</p></Show>}>
-              <Show when={store.settingsProblem()}>{(message) => <p class="banner error" role="alert">{message()}</p>}</Show>
-              <Show when={store.snapshot()?.dataError}>{(message) => <p class="banner" role="status">{message()}</p>}</Show>
-              <Dynamic component={PAGES[page()]} store={store} navigate={navigate} />
-            </Show>
-          </div>
-        </main>
-      </div>
+            <Show when={store.settingsProblem()}>{(message) => <p class="banner error" role="alert">{message()}</p>}</Show>
+            <Show when={store.snapshot()?.dataError}>{(message) => <p class="banner" role="status">{message()}</p>}</Show>
+            <Dynamic component={PAGES[page()]} store={store} navigate={navigate} />
+          </Show>
+        </div>
+      </main>
     </div>
   );
 }

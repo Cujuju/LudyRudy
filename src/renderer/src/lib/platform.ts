@@ -1,6 +1,8 @@
 import type { DaemonStatus } from '@shared/types';
 
-export const isMac = window.api.platform === 'darwin';
+export const isMac = typeof window !== 'undefined' && window.api
+  ? window.api?.platform === 'darwin'
+  : typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 export const shortModifier = isMac ? '⌘' : 'Ctrl+';
 export const trayName = isMac ? 'menu bar' : 'tray';
 

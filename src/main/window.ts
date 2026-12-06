@@ -1,6 +1,7 @@
 import { app, BrowserWindow, nativeTheme, screen } from 'electron';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { APP_NAME } from '@shared/app';
 import { EVENTS, NOTICE_OVERLAY_ARG } from '@shared/ipc';
 import { resolveTheme } from '@shared/themes';
@@ -66,12 +67,18 @@ export function rendererPreferences(): Electron.WebPreferences {
   };
 }
 
+function normalizeFileUrlDrive(url: string): string {
+  return process.platform === 'win32' ? url.replace(/^file:\/\/\/[a-zA-Z]:/, (prefix) => prefix.toLowerCase()) : url;
+}
+
 const devRendererUrl = () => !app.isPackaged && process.env.ELECTRON_RENDERER_URL;
 type RendererState = 'loading' | 'ready' | 'failed';
 type LoadRendererPageOptions = { verifyMount?: boolean; onStateChange?: (state: RendererState) => void };
 export function loadRendererPage(win: BrowserWindow, page: 'index.html' | 'notice.html', options?: LoadRendererPageOptions) {
   const serverUrl = devRendererUrl();
   const devPage = serverUrl ? new URL(page, serverUrl).href : undefined;
+  const pageUrl = devPage ?? pathToFileURL(join(import.meta.dirname, '../renderer', page)).href;
+  const allowedPage = devPage ? pageUrl : normalizeFileUrlDrive(pageUrl);
   const contents = win.webContents;
   const active = () => !quitting && !win.isDestroyed();
   const stateChanged = options?.onStateChange;
@@ -82,8 +89,11 @@ export function loadRendererPage(win: BrowserWindow, page: 'index.html' | 'notic
   const isCurrent = (attempt: number) => active() && generation === attempt;
 
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  // Vite requests a renderer-initiated reload when the module graph changes.
-  contents.on('will-navigate', (event) => { if (event.url !== devPage) event.preventDefault(); });
+  // Recovery and Vite can request a renderer-initiated reload.
+  contents.on('will-navigate', (event) => {
+    const url = devPage ? event.url : normalizeFileUrlDrive(event.url);
+    if (url !== allowedPage) event.preventDefault();
+  });
   if (devPage) {
     contents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
       console.error(`[window] ${page} did-fail-load ${description} (${code}) at ${url} (main frame: ${isMainFrame})`);
@@ -135,8 +145,7 @@ export function loadRendererPage(win: BrowserWindow, page: 'index.html' | 'notic
     loadInFlight = true;
     stateChanged?.('loading');
     try {
-      if (devPage) await win.loadURL(devPage);
-      else await win.loadFile(join(import.meta.dirname, '../renderer', page));
+      await win.loadURL(pageUrl);
     } catch (error) {
       if (!isCurrent(attempt)) return;
       const code = (error as NodeJS.ErrnoException | null)?.code ?? (error instanceof Error ? error.message.split(' ')[0] : undefined);
