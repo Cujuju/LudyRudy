@@ -225,7 +225,8 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
       const startupSignal = controller.signal;
       let starting = true;
       const child = launchManagedProcess(binary.binaryPath, ['rcd', '--rc-addr', `${LOOPBACK}:0`, '--config', configPath,
-        '--cache-dir', cacheDir, '--log-file=', '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false',
+        '--cache-dir', cacheDir, '--log-file=', '--log-systemd=false', '--syslog=false',
+        '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false',
         '--fs-cache-expire-duration', MANAGED_FS_CACHE_EXPIRE_DURATION], env, lease, secrets, append, (process) => {
         if (starting) {
           rc = undefined;

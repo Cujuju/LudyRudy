@@ -35,16 +35,17 @@ function fixture(initial: MountProfile[], managed = false, platform: string | nu
   const notify = vi.fn();
   const reveal = vi.fn().mockResolvedValue('');
   const rc = new RcloneClient('http://localhost:5572');
+  const client = vi.fn(() => rc);
   const verifyIdentity = vi.fn().mockResolvedValue({ configId: draft.configId, sessionId: 'session' });
   const mounts = openMountManager({
     verifyIdentity, logInfo: vi.fn(),
-    client: () => rc, profiles: () => profiles, save: (next) => { profiles = next; },
+    client, profiles: () => profiles, save: (next) => { profiles = next; },
     managed: () => managed, platform: () => platform, mountBackendAvailable: () => backendAvailable,
     notify, reveal, defaults: () => 'full',
   }, policy);
   const controller = new AbortController();
   const ready = { client: rc, sessionId: 'session', signal: controller.signal };
-  return { mounts, fetch, notify, reveal, active, rc, verifyIdentity, ready, controller };
+  return { mounts, fetch, notify, reveal, active, rc, verifyIdentity, ready, controller, client };
 }
 
 function retryFixture(policy: AutoMountRetryPolicy = {}, mountPoint = 'V:\\') {
@@ -348,6 +349,18 @@ describe('MountManager', () => {
     await run;
     expect(requestMount).toHaveBeenCalledTimes(3);
     expect(notify.mock.calls).toEqual([['mountReady', 'Mount ready', 'Other'], ['mountReady', 'Mount ready', 'Vault']]);
+  });
+
+  it('resumes auto-mount after the managed RC connection returns', async () => {
+    const sleep = vi.fn(async () => {});
+    const { mounts, ready, notify, requestMount, client } = retryFixture({ sleep, retryDelaysMs: [10, 20] });
+    requestMount.mockResolvedValueOnce(mountError());
+    client.mockImplementation(() => {
+      if (sleep.mock.calls.length === 1) throw new Error('Connect to rclone first.');
+      return ready.client;
+    });
+    await mounts.autoMount(ready);
+    expect(notify).toHaveBeenCalledExactlyOnceWith('mountReady', 'Mount ready', 'Vault');
   });
 
   it('keeps a sleeping retry when the profile is renamed', async () => {

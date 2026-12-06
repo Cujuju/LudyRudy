@@ -116,7 +116,7 @@ export function openMountManager(context: MountContext, policy: AutoMountRetryPo
       if (!remotes?.includes(profile.remote)) throw new Error('Unknown rclone remote.');
       const mountHost = mountIdentity({ platform, local });
       if (local && !windows) {
-        if (!context.managed() || rc !== context.client()) throw new Error('The rclone daemon changed during mount setup.');
+        if (!automatic && (!context.managed() || rc !== context.client())) throw new Error('The rclone daemon changed during mount setup.');
         await mkdir(path, { recursive: true });
         const resolved = await realpath(path);
         if (!(await stat(resolved)).isDirectory() || resolved === parse(resolved).root) throw new Error('Invalid mount directory.');
@@ -135,7 +135,7 @@ export function openMountManager(context: MountContext, policy: AutoMountRetryPo
       const mounts = await rc.observeMounts(windows);
       const matching = await mountHost.atPoint(mounts, path);
       if (automatic && !automatic.active()) return;
-      if (rc !== context.client()) throw new Error('The rclone daemon changed during mount setup.');
+      if (!automatic && rc !== context.client()) throw new Error('The rclone daemon changed during mount setup.');
       if (matching.length) {
         const [active] = matching;
         if (matching.length === 1 && active?.source === mountHost.source(profile)) {
@@ -153,7 +153,7 @@ export function openMountManager(context: MountContext, policy: AutoMountRetryPo
       if (automatic && !automatic.active()) return;
       const current = await verify();
       if (automatic && !automatic.active()) return;
-      if (rc !== context.client() || current.sessionId !== identity?.sessionId || current.configId !== identity.configId) {
+      if ((!automatic && rc !== context.client()) || current.sessionId !== identity?.sessionId || current.configId !== identity.configId) {
         if (automatic) return;
         throw new Error('The rclone daemon changed during mount setup.');
       }
@@ -162,8 +162,9 @@ export function openMountManager(context: MountContext, policy: AutoMountRetryPo
           ? await rc.callWithSignal('mount/mount', automatic.event.signal, options) : await rc.call('mount/mount', options);
         if (!automatic || automatic.active()) return ready(mountPoint ?? options.mountPoint);
       } catch (error) {
-        if (!automatic?.active() || !ambiguousMountError(error)) throw error;
+        if (!automatic || !ambiguousMountError(error)) throw error;
         automatic.unconfirmed = true;
+        if (!automatic.active()) return;
         const observed = await rc.observeMounts(windows).catch(() => []);
         const [match, extra] = await mountHost.atPoint(observed, path);
         if (!match || extra || match.source !== mountHost.source(profile)) throw error;
@@ -176,25 +177,29 @@ export function openMountManager(context: MountContext, policy: AutoMountRetryPo
   }
 
   async function mountWithRetry(id: string, event: ManagedReady, signal: AbortSignal): Promise<void> {
-    const active = () => {
-      if (signal.aborted || !context.managed()) return false;
-      try { return context.client() === event.client; } catch { return false; }
+    const connection = (throwOnDisconnect = false) => {
+      if (signal.aborted || !context.managed()) return 'cancelled';
+      try { return context.client() === event.client ? 'connected' : 'cancelled'; } catch (cause) {
+        if (throwOnDisconnect) throw new RcloneUnavailableError('The managed rclone connection is unavailable.', { cause });
+        return 'disconnected';
+      }
     };
-    const automatic = { event, active, unconfirmed: false };
+    const automatic = { event, active: () => connection(true) === 'connected', unconfirmed: false };
     let deadline: number | undefined;
     for (const retryDelay of [...retryDelaysMs, undefined]) {
       const next = await serialize(async () => {
         const profile = context.profiles().find((entry) => entry.id === id && entry.autoMount);
-        if (!profile || !active()) return;
+        if (!profile || connection() === 'cancelled') return;
         const started = now();
         deadline ??= started + maxWindowMs;
         if (started <= deadline) {
           try {
-            await mount(profile, automatic);
+            if (automatic.active()) await mount(profile, automatic);
             return;
           } catch (error) {
-            if (!active()) return;
-            const transient = ambiguousMountError(error) || (error instanceof RcloneHttpError && error.transient);
+            const state = connection();
+            if (state === 'cancelled') return;
+            const transient = state === 'disconnected' || ambiguousMountError(error) || (error instanceof RcloneHttpError && error.transient);
             if (transient && retryDelay !== undefined && now() + retryDelay <= deadline) return retryDelay;
           }
         }

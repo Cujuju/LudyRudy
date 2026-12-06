@@ -77,7 +77,8 @@ describe('RcloneSupervisor', () => {
     expect(binary).toBe('/bundled/rclone');
     expect(args).toEqual([
       'rcd', '--rc-addr', '127.0.0.1:0', '--config', join(directory, 'rclone.conf'),
-      '--cache-dir', join(directory, 'cache'), '--log-file=', '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false',
+      '--cache-dir', join(directory, 'cache'), '--log-file=', '--log-systemd=false', '--syslog=false',
+      '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false',
       '--fs-cache-expire-duration', '2h',
     ]);
     expect(env).toMatchObject({
