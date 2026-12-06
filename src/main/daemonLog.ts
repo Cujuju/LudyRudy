@@ -218,7 +218,9 @@ export function sanitizeDaemonMessage(msg: string, object?: unknown, secrets: re
   return redacted.length > MAX_MESSAGE_LENGTH ? `${redacted.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : redacted;
 }
 
-export function streamDaemonLogs(stream: Readable, emit: (entry: LogLine) => void, secrets: readonly string[] = []): void {
+export function streamDaemonLogs(
+  stream: Readable, emit: (entry: LogLine) => void, secrets: readonly string[] = [], onMessage?: (message: string) => void,
+): void {
   const decoder = new StringDecoder();
   let buffer = '';
   let overflow = false;
@@ -229,7 +231,7 @@ export function streamDaemonLogs(stream: Readable, emit: (entry: LogLine) => voi
       if (!overflow) buffer += part;
       if (index === lines.length - 1) break;
       if (!overflow) {
-        const entry = parseDaemonLog(buffer, secrets);
+        const entry = parseLog(buffer, secrets, onMessage);
         if (entry) emit(entry);
       }
       buffer = '';
@@ -241,6 +243,10 @@ export function streamDaemonLogs(stream: Readable, emit: (entry: LogLine) => voi
 }
 
 export function parseDaemonLog(line: string, secrets: readonly string[] = []): LogLine | null {
+  return parseLog(line, secrets);
+}
+
+function parseLog(line: string, secrets: readonly string[], onMessage?: (message: string) => void): LogLine | null {
   let raw: { level?: unknown; msg?: unknown; time?: unknown; object?: unknown } | null;
   try {
     raw = JSON.parse(line);
@@ -248,6 +254,7 @@ export function parseDaemonLog(line: string, secrets: readonly string[] = []): L
     return null;
   }
   if (!raw || typeof raw.msg !== 'string') return null;
+  onMessage?.(raw.msg);
   const level = ['error', 'critical', 'fatal', 'alert', 'emergency'].includes(String(raw.level)) ? 'error'
     : ['warning', 'warn'].includes(String(raw.level)) ? 'warn' : 'info';
   const time = typeof raw.time === 'string' ? Date.parse(raw.time) : NaN;

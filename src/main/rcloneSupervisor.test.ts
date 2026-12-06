@@ -4,8 +4,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { normalizeSettings } from '@shared/settings';
 import { acquireConfigLease } from './configLock';
-import { openDaemon } from './rcloneSupervisor';
+import { RcloneClient } from './rcloneClient';
+import { openDaemon, type ManagedReady } from './rcloneSupervisor';
 import { setTimeout as delay } from 'node:timers/promises';
+
+const stallProbe: typeof fetch = (_url, init) => new Promise((_, reject) => {
+  const signal = init!.signal!;
+  signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+});
 
 describe('RcloneSupervisor', () => {
   it.each(['cli', 'settings'])('attaches using %s, reconnects, and never quits an external daemon', async (source) => {
@@ -64,14 +70,15 @@ describe('RcloneSupervisor', () => {
     const configPath = join(directory, 'rclone.conf');
     expect(JSON.parse(await readFile(`${configPath}.ludyrudy.lock`, 'utf8'))).toMatchObject({ owner: 'daemon', childPid: child.pid });
     await expect(openDaemon().start()).rejects.toThrow('Another LudyRudy process');
-    expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
+    await expect(acquireConfigLease(configPath, 'encryption')).rejects.toThrow('Another LudyRudy process');
     expect(daemon.current().daemon).toMatchObject({ mode: 'managed', state: 'running', attached: false, pid: 12 });
     expect(ready).toHaveBeenCalledTimes(1);
     const [binary, args, { env }] = mocks.spawn.mock.lastCall!;
     expect(binary).toBe('/bundled/rclone');
     expect(args).toEqual([
-      'rcd', '--rc-addr', expect.stringMatching(/^127\.0\.0\.1:[1-9]\d+$/), '--config', join(directory, 'rclone.conf'),
-      '--cache-dir', join(directory, 'cache'), '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false',
+      'rcd', '--rc-addr', '127.0.0.1:0', '--config', join(directory, 'rclone.conf'),
+      '--cache-dir', join(directory, 'cache'), '--log-file=', '--log-systemd=false', '--syslog=false',
+      '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false',
       '--fs-cache-expire-duration', '2h',
     ]);
     expect(env).toMatchObject({
@@ -93,7 +100,167 @@ describe('RcloneSupervisor', () => {
     expect(fetch.mock.calls.slice(-2).map(([url]) => new URL(String(url)).pathname)).toEqual(['/mount/unmountall', '/core/quit']);
     expect(child.kill).not.toHaveBeenCalled();
     expect(daemon.current().daemon.state).toBe('stopped');
-    acquireConfigLease(configPath, 'encryption').release();
+    (await acquireConfigLease(configPath, 'encryption')).release();
+  });
+
+  it('waits for a delayed loopback announcement and retries a transient probe failure', async () => {
+    const child = new FakeChild({ announce: false });
+    mocks.spawn.mockReturnValue(child);
+    const fetch = fixture(() => child.close()).mockRejectedValueOnce(new Error('Connection refused'));
+    const daemon = openDaemon({}, { timeoutMs: 1_000 });
+    const start = daemon.start();
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    expect(daemon.current().daemon.endpoint).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+
+    const endpoint = 'http://127.0.0.1:55722/';
+    child.announce(endpoint);
+    await start;
+    expect(daemon.current().daemon).toMatchObject({ endpoint, state: 'running' });
+    expect(fetch.mock.calls.slice(0, 3).map(([url]) => new URL(String(url)).pathname))
+      .toEqual(['/core/version', '/core/version', '/config/listremotes']);
+    await daemon.stop();
+  });
+
+  it('ignores malformed and non-loopback announcements before sending credentials', async () => {
+    const child = new FakeChild({ announce: 'http://example.test:55721/' });
+    mocks.spawn.mockReturnValue(child);
+    const fetch = fixture(() => child.close());
+    const daemon = openDaemon();
+    const start = daemon.start();
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    for (const url of [
+      'http://127.0.0.1:0/', 'http://127.0.0.1:65536/', 'http://127.1:55721/',
+      'https://127.0.0.1:55721/', 'http://127.0.0.1@elsewhere.test:55721/', 'http://user@127.0.0.1:55721/',
+      'http://127.0.0.1:55721/path', 'http://127.0.0.1:55721/?', 'http://127.0.0.1:55721/#',
+    ]) child.announce(url);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(daemon.current().daemon.endpoint).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+
+    const endpoint = 'http://127.0.0.1:55722/';
+    child.announce(endpoint);
+    child.announce('http://127.0.0.1:55723/');
+    await start;
+    expect(daemon.current().daemon.endpoint).toBe(endpoint);
+    expect(fetch.mock.calls.every(([url]) => new URL(String(url)).origin === new URL(endpoint).origin)).toBe(true);
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Authorization')).toMatch(/^Basic /);
+    await daemon.stop();
+  });
+
+  it.each(['before', 'after'])('reports an early exit %s endpoint discovery once', async (phase) => {
+    const announced = phase === 'after';
+    const child = announced ? new FakeChild() : new FakeChild({ announce: false });
+    mocks.spawn.mockReturnValue(child);
+    const fetch = fixture().mockImplementationOnce(stallProbe);
+    const crashed = vi.fn();
+    const daemon = openDaemon({ crashed });
+    const message = 'The managed rclone process exited during startup.';
+    const result = expect(daemon.start()).rejects.toThrow(message);
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    if (announced) await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    child.close();
+    await result;
+    expect(fetch).toHaveBeenCalledTimes(announced ? 1 : 0);
+    if (announced) expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(crashed).not.toHaveBeenCalled();
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(daemon.current().daemon).toMatchObject({ state: 'error', endpoint: null, error: message });
+    expect(daemon.current().logs.filter((entry) => entry.message === message)).toHaveLength(1);
+    (await acquireConfigLease(join(directory, 'rclone.conf'), 'encryption')).release();
+  });
+
+  it('spends one deadline on discovery and aborts an in-flight probe at expiry', async () => {
+    vi.useFakeTimers();
+    const timeoutMs = 100;
+    const child = new FakeChild({ announce: false });
+    let spawned!: () => void;
+    const launched = new Promise<void>((resolve) => { spawned = resolve; });
+    mocks.spawn.mockImplementation(() => { spawned(); return child; });
+    const fetch = fixture().mockImplementationOnce(stallProbe);
+    const daemon = openDaemon({}, { timeoutMs });
+    const message = 'The managed rclone daemon did not become ready.';
+    const result = expect(daemon.start()).rejects.toThrow(message);
+    await launched;
+    await vi.advanceTimersByTimeAsync(timeoutMs / 2);
+    child.announce('http://127.0.0.1:55721/');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledOnce();
+    const signal = fetch.mock.calls[0]?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(timeoutMs / 2);
+    expect(signal?.aborted).toBe(true);
+    await result;
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(daemon.current().daemon).toMatchObject({ state: 'error', endpoint: null, error: message });
+    (await acquireConfigLease(join(directory, 'rclone.conf'), 'encryption')).release();
+  });
+
+  it('keeps the daemon running when initial stats finish after the startup deadline', async () => {
+    vi.useFakeTimers();
+    const timeoutMs = 100;
+    const statsDelayMs = timeoutMs * 2;
+    const child = new FakeChild();
+    mocks.spawn.mockReturnValue(child);
+    let statsRequested!: () => void;
+    const requested = new Promise<void>((resolve) => { statsRequested = resolve; });
+    const fetch = fixture(() => child.close());
+    const fallback = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/core/stats')) {
+        statsRequested();
+        await new Promise<void>((resolve) => setTimeout(resolve, statsDelayMs));
+      }
+      return fallback(url, init);
+    });
+    const daemon = openDaemon({}, { timeoutMs });
+    const result = daemon.start().catch((error: unknown) => error);
+    await requested;
+    expect(daemon.current().daemon.state).toBe('running');
+    await vi.advanceTimersByTimeAsync(statsDelayMs);
+    expect(await result).toBeUndefined();
+    expect(daemon.current().daemon.state).toBe('running');
+    expect(child.kill).not.toHaveBeenCalled();
+    await daemon.stop();
+  });
+
+  it('rejects startup when the managed child exits while initial stats are pending', async () => {
+    const child = new FakeChild();
+    mocks.spawn.mockReturnValue(child);
+    const fetch = fixture();
+    const fallback = fetch.getMockImplementation()!;
+    const pendingStats = new Promise<Response>(() => {});
+    fetch.mockImplementation((url, init) => String(url).endsWith('/core/stats') ? pendingStats : fallback(url, init));
+    const daemon = openDaemon();
+    const rejected = vi.fn();
+    void daemon.start().catch(rejected);
+    await vi.waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/core/stats'))).toBe(true));
+    expect(daemon.current().daemon.state).toBe('running');
+
+    child.close();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const message = 'The managed rclone process exited during startup.';
+    expect(daemon.current().daemon).toMatchObject({ state: 'error', endpoint: null, error: message });
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(new Error(message));
+  });
+
+  it('passes the startup deadline directly to the config load request', async () => {
+    const child = new FakeChild();
+    mocks.spawn.mockReturnValue(child);
+    const fetch = fixture(() => child.close());
+    const callWithSignal = vi.spyOn(RcloneClient.prototype, 'callWithSignal');
+    const daemon = openDaemon();
+    try {
+      await daemon.start();
+      await daemon.stop();
+      const startupCall = callWithSignal.mock.calls.find(([method]) => method === 'config/listremotes');
+      const configLoad = fetch.mock.calls.find(([url]) => String(url).endsWith('/config/listremotes'));
+      expect(startupCall?.[1]).toBeInstanceOf(AbortSignal);
+      expect(configLoad?.[1]?.signal).toBe(startupCall?.[1]);
+    } finally {
+      callWithSignal.mockRestore();
+    }
   });
 
   it('runs startup hooks once per managed process across RC reconnects', async () => {
@@ -102,9 +269,12 @@ describe('RcloneSupervisor', () => {
     mocks.spawn.mockReturnValueOnce(first).mockReturnValueOnce(second);
     let child = first;
     const fetch = fixture(() => child.close());
-    const ready = vi.fn();
+    const ready = vi.fn<(event: ManagedReady) => void>();
     const daemon = openDaemon({ ready });
     await daemon.start();
+    const { signal } = ready.mock.calls[0]![0];
+    expect(ready).toHaveBeenCalledExactlyOnceWith({ client: daemon.client(), sessionId: 'fixture-session', signal });
+    expect(signal.aborted).toBe(false);
     const fallback = fetch.getMockImplementation()!;
     fetch.mockImplementation((url, init) => String(url).endsWith('/core/version')
       ? Promise.reject(new Error('Temporary connection failure')) : fallback(url, init));
@@ -116,10 +286,18 @@ describe('RcloneSupervisor', () => {
     expect(ready).toHaveBeenCalledTimes(1);
     expect(daemon.current().logs[0]?.message).toBe('Reconnected to managed rclone.');
 
+    let abortedAtUnmount: boolean | undefined;
+    fetch.mockImplementation((url, init) => {
+      if (String(url).endsWith('/mount/unmountall')) abortedAtUnmount = signal.aborted;
+      return fallback(url, init);
+    });
     await daemon.stop();
+    expect(abortedAtUnmount).toBe(true);
+    fetch.mockImplementation(fallback);
     child = second;
     await daemon.start();
     expect(ready).toHaveBeenCalledTimes(2);
+    expect(ready.mock.calls[1]![0].signal.aborted).toBe(false);
     await daemon.stop();
   });
 
@@ -158,9 +336,11 @@ describe('RcloneSupervisor', () => {
     mocks.spawn.mockReturnValueOnce(first).mockReturnValueOnce(second);
     fixture(() => second.close());
     const crashed = vi.fn();
-    const daemon = openDaemon({ crashed });
+    const ready = vi.fn<(event: ManagedReady) => void>();
+    const daemon = openDaemon({ crashed, ready });
     await daemon.start();
     first.close();
+    expect(ready.mock.calls[0]![0].signal.aborted).toBe(true);
     expect(daemon.current()).toMatchObject({ daemon: { state: 'error', pid: null }, remotes: [] });
     expect(crashed).toHaveBeenCalledTimes(1);
     await daemon.start();

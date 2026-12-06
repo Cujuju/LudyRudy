@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseDaemonLog, sanitizeDaemonMessage } from './daemonLog';
+import { PassThrough } from 'node:stream';
+import { parseDaemonLog, sanitizeDaemonMessage, streamDaemonLogs } from './daemonLog';
 
 describe('daemonLog', () => {
   it('preserves actionable rclone error messages and object context', () => {
@@ -79,5 +80,15 @@ describe('daemonLog', () => {
       time: '2026-11-22T20:14:00Z',
     }));
     expect(entry?.message).toBe('Listening for remote control requests.');
+  });
+
+  it('delivers raw JSON messages before emitting friendly rewrites', () => {
+    const stream = new PassThrough();
+    const messages: string[] = [];
+    const announcement = 'Serving remote control on http://127.0.0.1:55721/';
+    streamDaemonLogs(stream, (entry) => messages.push(entry.message), ['55721'], (message) => messages.push(message));
+    stream.write('garbage\n{"msg":1}\n');
+    stream.end(JSON.stringify({ level: 'notice', msg: announcement }) + '\n');
+    expect(messages).toEqual([announcement, 'Listening for remote control requests.']);
   });
 });

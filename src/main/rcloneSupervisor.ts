@@ -7,14 +7,14 @@ import { acquireConfigLease, type ConfigLease } from './configLock';
 import { argument, resolveRclone } from './paths';
 import { localVersion, mountBackend } from './prereqs';
 import { RcloneClient, validRemoteName } from './rcloneClient';
-import { availablePort, configEncrypted, LOOPBACK, managedPaths } from './rcloneDaemonPaths';
+import { configEncrypted, LOOPBACK, managedPaths } from './rcloneDaemonPaths';
 import { openIdentity } from './rcloneIdentity';
 import { launchManagedProcess, waitForExit, type ManagedProcess } from './rcloneManagedProcess';
 import { errorMessage, observeDaemonData } from './rcloneObservation';
 import { getSettings, readConfigPassword } from './settingsStore';
 import { createSerialQueue } from './serialQueue';
 
-export { availablePort, configEncrypted, managedPaths } from './rcloneDaemonPaths';
+export { configEncrypted, managedPaths } from './rcloneDaemonPaths';
 export { configIdentity, requireSavedConfig } from './rcloneIdentity';
 export { errorMessage } from './rcloneObservation';
 export { createSnapshotPublisher, INVENTORY_REFRESH_INTERVAL_MS, startPolling, TELEMETRY_POLL_INTERVAL_MS } from './rclonePolling';
@@ -25,21 +25,30 @@ delete process.env[ATTACHED_AUTH_ENV];
 
 const RC_CREDENTIAL_BYTES = 32;
 const START_TIMEOUT_MS = 8_000;
+const WINDOWS_START_TIMEOUT_MS = 30_000;
 const START_RETRY_MS = 100;
+const START_EXIT_ERROR = 'The managed rclone process exited during startup.';
 // rclone waits 1.5 seconds after acknowledging core/quit before it exits.
 const QUIT_TIMEOUT_MS = 3_500;
 // Keep backend dircaches across idle periods. The rclone default is 5m.
 const MANAGED_FS_CACHE_EXPIRE_DURATION = '2h';
 const EXIT_TIMEOUT_MS = 1_500;
 
+export interface ManagedReady {
+  client: RcloneClient;
+  sessionId: string;
+  signal: AbortSignal;
+}
+
 interface Hooks {
   log?: (entry: LogLine) => void;
   change?: () => void;
   crashed?: () => void;
-  ready?: () => void;
+  ready?: (event: ManagedReady) => void;
 }
 
-export function openDaemon(hooks: Hooks = {}) {
+export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = {}) {
+  const timeoutMs = startup.timeoutMs ?? (process.platform === 'win32' ? WINDOWS_START_TIMEOUT_MS : START_TIMEOUT_MS);
   const configuredEndpoint = () => argument('--rclone-endpoint') ?? (getSettings().daemon.endpoint || undefined);
   const binary = resolveRclone(getSettings().daemon.binaryPath);
   let snapshot: AppSnapshot = {
@@ -105,15 +114,18 @@ export function openDaemon(hooks: Hooks = {}) {
 
   function prepareRunning(attached: boolean, wasRunning: boolean): (() => void) | undefined {
     const child = managed;
+    const client = rc;
     if (!wasRunning) append({
       ts: new Date().toISOString(), level: 'info', source: 'app',
       message: attached ? 'Attached to rclone.' : child?.ready ? 'Reconnected to managed rclone.' : 'Started managed rclone.',
     });
-    if (!child) return undefined;
+    if (!child || !client) return undefined;
     return () => {
-      if (child.ready) return;
+      const { sessionId } = snapshot.daemon;
+      const { signal } = child.readyAbort;
+      if (child.ready || client !== rc || sessionId === null || signal.aborted) return;
       child.ready = true;
-      hooks.ready?.();
+      hooks.ready?.({ client, sessionId, signal });
     };
   }
 
@@ -129,17 +141,19 @@ export function openDaemon(hooks: Hooks = {}) {
   }
 
   function processClosed(process: ManagedProcess): void {
+    process.readyAbort.abort();
     if (managed !== process) return;
     managed = undefined;
     rc = undefined;
     const started = snapshot.daemon.state !== 'starting';
-    disconnected('error', started ? 'The managed rclone process exited unexpectedly.' : 'The managed rclone process exited during startup.');
+    disconnected('error', started ? 'The managed rclone process exited unexpectedly.' : START_EXIT_ERROR);
     if (started) hooks.crashed?.();
   }
 
   async function stop(): Promise<void> {
     const client = rc;
     const process = managed;
+    process?.readyAbort.abort();
     rc = undefined;
     managed = undefined;
     disconnected('stopped', null);
@@ -176,10 +190,11 @@ export function openDaemon(hooks: Hooks = {}) {
       prereqs: { ...snapshot.prereqs, rcloneInstalled: !!binary.binaryPath, rclonePath: binary.binaryPath, mountBackend: mountBackend() },
     };
     if (endpoint === undefined) probe(binary.binaryPath);
-    status({ state: 'starting', mode: endpoint === undefined ? 'managed' : 'attached', ...binary, error: null,
+    status({ state: 'starting', mode: endpoint === undefined ? 'managed' : 'attached', ...binary, error: null, endpoint: null,
       hostPlatform: endpoint === undefined ? process.platform : null,
       configEncrypted: null, configPath: config.configPath || null });
     let pendingLease: ConfigLease | undefined;
+    let startupError: Error | undefined;
     try {
       if (endpoint !== undefined) {
         const auth = attachedAuthFromEnvironment ?? argument('--rclone-auth');
@@ -195,7 +210,7 @@ export function openDaemon(hooks: Hooks = {}) {
         throw new Error(config.binaryPath ? 'The custom rclone executable is unavailable.' : 'The rclone executable could not be found.');
       }
       const { cacheDir, configPath: configuredPath } = managedPaths(config);
-      const lease = pendingLease = acquireConfigLease(configuredPath, 'daemon');
+      const lease = pendingLease = await acquireConfigLease(configuredPath, 'daemon');
       const { configPath } = lease;
       await mkdir(cacheDir, { recursive: true });
       const encrypted = await configEncrypted(configPath);
@@ -204,35 +219,61 @@ export function openDaemon(hooks: Hooks = {}) {
       if (encrypted && !password) throw new Error('The rclone config requires its encryption password.');
       const user = randomBytes(RC_CREDENTIAL_BYTES).toString('hex');
       const pass = randomBytes(RC_CREDENTIAL_BYTES).toString('hex');
-      const address = `${LOOPBACK}:${await availablePort()}`;
       const env = { ...process.env, RCLONE_RC_USER: user, RCLONE_RC_PASS: pass, RCLONE_CONFIG_PASS: password ?? '' };
-      const client = new RcloneClient(`http://${address}`, `${user}:${pass}`);
       const secrets = [user, pass, ...(password ? [password] : [])];
-      const child = launchManagedProcess(binary.binaryPath, ['rcd', '--rc-addr', address, '--config', configPath,
-        '--cache-dir', cacheDir, '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false',
-        '--fs-cache-expire-duration', MANAGED_FS_CACHE_EXPIRE_DURATION], env, lease, secrets, append, processClosed);
+      const controller = new AbortController();
+      const startupSignal = controller.signal;
+      let starting = true;
+      const child = launchManagedProcess(binary.binaryPath, ['rcd', '--rc-addr', `${LOOPBACK}:0`, '--config', configPath,
+        '--cache-dir', cacheDir, '--log-file=', '--log-systemd=false', '--syslog=false',
+        '--use-json-log', '--log-level', 'INFO', '--ask-password=false', '--rc-no-auth=false',
+        '--fs-cache-expire-duration', MANAGED_FS_CACHE_EXPIRE_DURATION], env, lease, secrets, append, (process) => {
+        if (starting) {
+          rc = undefined;
+          controller.abort();
+        } else processClosed(process);
+      });
       managed = child;
       pendingLease = undefined;
-      lease.setChildPid(child.child.pid ?? null);
-      status({ endpoint: client.endpoint });
-      const deadline = Date.now() + START_TIMEOUT_MS;
-      while (!child.finished && Date.now() < deadline) {
-        const ready = await client.call('core/version').then(() => true, () => false);
-        if (child.finished) break;
-        if (ready) {
-          // Force the first config load before accepting mutations.
-          await client.call('config/listremotes');
-          if (child.finished) break;
-          if (config.bwLimit !== 'off') await client.call('core/bwlimit', { rate: config.bwLimit });
-          if (child.finished) break;
-          await connect(client);
-          return;
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        lease.setChildPid(child.child.pid ?? null);
+        startupSignal.throwIfAborted();
+        const aborted = new Promise<never>((_, reject) => {
+          startupSignal.addEventListener('abort', () => reject(startupSignal.reason), { once: true });
+        });
+        const discoveredEndpoint = await Promise.race([child.endpoint, aborted]);
+        startupSignal.throwIfAborted();
+        if (discoveredEndpoint === null) throw new Error(START_EXIT_ERROR);
+        const client = new RcloneClient(discoveredEndpoint, `${user}:${pass}`);
+        status({ endpoint: client.endpoint });
+        for (;;) {
+          startupSignal.throwIfAborted();
+          const ready = await client.callWithSignal('core/version', startupSignal).then(() => true, () => false);
+          if (ready) break;
+          await delay(START_RETRY_MS, undefined, { signal: startupSignal });
         }
-        await delay(START_RETRY_MS);
+        // Force the first config load before accepting mutations.
+        startupSignal.throwIfAborted();
+        await client.callWithSignal('config/listremotes', startupSignal);
+        if (config.bwLimit !== 'off') await client.callWithSignal('core/bwlimit', startupSignal, { rate: config.bwLimit });
+        startupSignal.throwIfAborted();
+        clearTimeout(timeout);
+        await Promise.race([connect(client), aborted]);
+        startupSignal.throwIfAborted();
+      } catch (error) {
+        if (!startupSignal.aborted) throw error;
+        startupError = new Error(child.finished ? START_EXIT_ERROR : 'The managed rclone daemon did not become ready.');
+        throw startupError;
+      } finally {
+        starting = false;
+        clearTimeout(timeout);
       }
-      throw new Error(child.finished ? 'The managed rclone process exited during startup.' : 'The managed rclone daemon did not become ready.');
     } catch (error) {
-      await stop();
+      await stop().catch((cleanupError: unknown) => {
+        if (!startupError) throw cleanupError;
+        startupError.cause = cleanupError;
+      });
       disconnected('error', errorMessage(error));
       throw error;
     } finally {

@@ -54,6 +54,15 @@ export class FakeChild extends EventEmitter {
   pid = 12;
   kill = vi.fn(() => { this.close(); return true; });
 
+  constructor({ announce = 'http://127.0.0.1:55721/' }: { announce?: string | false } = {}) {
+    super();
+    if (announce !== false) this.announce(announce);
+  }
+
+  announce(url: string): void {
+    this.stderr.write(JSON.stringify({ level: 'notice', msg: `Serving remote control on ${url}` }) + '\n');
+  }
+
   close(): void {
     this.stdout.end();
     this.stderr.end();

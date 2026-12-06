@@ -15,7 +15,13 @@ const mocks = vi.hoisted(() => ({
   encrypt: vi.fn(async (value: string) => Buffer.from(value)),
 }));
 
-vi.mock('node:child_process', () => ({ execFile: mocks.execFile }));
+vi.mock('node:child_process', async (importOriginal) => {
+  const { execFile } = await importOriginal<typeof import('node:child_process')>();
+  return {
+    execFile: (file: string, args: string[], options: import('node:child_process').ExecFileOptions, done: (error: Error | null) => void) =>
+      (file === '/bundled/rclone' ? mocks.execFile : execFile)(file, args, options, done),
+  };
+});
 vi.mock('electron', () => ({
   safeStorage: {
     isAsyncEncryptionAvailable: async () => true,
@@ -103,7 +109,7 @@ it('preserves an external edit while verifying the staged config', async () => {
 });
 
 it('rejects encryption while another owner holds the config lease', async () => {
-  const lease = acquireConfigLease(mocks.configPath(), 'daemon');
+  const lease = await acquireConfigLease(mocks.configPath(), 'daemon');
   try {
     await expect(setConfigPassword(daemon, randomUUID())).rejects.toThrow('Another LudyRudy process');
     expect(mocks.execFile).not.toHaveBeenCalled();

@@ -12,6 +12,7 @@ export type { RcItem } from './rcloneResponses';
 export interface ObservedMount { source: string; view: ActiveMount }
 export type BandwidthLimit = Pick<TransferStats, 'bwLimitTx' | 'bwLimitRx'> & { bwLimit: string };
 export interface RemoteConfigIdentity { fingerprint: string; appDataRoot: boolean; hasResourceKey: boolean }
+interface RequestSignals { deadline?: AbortSignal; cancellation?: AbortSignal }
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const REMOTE_OPERATION_TIMEOUT_MS = 30_000;
@@ -88,13 +89,13 @@ function inventoryToken(value: string): string | Record<string, unknown> {
 }
 
 export class RcloneHttpError extends Error {
-  constructor(method: string, readonly status: number, diagnostic?: string) {
+  constructor(method: string, readonly status: number, diagnostic?: string, readonly transient = false) {
     super(diagnostic ?? `rclone ${method} returned HTTP ${status}.`);
   }
 }
 
 export class RcloneUnavailableError extends Error {}
-class RcloneTimeoutError extends Error {}
+export class RcloneTimeoutError extends Error {}
 
 function isNoClobber(params: RcRequests[keyof RcRequests] | undefined): boolean {
   return !!params && '_config' in params && (params._config === NO_CLOBBER || params._config === NO_CLOBBER_ACROSS_CONFIGS);
@@ -149,6 +150,13 @@ export class RcloneClient {
     }
   }
 
+  callWithSignal<K extends keyof RcRequests>(
+    method: K, signal: AbortSignal, ...args: {} extends RcRequests[K] ? [RcRequests[K]?] : [RcRequests[K]]
+  ): Promise<RcResponse<K>> {
+    // A managed mount has both a session lifetime and its own request timeout.
+    return this.request(method, args[0], method === 'mount/mount' ? { cancellation: signal } : { deadline: signal });
+  }
+
   private async runFileMutation<K extends keyof RcRequests>(method: K, params: RcRequests[K] | undefined): Promise<RcResponse<K>> {
     const unconfirmed = `Could not confirm whether rclone ${method} completed.`;
     const { jobid, executeId } = await this.exchange(method, { ...params, _async: true }, decodeJobSubmission)
@@ -180,17 +188,18 @@ export class RcloneClient {
     }
   }
 
-  private request<K extends keyof RcRequests>(method: K, params: RcRequests[K] | undefined, callerSignal?: AbortSignal): Promise<RcResponse<K>> {
-    return this.exchange(method, params, (value) => decodeRcResponse(method, value), callerSignal);
+  private request<K extends keyof RcRequests>(method: K, params: RcRequests[K] | undefined, signals?: RequestSignals): Promise<RcResponse<K>> {
+    return this.exchange(method, params, (value) => decodeRcResponse(method, value), signals);
   }
 
   private async exchange<Result>(
-    method: keyof RcRequests, params: RcRequests[keyof RcRequests] | undefined, decode: (value: unknown) => Result, callerSignal?: AbortSignal,
+    method: keyof RcRequests, params: RcRequests[keyof RcRequests] | undefined, decode: (value: unknown) => Result,
+    { deadline, cancellation }: RequestSignals = {},
   ): Promise<Result> {
     const timeout = method === 'mount/mount' ? MOUNT_TIMEOUT_MS
       : REMOTE_OPERATIONS.has(method) ? REMOTE_OPERATION_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
-    const timeoutSignal = AbortSignal.timeout(timeout);
-    const signal = callerSignal ? AbortSignal.any([timeoutSignal, callerSignal]) : timeoutSignal;
+    const deadlineSignal = deadline ?? AbortSignal.timeout(timeout);
+    const signal = cancellation ? AbortSignal.any([deadlineSignal, cancellation]) : deadlineSignal;
     const url = new URL(method, this.endpoint);
     const body = JSON.stringify(params ?? {});
     try {
@@ -200,10 +209,11 @@ export class RcloneClient {
         throw new RcloneUnavailableError(`Could not reach rclone for ${method}.`);
       });
       if (!response.ok) {
-        throw new RcloneHttpError(method, response.status, await rcFailureDiagnostic(method, response, isNoClobber(params)));
+        const { diagnostic, transient } = await rcFailureDiagnostic(method, response, isNoClobber(params));
+        throw new RcloneHttpError(method, response.status, diagnostic, transient);
       }
       const result = decode(await response.json().catch((error: unknown) => {
-        if (method === 'job/status' && error instanceof TypeError) {
+        if ((method === 'job/status' || method === 'mount/mount') && error instanceof TypeError) {
           throw new RcloneUnavailableError(`Could not read the reply from rclone for ${method}.`);
         }
         return null;
@@ -211,7 +221,7 @@ export class RcloneClient {
       this.#successCount += 1;
       return result;
     } catch (error) {
-      if (signal.aborted) error = signal.reason === timeoutSignal.reason
+      if (signal.aborted) error = deadline === undefined && signal.reason === deadlineSignal.reason
         ? new RcloneTimeoutError(`rclone ${method} timed out.`) : new Error(`rclone ${method} was cancelled.`);
       if (error instanceof Error) RcloneClient.#failedRequests.set(error, { client: this, method });
       throw error;
@@ -307,7 +317,7 @@ export class RcloneClient {
     const { list } = await this.request('operations/list', {
       ...target, _config: { UseServerModTime: true },
       ...(showEncrypted ? { opt: { showEncrypted } } : {}),
-    }, signal);
+    }, { cancellation: signal });
     return (list ?? []).map(toRemoteEntry);
   }
 
