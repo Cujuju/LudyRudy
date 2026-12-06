@@ -7,12 +7,22 @@ import { startDemoRclone } from './server.mts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const DEFAULT_THEME = 'tonal';
+// Chromium helpers release profile files shortly after Electron exits. Node's default 100 ms linear backoff totals 3.6 seconds for eight retries.
+const PROFILE_REMOVE_RETRIES = 8;
 // Chromium stops rendering occluded windows, which stalls scroll events and animation frames under automation.
 const AUTOMATION_SWITCHES = [
   '--disable-features=CalculateNativeWinOcclusion',
   '--disable-backgrounding-occluded-windows',
   '--disable-renderer-backgrounding',
 ];
+
+async function removeProfile(profile: string): Promise<void> {
+  try {
+    await rm(profile, { recursive: true, force: true, maxRetries: PROFILE_REMOVE_RETRIES });
+  } catch (error) {
+    console.warn(`Could not remove demo profile ${profile}: ${error}`);
+  }
+}
 
 export async function launchDemo({ theme = DEFAULT_THEME, debuggingPort }: { theme?: string; debuggingPort?: number } = {}) {
   const profile = await mkdtemp(join(ROOT, 'out', 'demo-'));
@@ -52,13 +62,13 @@ export async function launchDemo({ theme = DEFAULT_THEME, debuggingPort }: { the
         closing ??= (async () => {
           child.kill();
           await exited;
-          try { await server.close(); } finally { await rm(profile, { recursive: true, force: true }); }
+          try { await server.close(); } finally { await removeProfile(profile); }
         })();
         return closing;
       },
     };
   } catch (error) {
-    try { await daemon?.close(); } finally { await rm(profile, { recursive: true, force: true }); }
+    try { await daemon?.close(); } finally { await removeProfile(profile); }
     throw error;
   }
 }
