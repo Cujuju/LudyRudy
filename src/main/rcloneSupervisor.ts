@@ -195,7 +195,7 @@ export function openDaemon(hooks: Hooks = {}) {
         throw new Error(config.binaryPath ? 'The custom rclone executable is unavailable.' : 'The rclone executable could not be found.');
       }
       const { cacheDir, configPath: configuredPath } = managedPaths(config);
-      const lease = pendingLease = acquireConfigLease(configuredPath, 'daemon');
+      const lease = pendingLease = await acquireConfigLease(configuredPath, 'daemon');
       const { configPath } = lease;
       await mkdir(cacheDir, { recursive: true });
       const encrypted = await configEncrypted(configPath);

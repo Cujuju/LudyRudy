@@ -54,7 +54,7 @@ export async function setConfigPassword(daemon: RcloneSupervisor, password: stri
     const { binaryPath } = resolveRclone(config.binaryPath);
     if (!binaryPath) throw new Error('The rclone executable could not be found.');
     const configured = managedPaths(config).configPath;
-    const lease = acquireConfigLease(configured, 'encryption');
+    const lease = await acquireConfigLease(configured, 'encryption');
     let failed = false;
     let directory: string | undefined;
     try {

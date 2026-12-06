@@ -49,10 +49,10 @@ describe('RcloneSupervisor', () => {
       const caseAlias = join(aliasDirectory, name.toUpperCase());
       if (statSync(caseAlias, { throwIfNoEntry: false })) aliases.push(caseAlias);
 
-      const lease = acquireConfigLease(configPath, 'daemon');
+      const lease = await acquireConfigLease(configPath, 'daemon');
       for (const alias of aliases) {
         expect(resolveCanonicalConfigPath(alias)).toBe(lease.configPath);
-        expect(() => acquireConfigLease(alias, 'encryption')).toThrow('Another LudyRudy process');
+        await expect(acquireConfigLease(alias, 'encryption')).rejects.toThrow('Another LudyRudy process');
       }
     } finally {
       await rm(aliasDirectory, { recursive: true, force: true });
@@ -70,21 +70,21 @@ describe('RcloneSupervisor', () => {
         token: expect.any(String), pid: process.pid, childPid: null, owner: 'daemon',
       });
     });
-    acquireConfigLease(configPath, 'daemon').release();
+    (await acquireConfigLease(configPath, 'daemon')).release();
     expect(linkSync).toHaveBeenCalledOnce();
     expect(rmSync).toHaveBeenCalledWith(vi.mocked(linkSync).mock.calls[0]?.[0], { force: true });
   });
 
   it.each([
     'local owner', 'foreign machine', 'unknown machine', 'foreign PID namespace', 'foreign reclaim intent',
-    ...(process.platform === 'linux' || process.platform === 'darwin' ? ['prior boot'] : []),
+    ...(['linux', 'darwin', 'win32'].includes(process.platform) ? ['prior boot'] : []),
   ])('applies reclaim rules to a lease with a %s', async (entry) => {
     const configPath = join(directory, 'rclone.conf');
     const lockPath = `${configPath}.ludyrudy.lock`;
-    acquireConfigLease(configPath, 'daemon');
+    await acquireConfigLease(configPath, 'daemon');
     const record = { ...JSON.parse(await readFile(lockPath, 'utf8')) as { machine: string; boot: string | null; pidNamespace: string }, pid: 999_999, childPid: process.pid };
     await writeFile(lockPath, JSON.stringify(record));
-    expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
+    await expect(acquireConfigLease(configPath, 'encryption')).rejects.toThrow('Another LudyRudy process');
     const foreign = '0000000000999999';
     const priorBoot = entry === 'prior boot';
     const machine = entry === 'foreign machine' ? foreign : entry === 'unknown machine' ? null : record.machine;
@@ -96,8 +96,8 @@ describe('RcloneSupervisor', () => {
       await mkdir(`${lockPath}.reclaim`);
       await writeFile(join(`${lockPath}.reclaim`, `${priorBoot ? machine : foreign}-${boot ?? 'none'}-${pidNamespace}-${pid}-${crypto.randomUUID()}`), '');
     }
-    if (entry !== 'local owner' && !priorBoot) return expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
-    acquireConfigLease(configPath, 'encryption').release();
+    if (entry !== 'local owner' && !priorBoot) return expect(acquireConfigLease(configPath, 'encryption')).rejects.toThrow('Another LudyRudy process');
+    (await acquireConfigLease(configPath, 'encryption')).release();
     expect(statSync(`${lockPath}.reclaim`, { throwIfNoEntry: false })).toBeUndefined();
   });
 
@@ -109,7 +109,7 @@ describe('RcloneSupervisor', () => {
     await daemon.start();
     const conflict = new Error('The rclone config changed during encryption setup. Try again.');
     await expect(daemon.whileStopped(async () => {
-      acquireConfigLease(join(directory, 'rclone.conf'), 'encryption');
+      await acquireConfigLease(join(directory, 'rclone.conf'), 'encryption');
       throw conflict;
     })).rejects.toBe(conflict);
     expect(daemon.current().daemon.error).toContain('Another LudyRudy process');

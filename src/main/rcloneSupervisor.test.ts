@@ -64,7 +64,7 @@ describe('RcloneSupervisor', () => {
     const configPath = join(directory, 'rclone.conf');
     expect(JSON.parse(await readFile(`${configPath}.ludyrudy.lock`, 'utf8'))).toMatchObject({ owner: 'daemon', childPid: child.pid });
     await expect(openDaemon().start()).rejects.toThrow('Another LudyRudy process');
-    expect(() => acquireConfigLease(configPath, 'encryption')).toThrow('Another LudyRudy process');
+    await expect(acquireConfigLease(configPath, 'encryption')).rejects.toThrow('Another LudyRudy process');
     expect(daemon.current().daemon).toMatchObject({ mode: 'managed', state: 'running', attached: false, pid: 12 });
     expect(ready).toHaveBeenCalledTimes(1);
     const [binary, args, { env }] = mocks.spawn.mock.lastCall!;
@@ -93,7 +93,7 @@ describe('RcloneSupervisor', () => {
     expect(fetch.mock.calls.slice(-2).map(([url]) => new URL(String(url)).pathname)).toEqual(['/mount/unmountall', '/core/quit']);
     expect(child.kill).not.toHaveBeenCalled();
     expect(daemon.current().daemon.state).toBe('stopped');
-    acquireConfigLease(configPath, 'encryption').release();
+    (await acquireConfigLease(configPath, 'encryption')).release();
   });
 
   it('runs startup hooks once per managed process across RC reconnects', async () => {
