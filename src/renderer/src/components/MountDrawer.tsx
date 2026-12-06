@@ -154,7 +154,8 @@ export function MountDrawer(props: {
   const mountPointId = createUniqueId();
   const mountPointHint = () => platform() === 'win32' ? 'e.g. X:\\ or C:\\Mounts\\vault' : platform() ? 'e.g. /mnt/vault' : undefined;
   // Drive letters are enumerated on this machine, so only offer them for the local managed daemon.
-  const offerDriveLetters = () => props.daemon?.mode === 'managed' && platform() === 'win32';
+  // Memoized so telemetry snapshots do not re-enumerate drives and rebuild open options.
+  const offerDriveLetters = createMemo(() => props.daemon?.mode === 'managed' && platform() === 'win32');
   const [freeDrives, setFreeDrives] = createSignal<string[]>([]);
   createEffect(() => {
     if (offerDriveLetters()) window.api.unusedDriveLetters().then(setFreeDrives, () => setFreeDrives([]));
