@@ -21,6 +21,8 @@ export async function smoke(): Promise<string[]> {
     page.on('Inspector.targetCrashed', () => errors.push('Renderer crashed.'));
     await page.send('Inspector.enable');
     await page.send('Runtime.enable');
+    // Chromium suppresses focus events from element.focus() when the window lacks OS focus.
+    await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     const abort = () => app.exitReason() ?? (errors.length ? errors.join('\n') : null);
     const matches = async (expression: string) => (await page.eval<boolean>(expression)) || null;
     await until('initial renderer load', () => matches("document.readyState === 'complete'"), abort);
