@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, untrack } from 'solid-js';
-import type { DirectoryRef, RemoteEntry, RemoteQuota } from '@shared/types';
+import type { DirectoryRef, RemoteEntry, RemoteQuota, RemoteRootFeatures } from '@shared/types';
 import { remotePath } from '@shared/remotePath';
 import { errorMessage } from './actions';
 
@@ -258,6 +258,7 @@ export function createBrowserCache(options: BrowserCacheOptions = {}) {
       measure: directoryWeight,
     });
   const quotas = createResourceCache<RemoteQuota>(now, options.quotaFreshMs ?? QUOTA_FRESH_MS);
+  const remoteFeatures = createResourceCache<RemoteRootFeatures>(now, options.quotaFreshMs ?? QUOTA_FRESH_MS);
   const scrollPositions = new Map<string, number>();
   let prefetches = 0;
 
@@ -307,9 +308,13 @@ export function createBrowserCache(options: BrowserCacheOptions = {}) {
     peekQuota: quotas.peek,
     loadQuota: quotas.load,
     invalidateQuota: quotas.invalidate,
+    peekRemoteFeatures: remoteFeatures.peek,
+    loadRemoteFeatures: remoteFeatures.load,
+    invalidateRemoteFeatures: remoteFeatures.invalidate,
     clear(): void {
       directories.clear();
       quotas.clear();
+      remoteFeatures.clear();
       scrollPositions.clear();
     },
   };

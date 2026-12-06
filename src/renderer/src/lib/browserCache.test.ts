@@ -313,6 +313,28 @@ describe('browserCache', () => {
     expect(cache.peekQuota('drive')).toBeUndefined();
   });
 
+  it('caches remote root features with quota freshness and clears them on reset', async () => {
+    let clock = 0;
+    const quotaFreshMs = 30_000;
+    const cache = createBrowserCache({ now: () => clock, quotaFreshMs });
+    const features = { bucketBased: true, bucketBasedRootOk: false, requiresBucket: true };
+    const fetchFeatures = vi.fn(async () => features);
+
+    await expect(cache.loadRemoteFeatures('s3', fetchFeatures)).resolves.toEqual(features);
+    await expect(cache.loadRemoteFeatures('s3', fetchFeatures)).resolves.toEqual(features);
+    expect(fetchFeatures).toHaveBeenCalledTimes(1);
+    expect(cache.peekRemoteFeatures('s3')).toEqual({ value: features, fresh: true });
+
+    clock += quotaFreshMs;
+    expect(cache.peekRemoteFeatures('s3')).toEqual({ value: features, fresh: false });
+    cache.clear();
+    expect(cache.peekRemoteFeatures('s3')).toBeUndefined();
+
+    await expect(cache.loadRemoteFeatures('s3', fetchFeatures)).resolves.toEqual(features);
+    cache.invalidateRemoteFeatures('s3');
+    expect(cache.peekRemoteFeatures('s3')).toBeUndefined();
+  });
+
   it('computes parent paths for remote invalidation', () => {
     expect(parentRemotePath('')).toBe('');
     expect(parentRemotePath('top')).toBe('');
