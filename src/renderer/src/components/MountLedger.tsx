@@ -1,12 +1,12 @@
 import { For, Show, untrack } from 'solid-js';
-import { Activity, Ellipsis, FolderOpen, ExternalLink, HardDrive, Plus } from 'lucide-solid';
+import { Activity, FolderOpen, ExternalLink, HardDrive, Plus } from 'lucide-solid';
 import type { ActiveMount, DaemonScope, MountProfile } from '@shared/types';
 import { mountTypeAvailable, NFS_MOUNT } from '@shared/mountCapabilities';
 import type { PageProps } from '../store';
 import { useAction } from '../lib/actions';
 import { formatSpeed } from '../lib/format';
 import { daemonHostLabel } from '../lib/platform';
-import { Confirm, Empty, Feedback, SectionHeader } from './ui';
+import { Confirm, Empty, Feedback, OptionsMenu, SectionHeader } from './ui';
 import { VolumeConduit } from './VolumeConduit';
 
 type MountProps = PageProps & { detailed?: boolean; edit?: (profile: MountProfile) => void; add: () => void };
@@ -78,6 +78,8 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
   const daemon = () => props.store.snapshot()?.daemon;
   const scope = () => props.store.daemonScope();
   const needsBinding = () => !!props.profile && (props.profile.configId === null || props.profile.configId !== daemon()?.configId);
+  // Only claim absence once the remote list is known to be complete.
+  const remoteMissing = () => !!props.profile && !needsBinding() && !remote() && daemon()?.state === 'running' && !props.store.snapshot()?.dataError;
   let row!: HTMLElement;
   const bind = async (scope: DaemonScope) => {
     const hadFocus = row.contains(document.activeElement);
@@ -100,10 +102,12 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
           </Show>
         </div>
         <Show when={props.profile}>{(profile) => (
-          <div class="actions secondary">{profile().vfsCacheMode} VFS cache
+          <div class="actions">
+            <dl class="mount-facts"><div><dt>VFS cache</dt><dd>{profile().vfsCacheMode}</dd></div>
+              <Show when={props.detailed && profile().vfsCacheMaxSize}><div><dt>Max size</dt><dd>{profile().vfsCacheMaxSize}</dd></div></Show>
+              <Show when={props.detailed && profile().vfsCacheMaxAge}><div><dt>Max age</dt><dd>{profile().vfsCacheMaxAge}</dd></div></Show>
+            </dl>
             <Show when={props.detailed}>
-              <Show when={profile().vfsCacheMaxSize}><span>{profile().vfsCacheMaxSize} max</span></Show>
-              <Show when={profile().vfsCacheMaxAge}><span>{profile().vfsCacheMaxAge} max age</span></Show>
               <Show when={profile().autoMount}><span class="chip">Auto-mount</span></Show>
               <Show when={profile().readOnly}><span class="chip">Read-only</span></Show>
             </Show>
@@ -129,23 +133,24 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
           <button type="button" class="button" disabled={action.pending() || !scope()} onClick={() => void action.run(() => untrack(() => window.api.unmount(scope()!, mount()!.id)), 'Drive unmounted.')}>Unmount</button>
         </Show>}
         mountMenu={<Show when={(mount() && daemon()?.mode === 'managed') || (props.detailed && props.profile)}>
-          <details class="route-menu"><summary aria-label="Mount options" title="Mount options"><Ellipsis size={15} /></summary><div class="route-options">
+          <OptionsMenu label="Mount options">{(close) => <>
             <Show when={mount() && daemon()?.mode === 'managed'}>
-              <button type="button" class="button quiet" disabled={action.pending()} onClick={() => void action.run(() => untrack(() => window.api.revealMount(mount()!.id)))}>Open folder</button>
+              <button type="button" class="button quiet" disabled={action.pending()} onClick={() => { close(); void action.run(() => untrack(() => window.api.revealMount(mount()!.id))); }}>Open folder</button>
             </Show>
             <Show when={props.detailed && props.profile}>{(profile) => (
               <>
-                <Show when={mount()}><button type="button" class="button quiet" disabled={action.pending() || !scope()} onClick={() => void action.run(
-                  () => untrack(() => window.api.vfsRefresh(scope()!, profile().remote, profile().remotePath)), 'VFS cache refreshed.')}>Refresh VFS cache</button></Show>
-                <button type="button" class="button quiet" disabled={action.pending()} onClick={() => props.edit?.(profile())}>Edit</button>
+                <Show when={mount()}><button type="button" class="button quiet" disabled={action.pending() || !scope()} onClick={() => { close(); void action.run(
+                  () => untrack(() => window.api.vfsRefresh(scope()!, profile().remote, profile().remotePath)), 'VFS cache refreshed.'); }}>Refresh VFS cache</button></Show>
+                <button type="button" class="button quiet" disabled={action.pending()} onClick={() => { close(); props.edit?.(profile()); }}>Edit</button>
                 <div class="action-danger"><Confirm label="Delete profile" question={mount() ? 'Delete the profile? The drive will stay mounted.' : 'Delete this mount profile?'}
                   disabled={action.pending()} action={() => window.api.deleteMountProfile(profile().id)} /></div>
               </>
             )}</Show>
-          </div></details></Show>} />
+          </>}</OptionsMenu></Show>} />
       <Show when={daemon()?.mode === 'attached'}><small class="secondary">Path on {daemonHostLabel(daemon())}</small></Show>
       <Show when={needsBinding()}><small class="secondary">{props.profile?.configId === null
         ? 'Not bound to a configuration' : 'Saved for another rclone configuration'}</small></Show>
+      <Show when={remoteMissing()}><small class="secondary">{props.profile?.remote} is not in this rclone configuration.</small></Show>
       <Feedback action={action} />
     </article>
   );
