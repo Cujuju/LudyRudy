@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { CryptDraft, PendingRemoteConfig, ProviderInfo, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, RemoteParameters, RemoteSummary } from '@shared/types';
+import { posix } from 'node:path';
+import { remotePath } from '@shared/remotePath';
+import type { CryptDraft, PendingRemoteConfig, ProviderInfo, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, RemoteParameters, RemoteRootFeatures, RemoteSummary } from '@shared/types';
 import type { AuthorizationConfig, RcloneAuth } from './rcloneAuth';
-import { RcloneClient, remoteFs, validRemoteName } from './rcloneClient';
+import { describeFs, RcloneClient, remoteFs, validRemoteName } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 import { OPTION_NAME, projectRemoteEditor, projectRemoteProviders } from './remoteProviders';
 import { createSerialQueue } from './serialQueue';
@@ -72,22 +74,48 @@ function parameters(raw: RemoteParameters): RemoteParameters {
   return Object.fromEntries(values);
 }
 
-function assertCryptTarget(remotes: RemoteSummary[], name: string, target: string): void {
-  const visited = new Set([name]);
-  let current: string | null = target;
-  while (current) {
+async function cryptRootToProbe(
+  rc: RcloneClient, remotes: RemoteSummary[], target: string, windows: boolean, path = '', source?: string,
+): Promise<string | null> {
+  const visited = new Set(source === undefined ? [] : [source]);
+  let current = target;
+  let backingCrypt: RemoteSummary | undefined;
+  for (;;) {
     if (visited.has(current)) throw new Error('Circular crypt remote chain.');
     visited.add(current);
-    const remote: RemoteSummary | undefined = remotes.find((entry) => entry.name === current);
+    const remote = remotes.find((entry) => entry.name === current);
+    if (backingCrypt?.targetPath === null) {
+      if (remote?.isCrypt) return null;
+      const { remote: fs } = await rc.call('config/get', { name: backingCrypt.name });
+      if (!fs) throw new Error('Missing crypt target remote.');
+      return fs;
+    }
     if (!remote) throw new Error('Unknown crypt target remote.');
-    current = remote.isCrypt ? remote.targetRemote : null;
+    if (!remote.isCrypt) {
+      const savedPath = backingCrypt?.targetPath ?? path;
+      const backingPath = windows ? savedPath.replaceAll('\\', '/') : savedPath;
+      return posix.resolve('/', backingPath) === '/' ? remoteFs(current) : null;
+    }
+    if (remote.targetRemote === null) return null;
+    backingCrypt = remote;
+    current = remote.targetRemote;
   }
 }
 
-function validateCryptParameters(remotes: RemoteSummary[], name: string, config: RemoteParameters, windows: boolean): void {
-  const target = typeof config.remote === 'string' ? /^([^:]+):/.exec(config.remote)?.[1] : undefined;
-  requireRemoteName(target, windows);
-  assertCryptTarget(remotes, name, target);
+function requiresBucket({ bucketBased, bucketBasedRootOk, root }: Awaited<ReturnType<RcloneClient['fsFeatures']>>): boolean {
+  return bucketBased && !bucketBasedRootOk && !root;
+}
+
+async function validateCryptParameters(rc: RcloneClient, remotes: RemoteSummary[], name: string, config: RemoteParameters, windows: boolean): Promise<void> {
+  const target = typeof config.remote === 'string' ? describeFs(config.remote, windows) : undefined;
+  if (!target?.remote || target.path === null) throw new Error('Invalid rclone remote name.');
+  requireRemoteName(target.remote, windows);
+  const path = remotePath(target.path, true, null);
+  const fs = await cryptRootToProbe(rc, remotes, target.remote, windows, path, name);
+  if (fs !== null && requiresBucket(await rc.fsFeaturesAt(fs))) {
+    throw new Error('Choose a bucket or share subfolder for this storage remote.');
+  }
+  config.remote = remoteFs(target.remote, path);
 }
 
 type RemoteContext = Pick<RcloneSupervisor, 'client' | 'isCurrentClient'> & { platform: () => string | null };
@@ -180,7 +208,7 @@ export function openRemotes({ client, isCurrentClient, platform }: RemoteContext
         config = { ...saved, ...config };
         if (!config.password) throw new Error('Enter a vault password. The template has no saved password.');
       }
-      if (provider.isCrypt) validateCryptParameters(remotes, draft.name, config, windows);
+      if (provider.isCrypt) await validateCryptParameters(rc, remotes, draft.name, config, windows);
       if (!isCurrentClient(rc)) throw new Error('The rclone connection changed.');
       continuations.delete(draft.name);
       const result = await rc.call('config/create', { name: draft.name, type: provider.name, parameters: config,
@@ -191,6 +219,17 @@ export function openRemotes({ client, isCurrentClient, platform }: RemoteContext
 
   return {
     listProviders,
+    async remoteFeatures(remote: string): Promise<RemoteRootFeatures> {
+      const windows = usesWindowsPaths();
+      requireRemoteName(remote, windows);
+      const rc = client();
+      const remotes = await rc.listRemotes(windows);
+      if (!remotes.some(({ name }) => name === remote)) throw new Error('Unknown rclone remote.');
+      const fs = await cryptRootToProbe(rc, remotes, remote, windows);
+      const features = await rc.fsFeaturesAt(fs ?? remoteFs(remote));
+      const { bucketBased, bucketBasedRootOk } = features;
+      return { bucketBased, bucketBasedRootOk, requiresBucket: fs !== null && requiresBucket(features) };
+    },
     async authorization(draft: RemoteAuthDraft): Promise<AuthorizationConfig> {
       if (!draft || typeof draft !== 'object' || typeof draft.type !== 'string') throw new Error('Invalid authorization request.');
       const rc = client();
@@ -239,7 +278,7 @@ export function openRemotes({ client, isCurrentClient, platform }: RemoteContext
         if (draft.type !== existing.type) throw new Error('The remote provider cannot be changed.');
         const identity = await configIdentity(rc);
         const config = await configFor(rc, draft, identity, true);
-        if (existing.isCrypt && 'remote' in config) validateCryptParameters(remotes, draft.name, config, windows);
+        if (existing.isCrypt && 'remote' in config) await validateCryptParameters(rc, remotes, draft.name, config, windows);
         if (!isCurrentClient(rc)) throw new Error('The rclone connection changed.');
         continuations.delete(draft.name);
         const result = await rc.call('config/update', { name: draft.name, parameters: config, opt: WRITE_OPTIONS });

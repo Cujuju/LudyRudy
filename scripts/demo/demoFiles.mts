@@ -249,7 +249,11 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
       return { list: list.map((entry) => ({ ...entry, Encrypted: posix.basename(encryptedPath(name, entry.Path, entry.IsDir, config)) })) };
     },
     '/operations/fsinfo': ({ fs }) => {
-      return { Name: fsPath(fs).name, Features: { CaseInsensitive: false } };
+      const { name } = fsPath(fs);
+      const type = asString(remotes[name]?.type);
+      return { Name: name, Root: '', Features: {
+        CaseInsensitive: false, BucketBased: ['b2', 's3', 'smb'].includes(type), BucketBasedRootOK: ['b2', 's3'].includes(type),
+      } };
     },
     '/operations/stat': ({ fs, remote }) => {
       const { entries, key } = fsPath(fs, remote);

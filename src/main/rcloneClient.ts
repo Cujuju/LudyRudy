@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
-import type { ActiveMount, CompletedTransfer, RemoteEntry, RemoteQuota, RemoteSummary, TransferStats } from '@shared/types';
+import type { ActiveMount, CompletedTransfer, RemoteEntry, RemoteFsFeatures, RemoteQuota, RemoteSummary, TransferStats } from '@shared/types';
 import { remotePath } from '@shared/remotePath';
 import { daemonPath, isDaemonAbsolute, isWindowsDrivePath } from './daemonPaths';
 import { fileSystemDiagnostic, rcFailureDiagnostic, rcJobFailure } from './rcloneErrors';
@@ -326,9 +326,18 @@ export class RcloneClient {
     return (list ?? []).map(toRemoteEntry);
   }
 
-  async fsFeatures(remote: string): Promise<{ caseInsensitive: boolean }> {
-    const { Features } = await this.call('operations/fsinfo', { fs: remoteFs(remote) });
-    return { caseInsensitive: Features?.CaseInsensitive ?? false };
+  fsFeatures(remote: string) {
+    return this.fsFeaturesAt(remoteFs(remote));
+  }
+
+  async fsFeaturesAt(fs: string): Promise<RemoteFsFeatures & { root: string }> {
+    const { Features, Root } = await this.call('operations/fsinfo', { fs });
+    return {
+      caseInsensitive: Features?.CaseInsensitive ?? false,
+      bucketBased: Features?.BucketBased ?? false,
+      bucketBasedRootOk: Features?.BucketBasedRootOK ?? false,
+      root: Root ?? '',
+    };
   }
 
   async stat(remote: string, path: string): Promise<RemoteEntry | null> {

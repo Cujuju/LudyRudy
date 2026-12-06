@@ -143,6 +143,7 @@ export function registerIpc({ daemon, mounts, jobs, auth, remotes, current, refr
   });
   invoke('resetStats', async () => { await daemon.resetStats(); publish(); });
   invoke('remoteEditor', remotes.remoteEditor);
+  invoke('remoteFeatures', scoped(async (_, remote: string) => remotes.remoteFeatures(remote)));
   invoke('createRemote', mutate(remotes.createRemote, refreshRemotes));
   invoke('updateRemote', mutate(remotes.updateRemote, refreshRemotes));
   invoke('continueRemoteConfig', mutate(remotes.continueRemoteConfig, refreshRemotes));

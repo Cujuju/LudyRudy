@@ -133,10 +133,13 @@ export function registerFileContracts(target: () => ContractTarget) {
 
   it('operations/fsinfo returns backend features through the move client', async () => {
     const { rc } = target();
-    const { Name, Features } = await rc.call('operations/fsinfo', { fs: MEMORY_FS });
+    const { Name, Root, Features } = await rc.call('operations/fsinfo', { fs: MEMORY_FS });
     expect(Name).toBe(MEMORY_REMOTE);
     expect(Features).toMatchObject({ CaseInsensitive: false });
-    await expect(rc.fsFeatures(MEMORY_REMOTE)).resolves.toEqual({ caseInsensitive: false });
+    await expect(rc.fsFeatures(MEMORY_REMOTE)).resolves.toEqual({
+      caseInsensitive: false, bucketBased: Features?.BucketBased ?? false,
+      bucketBasedRootOk: Features?.BucketBasedRootOK ?? false, root: Root ?? '',
+    });
   });
 
   it.each(['file', 'directory'] as const)('preserves a %s collision introduced after move preflight', async (kind) => {

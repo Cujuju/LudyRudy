@@ -341,12 +341,18 @@ describe('RC response schemas', () => {
     await expect(client.quota('drive')).resolves.toEqual({ total: null, used: 42, free: null, trashed: null, other: null });
   });
 
-  it('defaults unreported case sensitivity to case-sensitive', async () => {
+  it('maps filesystem features and defaults unreported fields', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json({}))
-      .mockResolvedValueOnce(Response.json({ Features: { CaseInsensitive: true } })));
-    await expect(client.fsFeatures('drive')).resolves.toEqual({ caseInsensitive: false });
-    await expect(client.fsFeatures('drive')).resolves.toEqual({ caseInsensitive: true });
+      .mockResolvedValueOnce(Response.json({
+        Root: 'share', Features: { CaseInsensitive: true, BucketBased: true, BucketBasedRootOK: true },
+      })));
+    await expect(client.fsFeatures('drive')).resolves.toEqual({
+      caseInsensitive: false, bucketBased: false, bucketBasedRootOk: false, root: '',
+    });
+    await expect(client.fsFeatures('drive')).resolves.toEqual({
+      caseInsensitive: true, bucketBased: true, bucketBasedRootOk: true, root: 'share',
+    });
   });
 
   it('accepts transfers whose byte progress is not available yet', async () => {
