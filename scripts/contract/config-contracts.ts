@@ -78,7 +78,7 @@ export function registerConfigContracts(target: () => ContractTarget) {
     expect(before.fingerprint).toMatch(/^[a-f0-9]{64}$/);
     expect(before.remotes.find(({ name }) => name === CRYPT_REMOTE)).toEqual({
       name: CRYPT_REMOTE, type: 'crypt', isCrypt: true, targetRemote: MEMORY_REMOTE, targetPath: BUCKET,
-      filenameEncryption: 'standard', directoryNameEncryption: true,
+      filenameEncryption: 'standard', directoryNameEncryption: true, usesSharedClient: false,
       config: { type: 'crypt', remote: remoteFs(MEMORY_REMOTE, BUCKET), filename_encryption: 'standard', directory_name_encryption: 'true' },
     });
     await expect(rc.remoteInventory(windows)).resolves.toEqual(before);

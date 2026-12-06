@@ -43,6 +43,7 @@ export interface RemoteSummary {
   name: string;
   type: string;
   isCrypt: boolean;
+  usesSharedClient: boolean;
   targetRemote: string | null;
   targetPath: string | null;
   filenameEncryption: string | null;

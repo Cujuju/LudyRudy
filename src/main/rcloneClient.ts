@@ -252,11 +252,15 @@ export class RcloneClient {
     const summaries = names.map((name) => {
       const raw = rawConfig(name);
       const config = Object.fromEntries(SAFE_CONFIG_KEYS.flatMap((key) => typeof raw[key] === 'string' ? [[key, raw[key]]] : []));
-      const isCrypt = config.type === 'crypt';
+      const type = config.type ?? 'unknown';
+      const isCrypt = type === 'crypt';
       const target = describeFs(isCrypt && typeof raw.remote === 'string' ? raw.remote : '', windows);
       if (target.display) config.remote = target.display;
       return {
-        name, type: config.type ?? 'unknown', isCrypt,
+        name, type, isCrypt,
+        // rclone's drive backend falls back to its shared OAuth client only without a client ID, service account, or env_auth.
+        usesSharedClient: type === 'drive' && !raw.client_id && !raw.service_account_file && !raw.service_account_credentials
+          && !/^(?:1|t|true)$/i.test(raw.env_auth ?? ''),
         targetRemote: target.remote, targetPath: target.path,
         filenameEncryption: isCrypt ? config.filename_encryption ?? 'standard' : null,
         directoryNameEncryption: isCrypt ? !/^(?:false|f|0)$/i.test(config.directory_name_encryption ?? '') : null,

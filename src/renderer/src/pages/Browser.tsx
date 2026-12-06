@@ -3,6 +3,7 @@ import { BrowserEntryCells, ColumnPicker } from './BrowserTableControls';
 import { ChevronRight, FolderPlus, RefreshCw, Upload } from 'lucide-solid';
 import type { DirectoryRef, EntryRef, RemoteEntry } from '@shared/types';
 import { parentRemotePath } from '@shared/remotePath';
+import { DriveClientTip } from '../components/DriveClientTip';
 import { ProviderIcon } from '../components/ProviderIcon';
 import { Quota } from '../components/Quota';
 import { Empty, Feedback, PageHeader, SearchField, Select } from '../components/ui';
@@ -44,6 +45,12 @@ function BrowserSession(props: PageProps) {
   const selection = createMemo(() => location()?.remote ?? '');
   const path = createMemo(() => location()?.path ?? '');
   const remote = () => remotes().find(({ name }) => name === selection());
+  // A crypt remote over a shared-client Drive remote hits the same quota.
+  const sharedClient = () => {
+    const current = remote();
+    return !!current && (current.usesSharedClient
+      || (current.isCrypt && remotes().some(({ name, usesSharedClient }) => name === current.targetRemote && usesSharedClient)));
+  };
   const directory = createMemo<DirectoryRef>(() => {
     const view = target();
     return { remote: selection(), path: path(), id: view?.remote === selection() && view.path === path() ? view.id : undefined };
@@ -276,6 +283,7 @@ function BrowserSession(props: PageProps) {
               <button type="button" class="button" disabled={listingLoading() || action.pending()} onClick={() => void action.run(() => refresh(true))}><RefreshCw size={15} /> Refresh</button>
             </div>
           </div>
+          <DriveClientTip show={sharedClient()} />
           <nav class="breadcrumbs path" aria-label="Remote folder path">
             <button type="button" class="text-button" aria-current={!path() ? 'location' : undefined} onClick={() => go(selection(), '')}>{selection()}:</button>
             <For each={parts()}>{(part, index) => (
