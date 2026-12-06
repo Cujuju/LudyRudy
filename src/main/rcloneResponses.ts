@@ -53,6 +53,7 @@ const completed = shape({
   srcFs: optional(nullable(string)), dstFs: optional(nullable(string)),
 });
 const config = recordOf(string);
+const remoteTypes = arrayOf(shape({ name: nonEmptyString, type: nonEmptyString }));
 const provider = shape({
   Name: nonEmptyString, Description: string, Prefix: nonEmptyString,
   Options: nullable(arrayOf(shape({ Name: nonEmptyString }))),
@@ -68,6 +69,7 @@ export function decodeJobSubmission(value: unknown) {
 const responses = {
   'rc/noop': isRecord,
   'core/version': shape({ version: nonEmptyString, os: optional(string) }),
+  'core/command': shape({ error: boolean, result: string }),
   'core/obscure': shape({ obscured: nonEmptyString }),
   'core/pid': shape({ pid: id }),
   'core/quit': isRecord,
@@ -124,6 +126,17 @@ const responses = {
 };
 
 export type RcResponse<K extends keyof typeof responses> = Checked<(typeof responses)[K]>;
+export function decodeEnvironmentRemotes({ error, result }: RcResponse<'core/command'>): Map<string, string> {
+  if (error) throw new Error('rclone listremotes failed.');
+  const json = result.split('\n').filter((line) => {
+    const first = line.trimStart()[0];
+    return first === '[' || first === '{' || first === ']';
+  }).join('\n');
+  const remotes: unknown = JSON.parse(json);
+  if (!remoteTypes(remotes)) throw new Error('rclone listremotes returned an invalid response.');
+  return new Map(remotes.map(({ name, type }) => [name, type]));
+}
+
 export function decodeRcResponse<K extends keyof typeof responses>(method: K, value: unknown): RcResponse<K> {
   if (!isRecord(value)) throw new Error(`rclone ${method} returned invalid JSON data.`);
   const check: Check<RcResponse<K>> = responses[method] as Check<RcResponse<K>>;

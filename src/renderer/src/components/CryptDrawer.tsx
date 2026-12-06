@@ -27,7 +27,7 @@ export function CryptDrawer(props: { store: AppStore; remotes: RemoteSummary[]; 
   const [draft, setDraft] = createStore<CryptDraft & { mount: boolean }>({
     name: '', mount: false, ...untrack(() => templateSettings(props.template)),
   });
-  const templates = () => props.remotes.filter((remote) => remote.isCrypt);
+  const templates = () => props.remotes.filter((remote) => remote.isCrypt && remote.source === 'file');
   const secretHint = () => draft.template ? 'Leave blank to reuse the saved value' : undefined;
   const { action, configuration, save: writeConfig } = useRemoteConfiguration(() => props.saved(draft.name.trim(), draft.mount));
   const tools = useAction();

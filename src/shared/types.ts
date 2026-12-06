@@ -41,6 +41,7 @@ export interface PrereqStatus {
 
 export interface RemoteSummary {
   name: string;
+  source: 'file' | 'environment';
   type: string;
   isCrypt: boolean;
   usesSharedClient: boolean;

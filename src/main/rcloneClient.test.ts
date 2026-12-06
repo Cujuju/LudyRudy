@@ -51,7 +51,7 @@ describe('RcloneClient', () => {
     const client = new RcloneClient('http://localhost:5572');
     const [vault, ...drives] = await client.listRemotes();
     expect(vault).toEqual({
-      name: 'vault', type: 'crypt', isCrypt: true, targetRemote: 'drive', targetPath: 'private',
+      name: 'vault', source: 'file', type: 'crypt', isCrypt: true, targetRemote: 'drive', targetPath: 'private',
       filenameEncryption: 'standard', directoryNameEncryption: true, usesSharedClient: false,
       config: { type: 'crypt', remote: 'drive:private' },
     });
@@ -202,6 +202,86 @@ describe('file mutation jobs', () => {
 });
 
 describe('remote config projection', () => {
+  function inventoryWith(command: (body: unknown) => Response,
+    shared: Record<string, string> = { type: 'crypt', remote: 'filer:private' }, sharedName = 'shared',
+  ) {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      switch (new URL(String(url)).pathname) {
+        case '/config/listremotes': return Response.json({ remotes: ['filer', 'envr', sharedName] });
+        case '/config/dump': return Response.json({ filer: { type: 'drive' }, [sharedName]: shared });
+        case '/core/command': return command(JSON.parse(String(init?.body)));
+        default: throw new Error('Unexpected request.');
+      }
+    }));
+    return new RcloneClient('http://localhost:5572');
+  }
+
+  it('matches environment overrides by normalized remote name', async () => {
+    const command = () => Response.json({ error: false, result: '[{"name":"mixed-remote","type":"memory"},{"name":"mixed_remote","type":"local"}]' });
+    const remotes = await inventoryWith(command, { type: 'drive' }, 'Mixed-Remote').listRemotes();
+    expect(remotes[2]).toMatchObject({ name: 'Mixed-Remote', source: 'environment', type: 'memory' });
+  });
+
+  it('keeps inherited Drive identity settings for environment remotes', async () => {
+    const command = () => Response.json({ error: false, result: '[{"name":"shared","type":"drive"}]' });
+    const shared = { type: 'drive', root_folder_id: 'appDataFolder', resource_key: 'test-key' };
+    const { configs } = await inventoryWith(command, shared).remoteInventory();
+    expect(configs.get('shared')).toMatchObject({ appDataRoot: true, hasResourceKey: true });
+  });
+
+  it('resolves environment remote types once per client and ignores shadowed file settings', async () => {
+    const command = vi.fn(() => Response.json({ error: false, result: JSON.stringify([
+      { name: 'envr', type: 'local', source: 'environment' },
+      { name: 'shared', type: 'memory', source: 'environment' },
+    ]) }));
+    const client = inventoryWith(command);
+    const [inventory, concurrent] = await Promise.all([client.remoteInventory(), client.remoteInventory()]);
+    expect(inventory.remotes).toMatchObject([
+      { name: 'filer', source: 'file', type: 'drive' },
+      { name: 'envr', source: 'environment', type: 'local' },
+      { name: 'shared', source: 'environment', type: 'memory', isCrypt: false, targetRemote: null },
+    ]);
+    expect(inventory.remotes[2]?.config).toEqual({ type: 'memory' });
+    expect(concurrent).toEqual(inventory);
+    expect(command).toHaveBeenCalledExactlyOnceWith({ command: 'listremotes', arg: ['--json', '--config='] });
+  });
+
+  it('classifies a shadowed remote from combined output with debug logs', async () => {
+    const result = [
+      '2026/12/02 10:00:00 DEBUG : Starting listremotes',
+      '[', '  {"name":"shared","type":"memory","source":"environment"}', ']',
+      '2026/12/02 10:00:00 DEBUG : Finished listremotes',
+    ].join('\n');
+    const client = inventoryWith(() => Response.json({ error: false, result }));
+    const remotes = await client.listRemotes();
+    expect(remotes[2]).toMatchObject({ name: 'shared', source: 'environment', type: 'memory' });
+  });
+
+  it('retries environment discovery after the command fails', async () => {
+    const command = vi.fn(() => Response.json({ error: false, result: '[{"name":"envr","type":"local"}]' }))
+      .mockImplementationOnce(() => Response.json({ error: true, result: 'listremotes failed' }));
+    const client = inventoryWith(command);
+    const inventory = await client.remoteInventory();
+    expect(inventory.remotes[1]).toMatchObject({ name: 'envr', source: 'environment', type: 'unknown', config: {} });
+    expect((await client.listRemotes())[1]).toMatchObject({ name: 'envr', source: 'environment', type: 'local' });
+  });
+
+  it('fingerprints inherited file settings for environment remotes', async () => {
+    const shared = { type: 'alias', remote: 'filer:private' };
+    const client = inventoryWith(() => Response.json({ error: false, result: '[{"name":"shared","type":"alias"}]' }), shared);
+    const before = await client.remoteInventory();
+    shared.remote = 'filer:archive';
+    const after = await client.remoteInventory();
+    expect(after.fingerprint).not.toBe(before.fingerprint);
+    expect(after.configs.get('shared')?.fingerprint).not.toBe(before.configs.get('shared')?.fingerprint);
+  });
+
+  it('reports unknown encryption settings for environment crypt remotes', async () => {
+    const client = inventoryWith(() => Response.json({ error: false, result: '[{"name":"envr","type":"crypt"}]' }));
+    const remotes = await client.listRemotes();
+    expect(remotes[1]).toMatchObject({ isCrypt: true, filenameEncryption: null, directoryNameEncryption: null });
+  });
+
   it('keeps inline backend overrides out of IPC data', async () => {
     const secret = crypto.randomUUID();
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>()

@@ -9,7 +9,7 @@ describe('parseCryptRemoteOption', () => {
   const remotes: RemoteSummary[] = [
     { name: 'smb', type: 'smb' }, { name: 'named-local', type: 'local' }, { name: 'gdrive', type: 'drive' },
   ].map((remote) => ({
-    ...remote, isCrypt: false, usesSharedClient: remote.type === 'drive', targetRemote: null, targetPath: null,
+    ...remote, source: 'file' as const, isCrypt: false, usesSharedClient: remote.type === 'drive', targetRemote: null, targetPath: null,
     filenameEncryption: null, directoryNameEncryption: null, config: {},
   }));
 
