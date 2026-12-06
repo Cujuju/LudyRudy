@@ -305,6 +305,7 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
       }
     },
     isCurrentClient: (client: RcloneClient) => rc === client,
+    managedProcess: () => managed !== undefined,
     client: requireClient,
     forRemote(name: unknown): RcloneClient {
       if (!validRemoteName(name, snapshot.daemon.hostPlatform === 'win32')

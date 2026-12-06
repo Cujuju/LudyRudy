@@ -72,6 +72,7 @@ else {
     let jobsPoll: Promise<void> | undefined;
     const jobs = openJobManager({
       verifyIdentity: daemon.verifyIdentity,
+      managedProcess: daemon.managedProcess,
       client: daemon.client, isCurrentClient: daemon.isCurrentClient, jobs: () => getSettings().jobs, save: (jobs) => { updateSettings({ jobs }); },
       platform,
       hasRemote: (name) => daemon.current().remotes.some((remote) => remote.name === name),
