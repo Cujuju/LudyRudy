@@ -26,6 +26,7 @@ function jobManager({ rc, daemon, configPath }: ContractTarget) {
     }),
     platform: () => process.platform, hasRemote: (name) => [MEMORY_REMOTE, CRYPT_REMOTE].includes(name),
     jobs: () => jobs, save: (next) => { jobs = next; }, notify: () => undefined, change: () => undefined,
+    store: { load: () => [], save: () => undefined },
   });
 }
 

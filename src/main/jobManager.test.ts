@@ -1,7 +1,13 @@
+import { mkdirSync, mkdtempDisposableSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DaemonStatus, SyncJob } from '@shared/types';
 import { openJobManager } from './jobManager';
+import { openJobRunStore, type PersistedRun } from './jobRunStore';
 import { RcloneClient } from './rcloneClient';
+
+vi.mock('electron', () => ({ app: {}, safeStorage: {} }));
 
 const draft = {
   id: 'backup', configId: 'config', name: 'Backup', mode: 'sync', source: 'drive:photos', destination: 'vault:backup',
@@ -43,7 +49,8 @@ function fixture(initial: SyncJob[] = [draft], platform: string | null = 'linux'
   const setManaged = (value: boolean) => { managed = value; };
   const setState = (value: DaemonStatus['state']) => { state = value; };
   const verifyIdentity = vi.fn(async () => ({ configId: draft.configId, sessionId: status.executeId }));
-  const manager = openJobManager({
+  let stored: PersistedRun[] = [];
+  const reopen = (store?: ReturnType<typeof openJobRunStore>) => openJobManager({
     verifyIdentity, managedProcess: () => managed,
     client: () => {
       if (!rc || state !== 'running') throw new Error('Connect to rclone first.');
@@ -53,8 +60,12 @@ function fixture(initial: SyncJob[] = [draft], platform: string | null = 'linux'
     platform: () => platform,
     hasRemote: (name) => ['drive', 'vault', 'v'].includes(name),
     jobs: () => jobs, save: (value) => { jobs = value; }, notify, change,
+    store: store ?? {
+      load: () => structuredClone(stored),
+      save: (runs) => { stored = structuredClone(runs); },
+    },
   });
-  return { manager, fetch, status, listedJobs, notify, change, disconnect, reconnect, verifyIdentity, setManaged, setState };
+  return { manager: reopen(), reopen, fetch, status, listedJobs, notify, change, disconnect, reconnect, verifyIdentity, setManaged, setState };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -316,6 +327,40 @@ describe('JobManager', () => {
     await manager.poll();
     expect(call).toHaveBeenCalledWith('job/status', { jobid: rcloneJobId });
     expect(manager.runs()).toEqual([expect.objectContaining({ runId, state: 'finished', error: null })]);
+  });
+
+  it.each([
+    { restarted: false, state: 'finished' },
+    { restarted: true, state: 'unknown' },
+  ])('restores a stored attached run and reconciles it to $state', async ({ restarted, state }) => {
+    const { manager, reopen, status } = fixture();
+    const run = await manager.runJob(draft.id);
+    const restored = reopen();
+    expect(restored.runs()).toEqual([{ ...run, state: 'reconnecting', error: 'Waiting for the rclone daemon.' }]);
+
+    if (restarted) status.executeId = 'replacement';
+    status.finished = status.success = true;
+    await restored.poll();
+    expect(restored.runs()).toEqual([expect.objectContaining({ runId: run.runId, state })]);
+    expect(reopen().runs()).toEqual([]);
+  });
+
+  it('stops and completes a restored run when saving fails', async () => {
+    using directory = mkdtempDisposableSync(join(tmpdir(), 'ludyrudy-job-runs-'));
+    using log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const file = join(directory.path, 'job-runs.json');
+    const store = openJobRunStore(file);
+    const { reopen, fetch } = fixture();
+    const { runId } = await reopen(store).runJob(draft.id);
+    const restored = reopen(store);
+    unlinkSync(file);
+    mkdirSync(file);
+
+    await restored.stopJob(runId);
+    expect(new URL(String(fetch.mock.lastCall?.[0])).pathname).toBe('/job/stop');
+    await restored.poll();
+    expect(restored.runs()).toEqual([expect.objectContaining({ runId, state: 'stopped' })]);
+    expect(log).toHaveBeenCalledWith('[job-runs]', expect.stringContaining('rename'));
   });
 
   it('stops an attached run through the replacement client', async () => {

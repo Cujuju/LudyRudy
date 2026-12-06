@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DesktopApi } from '@shared/ipc';
 import type { DaemonScope, SyncJob, SyncJobRun } from '@shared/types';
+import type { PersistedRun } from './jobRunStore';
 import type { Notify } from './mountManager';
 import { daemonPath, isDaemonAbsolute, isWindowsDrivePath } from './daemonPaths';
 import { RcloneHttpError, remoteFs, validRemoteName, type RcloneClient } from './rcloneClient';
@@ -20,18 +21,12 @@ interface JobContext extends Pick<RcloneSupervisor, 'client' | 'isCurrentClient'
   hasRemote: (name: string) => boolean;
   jobs: () => SyncJob[];
   save: (jobs: SyncJob[]) => void;
+  store: { load(): PersistedRun[]; save(runs: PersistedRun[]): void };
   notify: Notify;
   change: () => void;
 }
 
-interface ActiveRun {
-  configId: string;
-  sessionId: string;
-  managed: boolean;
-  job: SyncJob;
-  run: SyncJobRun;
-  stopRequested: boolean;
-}
+type ActiveRun = PersistedRun;
 
 function normalizeTarget(target: unknown, platform: string | null, hasRemote: JobContext['hasRemote']): string {
   if (typeof target !== 'string' || /[\r\n\0]/.test(target)) throw new Error('Invalid job path.');
@@ -50,7 +45,9 @@ function normalizeTarget(target: unknown, platform: string | null, hasRemote: Jo
 }
 
 export function openJobManager(context: JobContext) {
-  const active = new Set<ActiveRun>();
+  const active = new Set<ActiveRun>(context.store.load().map((entry) => ({
+    ...entry, run: { ...entry.run, state: 'reconnecting', error: WAITING_FOR_DAEMON },
+  })));
   const starting = new Set<string>();
   let recent: SyncJobRun[] = [];
   let polling: Promise<void> | undefined;
@@ -62,12 +59,20 @@ export function openJobManager(context: JobContext) {
   }
 
   function complete(entry: ActiveRun, state: SyncJobRun['state'], error: string | null): void {
-    if (!active.delete(entry)) return;
+    if (!active.has(entry)) return;
+    active.delete(entry);
     entry.run = { ...entry.run, state, error, finishedAt: new Date().toISOString() };
     recent = [entry.run, ...recent].slice(0, RECENT_RUN_LIMIT);
+    context.store.save([...active]);
     if (state === 'finished') context.notify('jobCompleted', 'Job completed', entry.job.name);
     if (state === 'failed') context.notify('jobFailed', 'Job failed', entry.job.name);
     context.change();
+  }
+
+  function setStopRequested(entry: ActiveRun, stopRequested: boolean): void {
+    if (!active.has(entry) || entry.stopRequested === stopRequested) return;
+    entry.stopRequested = stopRequested;
+    context.store.save([...active]);
   }
 
   function reconnecting(entry: ActiveRun, error: string): void {
@@ -145,6 +150,9 @@ export function openJobManager(context: JobContext) {
   }
 
   async function pollActive(): Promise<void> {
+    if (!context.managedProcess()) {
+      for (const entry of active) if (entry.managed) disconnected(entry);
+    }
     if (!active.size) return;
     const entries = [...active];
     const connection = await currentConnection();
@@ -214,7 +222,10 @@ export function openJobManager(context: JobContext) {
         const entry = { job, run, configId, sessionId, managed, stopRequested: false };
         active.add(entry);
         if (executeId && executeId !== sessionId) complete(entry, 'unknown', SESSION_CHANGED);
-        else if (checkCurrentClient(entry, rc)) context.change();
+        else {
+          context.store.save([...active]);
+          if (checkCurrentClient(entry, rc)) context.change();
+        }
         return entry.run;
       } finally {
         starting.delete(id);
@@ -247,8 +258,8 @@ export function openJobManager(context: JobContext) {
         await pollRun(entry, rc);
         return;
       }
-      entry.stopRequested = true;
-      try { await rc.call('job/stop', { jobid }); } catch (error) { entry.stopRequested = false; throw error; }
+      setStopRequested(entry, true);
+      try { await rc.call('job/stop', { jobid }); } catch (error) { setStopRequested(entry, false); throw error; }
     },
     poll() {
       polling ??= pollActive().finally(() => { polling = undefined; });

@@ -117,7 +117,10 @@ export function registerDaemonIpc(daemon: ReturnType<typeof openDaemon>, setting
     daemon, auth, remotes: openRemotes({
       ...context, references: () => ({ profiles: settings.mounts, jobs: settings.jobs, configId: daemon.current().daemon.configId }),
     }, auth), mounts,
-    jobs: openJobManager({ ...context, jobs: () => settings.jobs, save: saveJobs, hasRemote: () => true, change: vi.fn() }),
+    jobs: openJobManager({
+      ...context, jobs: () => settings.jobs, save: saveJobs, hasRemote: () => true, change: vi.fn(),
+      store: { load: () => [], save: vi.fn() },
+    }),
     current: daemon.current, refresh: daemon.refresh, ...publisher, sendNotice: vi.fn(),
   });
   const event = { sender: mocks.sender, senderFrame: mocks.sender.mainFrame } as Electron.IpcMainInvokeEvent;
