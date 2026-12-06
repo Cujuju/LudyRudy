@@ -12,7 +12,8 @@ param(
     [string]$Description = 'Dev launcher',
     [string]$TileManifest,
     [string]$ElectronExe,
-    [string]$TaskName
+    [string]$TaskName,
+    [string]$TaskArguments
 )
 $ErrorActionPreference = 'Stop'
 
@@ -148,7 +149,7 @@ if ($ElectronExe) { Save-ElectronShortcut }
 # On-demand interactive task: lets non-Default desktops (e.g. agent sandboxes) hand off cleanly to WinSta0\Default.
 # Parallel allows repeat triggers while running to focus/reopen the window; PT0S prevents the 72h default kill.
 function Save-InteractiveTask {
-    $action = New-ScheduledTaskAction -Execute $Target -Argument $Arguments -WorkingDirectory $WorkingDirectory
+    $action = New-ScheduledTaskAction -Execute $Target -Argument $TaskArguments -WorkingDirectory $WorkingDirectory
     $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive
     $settings = New-ScheduledTaskSettingsSet `
         -AllowStartIfOnBatteries `

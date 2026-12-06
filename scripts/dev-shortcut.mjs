@@ -26,22 +26,23 @@ const shortcutFile = path.join(folder, `${CONFIG.displayName}.lnk`);
 const target = path.join(process.env.SystemRoot, 'System32', 'conhost.exe');
 const launchScript = path.join(root, 'scripts', 'dev-launch.ps1');
 const taskName = `DevApp-${CONFIG.name}`;
-const launchParts = [
-  '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass',
-  `-File "${launchScript}"`,
-  `-Name ${CONFIG.name}`,
-  `-TaskName ${taskName}`,
-  `-RunArgs ${CONFIG.runArgs.join(',')}`,
-  ...(CONFIG.defaultEnv.length ? [`-DefaultEnv ${CONFIG.defaultEnv.join(',')}`] : []),
-  ...(CONFIG.singleInstance ? ['-SingleInstance'] : []),
-];
+const launchPrefix = `--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${launchScript}"`;
+const request = {
+  Name: CONFIG.name,
+  TaskName: taskName,
+  RunArgs: CONFIG.runArgs,
+  DefaultEnv: CONFIG.defaultEnv,
+  SingleInstance: CONFIG.singleInstance,
+};
+const encoded = Buffer.from(JSON.stringify(request), 'utf8').toString('base64');
 const tilePath = CONFIG.tileManifest ? path.join(root, CONFIG.tileManifest) : '';
 const psArgs = [
   '-NoProfile', '-ExecutionPolicy', 'Bypass',
   '-File', path.join(root, 'scripts', 'dev-shortcut.ps1'),
   '-Path', shortcutFile,
   '-Target', target,
-  '-Arguments', launchParts.join(' '),
+  '-Arguments', `${launchPrefix} -LaunchRequest ${encoded}`,
+  '-TaskArguments', `${launchPrefix} -LaunchRequest $(Arg0)`,
   '-WorkingDirectory', root,
   '-Icon', path.join(root, CONFIG.icon),
   '-AppId', `DevLauncher.${CONFIG.name}`,

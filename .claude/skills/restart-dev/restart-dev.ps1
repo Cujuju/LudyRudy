@@ -1,5 +1,5 @@
 # Restarts a dev app through its Start Menu link. It detaches first, so the app comes back even if the caller exits.
-# The link's working directory is the repo; its arguments identify the launcher that is running the app.
+# The link supplies the repo working directory and the launcher argument prefix.
 param(
     # Link path under the Start Menu Programs folder, without ".lnk" (e.g. "Dev\MyApp").
     [Parameter(Mandatory)][string]$Link,
@@ -30,8 +30,8 @@ trap { Write-Log "failed: $_"; exit 1 }
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
 $repo = $shortcut.WorkingDirectory.TrimEnd('\')
 if (-not $repo) { Write-Log "$path has no working directory"; exit 1 }
-# conhost's own flag is the only part of the launcher's command line the link adds.
-$launcherCommand = $shortcut.Arguments -replace '^--headless\s+', ''
+# The link and handoff task share the launcher prefix and pass different requests.
+$launcherCommand = $shortcut.Arguments -replace '^--headless\s+', '' -replace '\s+-LaunchRequest\s+\S+$', ''
 
 # The repo's Electron (started from the link or a terminal) and the link's launcher processes.
 function Get-RunningIds {
