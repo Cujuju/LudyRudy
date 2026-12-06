@@ -1,13 +1,13 @@
 import '../styles/remotes.css';
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js';
-import { Activity, Copy, Ellipsis, FolderOpen, LockKeyhole, Pencil, Plus, Trash2 } from 'lucide-solid';
+import { Activity, Copy, FolderOpen, LockKeyhole, Pencil, Plus, Trash2 } from 'lucide-solid';
 import type { MountProfile, RemoteSummary } from '@shared/types';
 import { CryptDrawer } from '../components/CryptDrawer';
 import { MountButton, MountRow, Prerequisites } from '../components/MountLedger';
 import { MountDrawer } from '../components/MountDrawer';
 import { ProviderIcon } from '../components/ProviderIcon';
 import { RemoteDrawer } from '../components/RemoteDrawer';
-import { Confirm, Empty, Feedback, PageHeader } from '../components/ui';
+import { Confirm, Empty, Feedback, OptionsMenu, PageHeader } from '../components/ui';
 import { VolumeConduit } from '../components/VolumeConduit';
 import { daemonHostLabel } from '../lib/platform';
 import { providerName } from '../lib/remotes';
@@ -98,20 +98,19 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible:
               <MountButton store={props.store} profile={profile()} remoteAvailable action={action} label="Mount" />}</Show>}>{(activeId) =>
               <button class="button route-button" disabled={!scope() || action.pending()} onClick={() => void action.run(
                 () => untrack(() => window.api.unmount(scope()!, activeId())), 'Drive unmounted.')}>Unmount</button>}</Show>}
-            mountMenu={<details class="route-menu"><summary aria-label="Mount options" title="Mount options"><Ellipsis size={15} /></summary>
-              <div class="route-options"><strong>{route().name}</strong>
+            mountMenu={<OptionsMenu label="Mount options">{(close) => <><strong>{route().name}</strong>
                 <Show when={props.store.snapshot()?.daemon.mode === 'attached'}><small>Path on {daemonHostLabel(props.store.snapshot()?.daemon)}</small></Show>
                 <Show when={route().activeId && props.store.snapshot()?.daemon.mode === 'managed'}>
-                  <button class="button" onClick={() => void action.run(() => untrack(() => window.api.revealMount(route().activeId!)))}>Open folder</button>
+                  <button class="button quiet" onClick={() => { close(); void action.run(() => untrack(() => window.api.revealMount(route().activeId!))); }}>Open folder</button>
                 </Show>
                 <Show when={route().profile}>{(profile) => <>
-                  <Show when={route().activeId}><button class="button" disabled={!scope() || action.pending()} onClick={() => void action.run(
-                    () => untrack(() => window.api.vfsRefresh(scope()!, props.name, route().remotePath)), 'VFS cache refreshed.')}>Refresh VFS cache</button></Show>
-                  <button class="button" aria-label="Edit mount profile" onClick={() => props.open({ kind: 'mount', remote: props.name, profile: profile() })}><Pencil size={15} /> Edit mount profile</button>
+                  <Show when={route().activeId}><button class="button quiet" disabled={!scope() || action.pending()} onClick={() => { close(); void action.run(
+                    () => untrack(() => window.api.vfsRefresh(scope()!, props.name, route().remotePath)), 'VFS cache refreshed.'); }}>Refresh VFS cache</button></Show>
+                  <button class="button quiet" aria-label="Edit mount profile" onClick={() => { close(); props.open({ kind: 'mount', remote: props.name, profile: profile() }); }}><Pencil size={15} /> Edit mount profile</button>
                   <Confirm label="Delete profile" question={route().activeId ? 'Delete the profile? The drive will stay mounted.' : 'Delete this mount profile?'}
                     action={() => window.api.deleteMountProfile(profile().id)} />
                 </>}</Show>
-              </div></details>} />
+              </>}</OptionsMenu>} />
         </section>}</Show>}
       </For>
       <Feedback action={action} />
@@ -159,7 +158,9 @@ export function Storage(props: PageProps) {
       <For each={tree().roots.filter((name) => visible().has(name))} fallback={<Show when={!otherProfiles().length && !otherMounts().length}><Empty>{mountedOnly() ? 'No mounted drives.' : connected() ? 'No cloud remotes.' : 'Connect to rclone to see configured remotes.'}</Empty></Show>}>
         {(name) => <RemoteRow {...props} name={name} tree={tree()} visible={visible()} mountedOnly={mountedOnly()} open={setDrawer} />}
       </For>
-      <Show when={otherProfiles().length || otherMounts().length}><section class="panel"><h2>Other mounts</h2>
+      <Show when={otherProfiles().length || otherMounts().length}><section class="remote-well other-mounts" aria-labelledby="other-mounts-heading">
+        <header class="remote-name"><h2 id="other-mounts-heading">Other mounts</h2>
+          <small class="secondary">Not linked to a remote in this rclone configuration.</small></header>
         <For each={otherProfiles().map((p) => p.id)}>{(id) =>
           <MountRow {...props} detailed profile={otherProfiles().find((p) => p.id === id)} edit={(profile) => setDrawer({ kind: 'mount', remote: profile.remote, profile })} />}</For>
         <For each={otherMounts()}>{(mount) => <MountRow {...props} external={mount} />}</For>

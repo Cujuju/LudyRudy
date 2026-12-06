@@ -1,8 +1,10 @@
-import { createSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js';
+import { createEffect, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { createEscapeOwner } from '@cujuju/solidjs-hooks';
+import AnchoredPopover from '@cujuju/solidjs-anchored-popover';
+import { GlassMenu } from '@cujuju/solidjs-glass-menu';
 import { Flyout } from '@cujuju/solidjs-select-flyout';
-import { Eye, EyeOff, Search, X } from 'lucide-solid';
+import { Ellipsis, Eye, EyeOff, Search, X } from 'lucide-solid';
 import type { DaemonStatus } from '@shared/types';
 import { useAction } from '../lib/actions';
 
@@ -161,6 +163,46 @@ export function SecretInput(props: { label: string; value: string; required?: bo
         {props.children}
       </div>
     </div>
+  );
+}
+
+/**
+ * Overflow menu dismissed by outside click, Escape, or focus leaving. Items mount only while open, so an armed
+ * Confirm resets. `children` gets `close` for items opening another surface.
+ */
+export function OptionsMenu(props: { label: string; children: (close: () => void) => JSX.Element }) {
+  const [open, setOpen] = createSignal(false);
+  const [anchor, setAnchor] = createSignal<HTMLButtonElement | null>(null);
+  let panel: HTMLDivElement | undefined;
+  // Focus in the panel, or dropped to <body> when an item replaced itself, goes back to the trigger.
+  const close = () => {
+    const active = document.activeElement;
+    if (!active || active === document.body || panel?.contains(active)) anchor()?.focus();
+    setOpen(false);
+  };
+  // Document focusin, not focusout: Electron can report a null relatedTarget when Tab leaves the panel.
+  createEffect(() => {
+    if (!open()) return;
+    const leave = (event: FocusEvent) => {
+      const target = event.target as Node;
+      if (!panel?.contains(target) && !anchor()?.contains(target)) setOpen(false);
+    };
+    document.addEventListener('focusin', leave);
+    onCleanup(() => document.removeEventListener('focusin', leave));
+  });
+  return (
+    <>
+      <button ref={setAnchor} type="button" class="options-menu-trigger" aria-label={props.label} title={props.label}
+        aria-haspopup="dialog" aria-expanded={open()} onClick={() => setOpen((value) => !value)}>
+        <Ellipsis size={15} aria-hidden="true" />
+      </button>
+      <AnchoredPopover open={open} anchor={anchor} onDismiss={close} placement="below-end" role="dialog" aria-label={props.label}
+        contentRef={(element) => { panel = element; }} onShown={() => panel?.querySelector<HTMLElement>('button:not(:disabled)')?.focus()}>
+        <GlassMenu class="options-menu" surface="plain">
+          <Show when={open()}><div class="options-menu-items">{props.children(close)}</div></Show>
+        </GlassMenu>
+      </AnchoredPopover>
+    </>
   );
 }
 

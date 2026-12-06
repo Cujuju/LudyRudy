@@ -5,7 +5,27 @@ import { openPage } from './pages.mts';
 import { CDP_SHIFT_MODIFIER, type SmokeDriver } from './smokeDriver.mts';
 
 const flyout = ':popover-open .cujuju-select-flyout-panel';
+const optionsMenu = '[popover]:popover-open [role="dialog"][aria-label="Mount options"]';
 type DemoDaemon = Awaited<ReturnType<typeof launchDemo>>['daemon'];
+
+const optionsMenuOpen = (page: SmokeDriver['page'], open: boolean) => page.eval<boolean>(`!!document.querySelector('${optionsMenu}') === ${open}`);
+
+async function openOptions({ page, abort, click }: Pick<SmokeDriver, 'page' | 'abort' | 'click'>, scope: string) {
+  await click('Mount options', scope);
+  // onShown focuses the first item after paint; wait so later focus moves aren't overwritten.
+  await until('mount options focused', async () => (await page.eval<boolean>(
+    `!!document.querySelector('${optionsMenu}')?.contains(document.activeElement)`,
+  )) || null, abort);
+}
+
+// Real pointer input, so the document-level outside-click listener sees it.
+async function pressOutside({ page }: Pick<SmokeDriver, 'page'>) {
+  const { x, y } = await page.eval<{ x: number; y: number }>(`(() => {
+    const box = document.querySelector('.page-header h1').getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+}
 
 export async function verifyDashboard({ page, abort, click, contains, escape }: SmokeDriver) {
   await openPage(page, 'Dashboard', abort);
@@ -57,11 +77,14 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   }
   const archive = '[data-mount="archive-bucket"]';
   const personalVault = '[data-mount="personal-vault"]';
-  if (await page.eval(`[...document.querySelectorAll('${personalVault} button')].some((button) => button.textContent === 'Open folder')`)) {
+  await openOptions({ page, abort, click }, personalVault);
+  if (await page.eval(`[...document.querySelectorAll('${optionsMenu} button')].some((button) => button.textContent === 'Open folder')`)) {
     throw new Error('Attached mount exposed the local Open folder action.');
   }
-  await page.eval(`document.querySelector('${archive} details').open = true`);
-  await click('Edit mount profile', archive);
+  await pressOutside({ page });
+  await until('outside click closes mount options', async () => (await optionsMenuOpen(page, false)) || null, abort);
+  await openOptions({ page, abort, click }, archive);
+  await click('Edit mount profile', optionsMenu);
   const titleBarClear = await page.eval<boolean>(`(() => {
     const title = document.querySelector('.titlebar');
     const bar = title.getBoundingClientRect();
@@ -75,9 +98,9 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   }
   await input('dialog input', 'Unsaved archive');
   await click('Close drawer', 'dialog[open]');
-  await contains('Archive Bucket', archive);
-  await page.eval(`document.querySelector('${archive} details').open = true`);
-  await click('Edit mount profile', archive);
+  await openOptions({ page, abort, click }, archive);
+  await contains('Archive Bucket', optionsMenu);
+  await click('Edit mount profile', optionsMenu);
   const customSize = await page.eval<string>(`document.querySelector('dialog [aria-label="Custom cache max size"]')?.value`);
   if (customSize !== '4G') throw new Error('Custom cache max size did not initialize.');
   await click('Cache max size', 'dialog[open]');
@@ -105,8 +128,8 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
       mount.vfsOpts?.DirCacheTime === '10m' && !mount.mountOpts))`)) || null, abort);
   await click('Mount', archive);
   await contains('Unmount', archive);
-  await page.eval(`document.querySelector('${archive} details').open = true`);
-  await click('Refresh VFS cache', archive);
+  await openOptions({ page, abort, click }, archive);
+  await click('Refresh VFS cache', optionsMenu);
   await contains('VFS cache refreshed.');
   await click('Unmount', archive);
   await contains('Drive unmounted.');
@@ -135,13 +158,30 @@ export async function verifyRemotes({ page, abort, click, contains, escape, inpu
     !document.querySelector('[data-profile="archive-bucket"]')`)) throw new Error('Mounted filter or route controls are misplaced.');
   await filterMounted('all');
   const profile = vault + ' > [data-profile="personal-vault"]';
-  await page.eval(`document.querySelector('${profile} details').open = true`);
-  await click('Edit mount profile', profile);
+  await openOptions({ page, abort, click }, profile);
+  await click('Edit mount profile', optionsMenu);
   if (!await page.eval(`document.querySelector('dialog[open] input')?.value === 'Personal Vault'`)) throw new Error('Wrong mount profile opened.');
   await click('Close drawer', 'dialog[open]');
-  await click('Delete profile', profile);
-  await contains('The drive will stay mounted.', profile);
-  await click('Cancel', profile);
+  const trigger = `${profile} [aria-label="Mount options"]`;
+  await openOptions({ page, abort, click }, profile);
+  // Keyboard-arming Delete replaces the focused button, dropping focus to <body>.
+  await page.eval(`[...document.querySelectorAll('${optionsMenu} button')].find((button) => button.textContent.trim() === 'Delete profile').focus()`);
+  await key('Enter');
+  await contains('The drive will stay mounted.', optionsMenu);
+  await escape();
+  await until('Escape closes mount options and restores focus', async () => (await page.eval<boolean>(
+    `!document.querySelector('${optionsMenu}') && document.activeElement?.matches('${trigger}')`,
+  )) || null, abort);
+  await openOptions({ page, abort, click }, profile);
+  if (await page.eval<boolean>(`document.querySelector('${optionsMenu}').textContent.includes('stay mounted')`)) {
+    throw new Error('Reopened mount options kept the armed delete confirmation.');
+  }
+  await key('Tab', CDP_SHIFT_MODIFIER);
+  await until('Shift+Tab out closes mount options', async () => (await optionsMenuOpen(page, false)) || null, abort);
+  await openOptions({ page, abort, click }, profile);
+  await page.eval(`[...document.querySelectorAll('${optionsMenu} button')].at(-1).focus()`);
+  await key('Tab');
+  await until('Tab past the last item closes mount options', async () => (await optionsMenuOpen(page, false)) || null, abort);
   await click('Test connection');
   await contains('Connection passed.');
   await click('Add mount', '[data-remote="gdrive"]');
