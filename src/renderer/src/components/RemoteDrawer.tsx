@@ -135,6 +135,9 @@ function CryptTargetOption(props: {
   );
 }
 
+// A sign-in token is bound to the OAuth client that issued it.
+const CLIENT_CREDENTIALS = ['client_id', 'client_secret'];
+
 export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; close: () => void }) {
   const [editor, setEditor] = createSignal<RemoteEditorData>({ providers: [], values: {} });
   const providers = () => editor().providers;
@@ -334,6 +337,7 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
             <FormActions label={props.remote ? 'Save remote' : 'Add remote'} close={props.close} busy={busy()} disabled={cannotSave()} />
           </>
         }>{(step) => <RemoteConfigStep configuration={step()} action={saveAction} save={writeConfig} close={props.close}
+          clientChanged={CLIENT_CREDENTIALS.some((key) => Object.hasOwn(draftParameters(), key))}
           edit={props.remote ? () => { saveAction.clear(); setConfiguration(undefined); } : undefined} />}</Show>
       </form>
       <Show when={catalogOpen()}>
