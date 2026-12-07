@@ -4,7 +4,8 @@ import { dependentsMessage, remoteDependents } from '@shared/remoteDependents';
 import { remotePath } from '@shared/remotePath';
 import type { CryptDraft, MountProfile, PendingRemoteConfig, ProviderInfo, RemoteAuthDraft, RemoteConfigResult, RemoteDraft, RemoteEditorData, RemoteParameters, RemoteRootFeatures, RemoteSummary, SyncJob } from '@shared/types';
 import type { AuthorizationConfig, RcloneAuth } from './rcloneAuth';
-import { describeFs, RcloneClient, remoteFs, validRemoteName } from './rcloneClient';
+import { DUPLICATE_REMOTE, remoteNameProblem } from '@shared/remoteName';
+import { describeFs, RcloneClient, remoteFs } from './rcloneClient';
 import type { RcloneSupervisor } from './rcloneSupervisor';
 import { OPTION_NAME, projectRemoteEditor, projectRemoteProviders } from './remoteProviders';
 import { createSerialQueue } from './serialQueue';
@@ -54,7 +55,8 @@ function incompleteConfig(reason: string): RemoteConfigResult {
 }
 
 export function requireRemoteName(name: unknown, windows: boolean): asserts name is string {
-  if (!validRemoteName(name, windows)) throw new Error('Invalid rclone remote name.');
+  const problem = remoteNameProblem(name, windows);
+  if (problem) throw new Error(`Invalid rclone remote name. ${problem}`);
 }
 
 export function generateSecret(bits = DEFAULT_SECRET_BITS): string {
@@ -199,7 +201,7 @@ export function openRemotes({ client, isCurrentClient, platform, references }: R
       requireRemoteName(draft?.name, windows);
       const rc = client();
       const remotes = await rc.listRemotes(windows);
-      if (remotes.some(({ name }) => name === draft.name)) throw new Error('A remote with that name already exists.');
+      if (remotes.some(({ name }) => name === draft.name)) throw new Error(DUPLICATE_REMOTE);
       const provider = (await listProviders(rc)).find(({ name }) => name === draft.type);
       if (!provider) throw new Error('Unknown rclone provider.');
       const identity = await configIdentity(rc);

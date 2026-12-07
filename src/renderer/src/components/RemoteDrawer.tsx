@@ -17,6 +17,7 @@ import { DriveClientTip } from './DriveClientTip';
 import { ProviderCatalogDialog } from './ProviderCatalogDialog';
 import { ProviderIcon } from './ProviderIcon';
 import { RemoteConfigStep, useRemoteConfiguration } from './RemoteConfigStep';
+import { newRemoteNameProblem, RemoteNameField } from './RemoteNameField';
 import { RemotePathField } from './RemotePathField';
 import { Drawer, Empty, Feedback, FormActions, SecretInput, Select, Toggle } from './ui';
 
@@ -134,6 +135,9 @@ function CryptTargetOption(props: {
   );
 }
 
+// A sign-in token is bound to the OAuth client that issued it.
+const CLIENT_CREDENTIALS = ['client_id', 'client_secret'];
+
 export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; close: () => void }) {
   const [editor, setEditor] = createSignal<RemoteEditorData>({ providers: [], values: {} });
   const providers = () => editor().providers;
@@ -180,7 +184,8 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
     return choices.length > 0 && (!value || !choices.some((example) => example.value === value));
   });
   const missingCryptTarget = () => !props.remote && kind() === 'crypt' && !String(values().remote ?? '').trim();
-  const cannotSave = () => !!configuration() || !provider() || authActive() || authAction.pending() || missingRequiredChoice()
+  const nameProblem = createMemo(() => props.remote ? undefined : newRemoteNameProblem(props.store, name()));
+  const cannotSave = () => !!configuration() || !provider() || !!nameProblem() || authActive() || authAction.pending() || missingRequiredChoice()
     || missingCryptTarget() || (!!provider()?.isOAuth && !props.remote && !authComplete());
 
   function load() {
@@ -243,7 +248,7 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
     if (cannotSave()) return;
     await writeConfig(() => untrack(() => {
       const id = authComplete() ? auth()?.id : undefined;
-      const draft = { name: name().trim(), type: kind(), parameters: draftParameters(), ...(id ? { authSessionId: id } : {}) };
+      const draft = { name: name(), type: kind(), parameters: draftParameters(), ...(id ? { authSessionId: id } : {}) };
       return props.remote ? window.api.updateRemote(draft) : window.api.createRemote(draft);
     }));
   }
@@ -252,7 +257,7 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
     <Drawer title={props.remote ? 'Edit remote' : 'Add remote'} description="Configure a storage provider for rclone." busy={busy()} close={props.close}>
       <form class="form-stack" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <fieldset disabled={busy() || !!configuration()}>
-          <label class="field">Remote name<input value={name()} readonly={!!props.remote} required onInput={(event) => setName(event.currentTarget.value)} /></label>
+          <RemoteNameField label="Remote name" value={name()} problem={nameProblem()} readonly={!!props.remote} onInput={setName} />
           <Show when={!props.remote} fallback={
             <p class="row secondary"><ProviderIcon type={kind()} />Provider: {providerName(kind())}</p>
           }>
@@ -295,7 +300,7 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
               <Show when={authComplete()}><p class="positive-text" role="status">Authorized</p></Show>
               <Show when={auth()?.error}>{(error) => <p class="danger-text" role="alert">{error()}</p>}</Show>
               <Show when={authActive() || authComplete()} fallback={
-                <button class="button" type="button" disabled={authAction.pending()} onClick={() => void authorize()}>{props.remote ? 'Reconnect account' : 'Authorize'}</button>
+                <button class="button" type="button" disabled={authAction.pending() || !!nameProblem()} onClick={() => void authorize()}>{props.remote ? 'Reconnect account' : 'Authorize'}</button>
               }>
                 <button class="button" type="button" disabled={authAction.pending()} onClick={() => void authAction.run(() => untrack(() => window.api.cancelAuth(auth()!.id)))}>Cancel authorization</button>
               </Show>
@@ -332,6 +337,7 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
             <FormActions label={props.remote ? 'Save remote' : 'Add remote'} close={props.close} busy={busy()} disabled={cannotSave()} />
           </>
         }>{(step) => <RemoteConfigStep configuration={step()} action={saveAction} save={writeConfig} close={props.close}
+          clientChanged={CLIENT_CREDENTIALS.some((key) => Object.hasOwn(draftParameters(), key))}
           edit={props.remote ? () => { saveAction.clear(); setConfiguration(undefined); } : undefined} />}</Show>
       </form>
       <Show when={catalogOpen()}>

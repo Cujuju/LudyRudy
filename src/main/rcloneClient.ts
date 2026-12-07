@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { ActiveMount, CompletedTransfer, RemoteEntry, RemoteFsFeatures, RemoteQuota, RemoteSummary, TransferStats } from '@shared/types';
+import { REMOTE_NAME_PATTERN, validRemoteName } from '@shared/remoteName';
 import { remotePath } from '@shared/remotePath';
 import { daemonPath, isDaemonAbsolute, isWindowsDrivePath } from './daemonPaths';
 import { fileSystemDiagnostic, rcFailureDiagnostic, rcJobFailure } from './rcloneErrors';
@@ -26,12 +27,9 @@ const FILE_MUTATION_STATUS_GRACE_MS = 30_000;
 const GATEWAY_UNCONFIRMED_STATUSES = new Set([502, 503, 504]);
 const MOUNT_TIMEOUT_MS = 60_000;
 const SAFE_CONFIG_KEYS = ['type', 'provider', 'region', 'filename_encryption', 'directory_name_encryption'];
-const REMOTE_NAME = '[\\p{L}\\p{N}_.+@]+(?:[ -]+[\\p{L}\\p{N}_.+@-]+)*';
-const VALID_REMOTE_NAME = new RegExp(`^(?:${REMOTE_NAME})$(?![\\s\\S])`, 'u');
-export const validRemoteName = (name: unknown, windows: boolean): name is string => typeof name === 'string' && VALID_REMOTE_NAME.test(name)
-  && !(windows && /^[a-z]$/i.test(name));
-const PLAIN_TARGET = new RegExp(`^(${REMOTE_NAME}):`, 'u');
-const INLINE_TARGET = new RegExp(`^(:?${REMOTE_NAME})[,:]`, 'u');
+export { validRemoteName };
+const PLAIN_TARGET = new RegExp(`^(${REMOTE_NAME_PATTERN}):`, 'u');
+const INLINE_TARGET = new RegExp(`^(:?${REMOTE_NAME_PATTERN})[,:]`, 'u');
 
 export function describeFs(fs: string, windows: boolean): { remote: string | null; path: string | null; display: string } {
   if (windows && isWindowsDrivePath(fs)) return { remote: null, path: fs, display: fs };

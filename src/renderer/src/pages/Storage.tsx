@@ -68,6 +68,8 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible:
     return dependentsMessage(props.name, remoteDependents(props.name, { remotes: remotes(), mounts: snapshot?.mounts ?? [],
       profiles: settings.mounts, jobs: settings.jobs, configId: snapshot?.daemon.configId ?? null }));
   });
+  // The blocker explains a refused delete, so it shows only after the user asks to delete.
+  const [blockerShown, setBlockerShown] = createSignal(false);
   const scope = () => props.store.daemonScope();
   const browse = (path: string) => <button class="button route-button" title={`Browse ${props.name}:${path}`}
     onClick={() => { props.store.setBrowserTarget({ remote: props.name, path }); props.navigate('Browser'); }}><FolderOpen size={14} />Browse</button>;
@@ -79,7 +81,8 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible:
     <Show when={deleteBlocker()} fallback={
       <Confirm label={remote().isCrypt ? "Delete vault" : "Delete"} icon={<Trash2 size={16} />} question={`Delete ${props.name} from rclone configuration?`} disabled={action.pending()}
         action={() => window.api.deleteRemote(props.name)} />}>{(blocker) =>
-      <button type="button" class="icon-button danger-text" aria-label={remote().isCrypt ? "Delete vault" : "Delete"} title={blocker()} disabled><Trash2 size={16} /></button>}
+      <button type="button" class="icon-button danger-text" aria-label={remote().isCrypt ? "Delete vault" : "Delete"} title={blocker()}
+        aria-disabled="true" aria-expanded={blockerShown()} onClick={() => setBlockerShown((shown) => !shown)}><Trash2 size={16} /></button>}
     </Show>
   </>;
   return (
@@ -126,7 +129,7 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible:
         </section>}</Show>}
       </For>
       <Feedback action={action} />
-      <Show when={deleteBlocker()}>{(blocker) => <p class="banner" role="status">{blocker()}</p>}</Show>
+      <Show when={blockerShown() && deleteBlocker()}>{(blocker) => <p class="banner" role="status">{blocker()}</p>}</Show>
       <For each={children().filter((name) => props.visible.has(name))}>{(name) => <RemoteRow {...props} name={name} />}</For>
     </article>
   );

@@ -372,15 +372,15 @@ export async function verifyRemotes(driver: SmokeDriver) {
   await editRemote('gdrive');
   await contains('Reconnect account', 'dialog[open]');
   await click('Save remote', 'dialog[open]');
-  await contains('Use the shared OAuth client?', 'dialog[open]');
+  await contains('Use rclone’s shared client?', 'dialog[open]');
   await click('Close', 'dialog[open]');
   await editRemote('gdrive');
-  await contains('Use the shared OAuth client?', 'dialog[open]');
+  await contains('Use rclone’s shared client?', 'dialog[open]');
   await click('Use shared client', 'dialog[open]');
-  await contains('Keep current authorization', 'dialog[open]');
-  await click('Keep current authorization', 'dialog[open]');
-  await contains('Skip shared drive', 'dialog[open]');
-  await click('Skip shared drive', 'dialog[open]');
+  await contains('Keep sign-in', 'dialog[open]');
+  await click('Keep sign-in', 'dialog[open]');
+  await contains('Continue without shared drive', 'dialog[open]');
+  await click('Continue without shared drive', 'dialog[open]');
   await until('completed remote configuration closes the editor', async () =>
     (await page.eval<boolean>(`!document.querySelector('dialog[open]')`)) || null, abort);
 }
