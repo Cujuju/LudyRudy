@@ -1,7 +1,16 @@
 import type { PendingRemoteConfig } from '@shared/types';
 
-/** What the user knows when rclone pauses: whether they're editing, and whether they changed the OAuth client. */
-export interface ConfigStepContext { editing: boolean; clientChanged: boolean }
+/**
+ * The token rclone asks about: `fresh` was signed in during this save, `stale` belongs to a replaced OAuth client,
+ * `existing` is the remote's unchanged sign-in.
+ */
+export type SignInState = 'fresh' | 'stale' | 'existing';
+export interface ConfigStepContext { editing: boolean; signIn: SignInState }
+
+/** A token is bound to the client that issued it, so changing the client without signing in leaves it stale. */
+export function signInState(signedIn: boolean, clientChanged: boolean): SignInState {
+  return signedIn ? 'fresh' : clientChanged ? 'stale' : 'existing';
+}
 export type StepAction = { label: string; kind: 'answer' | 'edit' };
 interface StepCopy { title: string; body: string; primary: StepAction; secondary?: StepAction }
 
@@ -16,21 +25,21 @@ export function configStepCopy(question: PendingRemoteConfig['question'], contex
         secondary: editAction('Enter my own client'),
       };
     case 'refresh-token':
-      if (context.clientChanged) {
+      if (context.signIn === 'stale') {
         return {
           title: 'Sign in again to use the new client',
           body: 'Your new client ID and secret are saved. Your account sign-in still belongs to the old client and will stop working, so sign in again, then save.',
           primary: { label: 'Sign in again', kind: 'edit' },
         };
       }
-      return context.editing ? {
+      return context.signIn === 'existing' ? {
         title: 'Keep your account sign-in?',
         body: 'Your changes are saved. This remote is still signed in to your account, and keeping that sign-in is usually right.',
         primary: { label: 'Keep sign-in', kind: 'answer' },
         secondary: { label: 'Sign in again', kind: 'edit' },
       } : {
         title: 'Finish connecting your account',
-        body: 'Your account sign-in is ready. Finish to save it with this remote.',
+        body: 'Your new account sign-in is saved with this remote.',
         primary: { label: 'Finish', kind: 'answer' },
       };
     case 'shared-drive':
