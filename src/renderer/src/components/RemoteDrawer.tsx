@@ -16,6 +16,7 @@ import type { AppStore } from '../store';
 import { DriveClientTip } from './DriveClientTip';
 import { ProviderCatalogDialog } from './ProviderCatalogDialog';
 import { ProviderIcon } from './ProviderIcon';
+import { signInState, type SignInState } from '../lib/configStep';
 import { RemoteConfigStep, useRemoteConfiguration } from './RemoteConfigStep';
 import { newRemoteNameProblem, RemoteNameField } from './RemoteNameField';
 import { RemotePathField } from './RemotePathField';
@@ -148,6 +149,8 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
   const [catalogOpen, setCatalogOpen] = createSignal(false);
   let moreProviders: HTMLButtonElement | undefined;
   const [session, setSession] = createSignal<AuthSession>();
+  // Captured at save: what rclone's refresh-token step is asking about.
+  const [signIn, setSignIn] = createSignal<SignInState>('existing');
   const lookup = useAction();
   const authAction = useAction();
   const { action: saveAction, configuration, setConfiguration, save: writeConfig } = useRemoteConfiguration(() => props.close());
@@ -248,6 +251,7 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
     if (cannotSave()) return;
     await writeConfig(() => untrack(() => {
       const id = authComplete() ? auth()?.id : undefined;
+      setSignIn(signInState(!!id, CLIENT_CREDENTIALS.some((key) => Object.hasOwn(draftParameters(), key))));
       const draft = { name: name(), type: kind(), parameters: draftParameters(), ...(id ? { authSessionId: id } : {}) };
       return props.remote ? window.api.updateRemote(draft) : window.api.createRemote(draft);
     }));
@@ -337,7 +341,7 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
             <FormActions label={props.remote ? 'Save remote' : 'Add remote'} close={props.close} busy={busy()} disabled={cannotSave()} />
           </>
         }>{(step) => <RemoteConfigStep configuration={step()} action={saveAction} save={writeConfig} close={props.close}
-          clientChanged={CLIENT_CREDENTIALS.some((key) => Object.hasOwn(draftParameters(), key))}
+          signIn={signIn()}
           edit={props.remote ? () => { saveAction.clear(); setConfiguration(undefined); } : undefined} />}</Show>
       </form>
       <Show when={catalogOpen()}>

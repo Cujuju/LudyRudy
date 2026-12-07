@@ -1,7 +1,7 @@
 import { createSignal, createUniqueId, Show } from 'solid-js';
 import type { PendingRemoteConfig, RemoteConfigResult } from '@shared/types';
 import { useAction } from '../lib/actions';
-import { configStepCopy, type StepAction } from '../lib/configStep';
+import { configStepCopy, type SignInState, type StepAction } from '../lib/configStep';
 import { Feedback } from './ui';
 
 export function useRemoteConfiguration(done: () => void) {
@@ -25,13 +25,13 @@ export function RemoteConfigStep(props: {
   save: (write: () => Promise<RemoteConfigResult>) => Promise<void>;
   close: () => void;
   edit?: () => void;
-  clientChanged?: boolean;
+  signIn?: SignInState;
 }) {
   const titleId = createUniqueId();
   const pending = () => props.configuration.state === 'pending' ? props.configuration : undefined;
   const copy = () => {
     const step = pending();
-    return step && configStepCopy(step.question, { editing: !!props.edit, clientChanged: !!props.clientChanged });
+    return step && configStepCopy(step.question, { editing: !!props.edit, signIn: props.signIn ?? 'fresh' });
   };
   const run = (choice: StepAction) => {
     const step = pending();
