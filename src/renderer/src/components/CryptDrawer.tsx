@@ -1,4 +1,4 @@
-import { Show, untrack } from 'solid-js';
+import { createMemo, Show, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { Copy } from 'lucide-solid';
 import type { CryptDraft, RemoteSummary } from '@shared/types';
@@ -6,6 +6,7 @@ import { useAction } from '../lib/actions';
 import { remoteOptions } from '../lib/remotes';
 import { ProviderIcon } from './ProviderIcon';
 import { RemoteConfigStep, useRemoteConfiguration } from './RemoteConfigStep';
+import { newRemoteNameProblem, RemoteNameField } from './RemoteNameField';
 import { RemotePathField } from './RemotePathField';
 import { Drawer, Feedback, FormActions, SecretInput, Select, Segmented, Toggle } from './ui';
 import type { AppStore } from '../store';
@@ -29,15 +30,15 @@ export function CryptDrawer(props: { store: AppStore; remotes: RemoteSummary[]; 
   });
   const templates = () => props.remotes.filter((remote) => remote.isCrypt && remote.source === 'file');
   const secretHint = () => draft.template ? 'Leave blank to reuse the saved value' : undefined;
-  const { action, configuration, save: writeConfig } = useRemoteConfiguration(() => props.saved(draft.name.trim(), draft.mount));
+  const { action, configuration, save: writeConfig } = useRemoteConfiguration(() => props.saved(draft.name, draft.mount));
   const tools = useAction();
   const selectedRemote = () => props.remotes.find(({ name }) => name === draft.targetRemote);
   const hasTarget = () => !!selectedRemote();
+  const nameProblem = createMemo(() => newRemoteNameProblem(props.store, draft.name));
 
   async function save() {
-    if (configuration() || !hasTarget()) return;
+    if (configuration() || !hasTarget() || nameProblem()) return;
     const { mount: _mount, ...vault } = draft;
-    vault.name = vault.name.trim();
     await writeConfig(() => window.api.createCryptRemote(vault));
   }
 
@@ -66,7 +67,7 @@ export function CryptDrawer(props: { store: AppStore; remotes: RemoteSummary[]; 
             remoteType={selectedRemote()?.type} value={draft.targetPath}
             label="Storage subfolder" mode="crypt" disabled={action.pending() || !!configuration()}
             onInput={(value) => setDraft('targetPath', value)} />
-          <label class="field">Vault name<input required name="vaultName" value={draft.name} onInput={(event) => setDraft('name', event.currentTarget.value)} /></label>
+          <RemoteNameField label="Vault name" name="vaultName" value={draft.name} problem={nameProblem()} onInput={(value) => setDraft('name', value)} />
           <SecretInput label="Vault password" value={draft.password} required={!draft.template} placeholder={secretHint()} onInput={(value) => setDraft('password', value)}>
             <button type="button" class="button input-addon" aria-label="Generate password" title={`Generate ${VAULT_SECRET_BITS}-bit password`}
               disabled={tools.pending()} onClick={() => generate('password')}>Generate</button>
@@ -94,7 +95,7 @@ export function CryptDrawer(props: { store: AppStore; remotes: RemoteSummary[]; 
         <Show when={configuration()} fallback={
           <>
             <Feedback action={action} />
-            <FormActions label="Create vault" busy={action.pending()} disabled={tools.pending() || !hasTarget()} close={props.close} />
+            <FormActions label="Create vault" busy={action.pending()} disabled={tools.pending() || !hasTarget() || !!nameProblem()} close={props.close} />
           </>
         }>{(step) => <RemoteConfigStep configuration={step()} action={action} save={writeConfig} close={props.close} />}</Show>
       </form>
