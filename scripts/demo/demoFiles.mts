@@ -31,11 +31,14 @@ function makeDir(entries: Map<string, RcItem>, path: string): void {
   }
 }
 
-function configPrompt(config: Record<string, unknown>, opt: unknown) {
+function configPrompt(config: Record<string, unknown>, opt: unknown, passedToken = false) {
   if (config.type !== 'drive') return {};
   const continuing = opt !== null && typeof opt === 'object' && 'continue' in opt && opt.continue === true;
   if (!continuing && !config.client_id) {
     return { State: 'client_id_warning', Option: { Name: 'config_shared_client_id', Type: 'bool' } };
+  }
+  if (!continuing && passedToken && config.token) {
+    return { State: 'teamdrive_ok', Option: { Name: 'config_change_team_drive', Type: 'bool' } };
   }
   if (!continuing || ('state' in opt && opt.state === 'client_id_warning' && 'result' in opt && opt.result === 'true')) {
     return config.token
@@ -209,15 +212,17 @@ export function createDemoFiles(recordCopy: (name: string, bytes: number, srcFs:
     '/config/create': ({ name: value, type, parameters, opt }) => {
       const name = asString(value);
       if (listings.has(name) || !PROVIDERS.some(({ Name }) => Name === type)) throw new Error('Invalid remote configuration.');
-      remotes[name] = { ...configValues(parameters, opt), type };
+      const values = configValues(parameters, opt);
+      remotes[name] = { ...values, type };
       listings.set(name, new Map());
-      return configPrompt(remotes[name], opt);
+      return configPrompt(remotes[name], opt, Object.hasOwn(values, 'token'));
     },
     '/config/update': ({ name: value, parameters, opt }) => {
       const name = asString(value);
       if (!listings.has(name)) throw new Error('Unknown remote.');
-      remotes[name] = { ...remotes[name], ...configValues(parameters, opt) };
-      return configPrompt(remotes[name], opt);
+      const values = configValues(parameters, opt);
+      remotes[name] = { ...remotes[name], ...values };
+      return configPrompt(remotes[name], opt, Object.hasOwn(values, 'token'));
     },
     '/config/delete': ({ name }) => {
       delete remotes[asString(name)];

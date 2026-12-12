@@ -110,13 +110,16 @@ export function registerConfigContracts(target: () => ContractTarget) {
     expect(await service.remoteEditor(drive)).not.toHaveProperty('configuration');
   });
 
-  it('Drive with custom OAuth credentials starts at token refresh on create and update', async () => {
+  it('Drive with custom OAuth credentials skips token refresh when a token is passed', async () => {
     const { rc } = target();
     const { name, type } = drive;
-    const parameters = { ...drive.parameters, client_id: randomUUID(), client_secret: randomUUID(), token: JSON.stringify({ access_token: randomUUID() }) };
-    const prompt = { State: '*oauth-confirm,teamdrive,oauth,', Option: { Name: 'config_refresh_token', Type: 'bool' } };
-    await expect(createConfig(rc, name, type, parameters)).resolves.toMatchObject(prompt);
-    await expect(rc.call('config/update', { name, parameters: drive.parameters, opt: WRITE_OPTIONS })).resolves.toMatchObject(prompt);
+    const token = JSON.stringify({ access_token: randomUUID() });
+    const parameters = { ...drive.parameters, client_id: randomUUID(), client_secret: randomUUID(), token };
+    const sharedDrive = { State: 'teamdrive_ok', Option: { Name: 'config_change_team_drive', Type: 'bool' } };
+    const refreshToken = { State: '*oauth-confirm,teamdrive,oauth,', Option: { Name: 'config_refresh_token', Type: 'bool' } };
+    await expect(createConfig(rc, name, type, parameters)).resolves.toMatchObject(sharedDrive);
+    await expect(rc.call('config/update', { name, parameters: drive.parameters, opt: WRITE_OPTIONS })).resolves.toMatchObject(refreshToken);
+    await expect(rc.call('config/update', { name, parameters: { ...drive.parameters, token }, opt: WRITE_OPTIONS })).resolves.toMatchObject(sharedDrive);
   });
 
   it('config/update stops at an unsupported continuation without changing the saved remote', async () => {
