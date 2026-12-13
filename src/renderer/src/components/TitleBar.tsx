@@ -8,8 +8,8 @@ export function TitleBar(props: { maximized: boolean }) {
   return (
     <header class="titlebar" classList={{ mac: isMac }}>
       <div class="brand">
-        <img src="./icon.png" srcset="./icon@2x.png 2x" alt="" width="18" height="18" />
-        <span>{APP_NAME}</span>
+        <img src="./relay.svg" alt="" width="31" height="31" />
+        <span class="wordmark" role="img" aria-label={APP_NAME} />
       </div>
       <Show when={!isMac}>
         <div class="window-controls">

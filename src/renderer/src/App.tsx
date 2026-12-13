@@ -30,15 +30,13 @@ export function App(props: { onInitialMaximized?: (value: boolean) => void }) {
   const store = createAppStore({ onInitialMaximized: (value) => props.onInitialMaximized?.(value) });
   const saved = readView('page', 'Dashboard', (v): v is Page | 'Mounts' | 'Remotes' => isPage(v) || v === 'Mounts' || v === 'Remotes');
   const [page, setPage] = createSignal<Page>(saved === 'Mounts' || saved === 'Remotes' ? 'Storage' : saved);
-  const darkMedia = matchMedia('(prefers-color-scheme: dark)');
-  const [prefersDark, setPrefersDark] = createSignal(darkMedia.matches);
   let scroller!: HTMLElement;
   let content!: HTMLDivElement;
   let restoreOffset: number | undefined;
   const collapsed = () => store.settings().general.sidebarCollapsed;
   const toggle = () => { if (store.ready()) void store.updateGeneral({ sidebarCollapsed: !collapsed() }); };
 
-  createEffect(() => applyTheme(store.settings().general.theme || SYSTEM_THEME, prefersDark()));
+  createEffect(() => applyTheme(store.settings().general.theme || SYSTEM_THEME, store.prefersDark()));
   const maxScroll = () => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
   const restoreScroll = () => {
     if (restoreOffset === undefined) return;
@@ -59,7 +57,6 @@ export function App(props: { onInitialMaximized?: (value: boolean) => void }) {
   }
 
   onMount(() => {
-    const onTheme = (event: MediaQueryListEvent) => setPrefersDark(event.matches);
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && !event.repeat && event.key.toLowerCase() === 'b') {
         event.preventDefault();
@@ -69,14 +66,12 @@ export function App(props: { onInitialMaximized?: (value: boolean) => void }) {
     const observer = new ResizeObserver(restoreScroll);
     observer.observe(scroller);
     observer.observe(content);
-    darkMedia.addEventListener('change', onTheme);
     window.addEventListener('keydown', onKey);
     const unsubOpenSettings = window.api.onOpenSettings((section) => {
       if (isSettingsSection(section)) openSettings(section);
     });
     onCleanup(() => {
       observer.disconnect();
-      darkMedia.removeEventListener('change', onTheme);
       window.removeEventListener('keydown', onKey);
       unsubOpenSettings();
     });

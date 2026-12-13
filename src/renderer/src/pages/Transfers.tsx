@@ -1,8 +1,9 @@
 import { createMemo, createResource, createSignal, createUniqueId, For, Index, Show, untrack } from 'solid-js';
-import { Activity, Gauge, Plus, RotateCcw } from 'lucide-solid';
+import { Gauge, Plus, RotateCcw } from 'lucide-solid';
 import type { DaemonScope, SyncJob, SyncJobRun } from '@shared/types';
+import { ThroughputGraph } from '../components/ThroughputGraph';
 import { JobDrawer } from '../components/JobDrawer';
-import { Confirm, Empty, Feedback, PageHeader, Progress, SectionHeader, Segmented, sentenceCase } from '../components/ui';
+import { Confirm, Empty, Feedback, OptionsMenu, PageHeader, Progress, SectionHeader, Segmented, sentenceCase } from '../components/ui';
 import { errorMessage, useAction } from '../lib/actions';
 import { formatBytes, formatDuration, formatSpeed, formatTime } from '../lib/format';
 import type { PageProps } from '../store';
@@ -11,7 +12,7 @@ const BYTES_PER_MIB = 1024 ** 2;
 const PRESET_RATES = { off: -1, '5M': 5 * BYTES_PER_MIB, '25M': 25 * BYTES_PER_MIB, '100M': 100 * BYTES_PER_MIB };
 const BANDWIDTH_PRESETS = Object.keys(PRESET_RATES) as (keyof typeof PRESET_RATES)[];
 
-function Throughput(props: PageProps) {
+function Bandwidth(props: PageProps) {
   const stats = () => props.store.snapshot()?.stats;
   const action = useAction();
   const editorId = createUniqueId();
@@ -29,12 +30,7 @@ function Throughput(props: PageProps) {
     return BANDWIDTH_PRESETS.find((key) => key === bandwidth() || (key !== 'off' && `${key}i` === bandwidth()));
   });
   return (
-    <div class="telemetry transfer-telemetry">
-      <div class="telemetry-metrics">
-        <div class="telemetry-unit"><Activity size={19} /><div><strong>{formatSpeed(stats()?.speed ?? null)}</strong><span>Transfer speed</span></div></div>
-        <div class="telemetry-unit"><div><strong>{formatBytes(stats()?.bytes ?? null)}</strong><span>Transferred</span></div></div>
-        <div class="telemetry-unit"><div><strong>{stats()?.errors ?? 'Unavailable'}</strong><span>Errors</span></div></div>
-      </div>
+    <>
       <div class="bandwidth-controls">
         <div class="row"><Gauge size={17} /> <strong>Bandwidth limit</strong>
           <Show when={!preset()}><span class="chip">{bandwidth() || 'Unavailable'}</span></Show>
@@ -55,11 +51,8 @@ function Throughput(props: PageProps) {
           <button type="submit" class="button primary" disabled={!stats() || !rate().trim() || action.pending()}>Apply limit</button>
         </form>
       </div>
-      <button type="button" class="button telemetry-actions" disabled={!stats() || action.pending()} onClick={() => void action.run(window.api.resetStats, 'Transfer stats reset.')}>
-        <RotateCcw size={14} /> Reset stats
-      </button>
       <Feedback action={action} />
-    </div>
+    </>
   );
 }
 
@@ -92,6 +85,11 @@ function JobRow(props: PageProps & { job: SyncJob; onEdit: () => void }) {
       <div class="ledger-heading">
         <div class="row"><strong>{props.job.name}</strong><span class="chip">{sentenceCase(props.job.mode)}</span>
           <Show when={!props.job.enabled}><span class="chip">Disabled</span></Show></div>
+        <OptionsMenu label={`Options for ${props.job.name}`}>{(close) => <>
+          <button type="button" class="button quiet" disabled={!!running() || action.pending()} onClick={() => { close(); props.onEdit(); }}>Edit</button>
+          <Confirm label="Delete job" question="Delete this saved job?" disabled={!!running() || action.pending()}
+            action={() => window.api.deleteJob(props.job.id)} />
+        </>}</OptionsMenu>
         <Show when={latest()} fallback={<span class="secondary">Never run</span>}>{(item) => <RunBadge run={item()} />}</Show>
       </div>
       <div class="job-route">
@@ -123,9 +121,6 @@ function JobRow(props: PageProps & { job: SyncJob; onEdit: () => void }) {
           </Show>
         }>{(item) => <button type="button" class="button" disabled={action.pending() || !scope() || daemon()?.state !== 'running'}
           onClick={() => void action.run(() => untrack(() => window.api.stopJob(scope()!, item().runId)))}>Stop</button>}</Show>
-        <button type="button" class="button quiet" disabled={!!running() || action.pending()} onClick={() => props.onEdit()}>Edit</button>
-        <div class="action-danger"><Confirm label="Delete job" question="Delete this saved job?" disabled={!!running() || action.pending()}
-          action={() => window.api.deleteJob(props.job.id)} /></div>
         <span class="secondary">{props.job.excludes.length} {props.job.excludes.length === 1 ? 'exclude' : 'excludes'}{props.job.dryRunDefault ? ' / Dry run by default' : ''}</span>
       </div>
       <Feedback action={action} />
@@ -177,7 +172,11 @@ function CompletedTransfers(props: PageProps) {
   );
 }
 
+const HISTORY = ['Completed transfers', 'Recent job runs'] as const;
+
 export function Transfers(props: PageProps) {
+  const [history, setHistory] = createSignal<typeof HISTORY[number]>(HISTORY[0]);
+  const reset = useAction();
   const [drawer, setDrawer] = createSignal<SyncJob | 'new'>();
   const stats = () => props.store.snapshot()?.stats;
   const jobs = () => props.store.settings().jobs;
@@ -188,42 +187,51 @@ export function Transfers(props: PageProps) {
 
   return (
     <>
-      <PageHeader title="Transfers" description="Track throughput and run saved copy or sync jobs." />
-      <Throughput store={props.store} navigate={props.navigate} />
-      <section class="panel">
-        <SectionHeader title="Active transfers"><span class="chip numeric">{stats()?.transferring.length ?? 0} active</span></SectionHeader>
-        <Index each={stats()?.transferring} fallback={<Empty>No active transfers.</Empty>}>{(item) => (
-          <article class="ledger-row transfer-row">
-            <div class="ledger-heading"><strong class="path selectable">{item().name}</strong><span class="numeric">{formatSpeed(item().speed)}</span></div>
-            <Progress label={item().name} value={item().bytes} total={item().size} />
-            <div class="ledger-heading secondary numeric"><span>{formatBytes(item().bytes)} of {formatBytes(item().size)}</span><span>ETA {formatDuration(item().eta)}</span></div>
-          </article>
-        )}</Index>
-      </section>
-      <section class="panel">
-        <SectionHeader title="Sync and copy jobs">
-          <button type="button" class="button primary" onClick={() => setDrawer('new')}><Plus size={15} /> New job</button>
-        </SectionHeader>
-        <For each={jobs().map(({ id }) => id)} fallback={<Empty>No saved jobs.</Empty>}>{(id) => (
-          <JobRow store={props.store} navigate={props.navigate} job={jobs().find((job) => job.id === id)!}
-            onEdit={() => setDrawer(jobs().find((job) => job.id === id))} />
-        )}</For>
-      </section>
-      <div class="history-split">
-        <section class="panel">
-          <SectionHeader title="Recent completed transfers" />
-          <Show when={historySession()} keyed fallback={<Empty>Connect to rclone to view completed transfers.</Empty>}>
-            <CompletedTransfers {...props} />
-          </Show>
-        </section>
-        <section class="panel">
-          <SectionHeader title="Recent job runs" />
-          <For each={props.store.snapshot()?.jobRuns} fallback={<Empty>No job runs yet.</Empty>}>{(run) => (
-            <div class="compact-ledger">
-              <div class="ledger-heading"><strong>{jobs().find((job) => job.id === run.jobId)?.name ?? 'Deleted job'}</strong><RunBadge run={run} /></div>
-              <span class="secondary">{formatTime(run.finishedAt ?? run.startedAt)}</span>
-              <Show when={run.error}><span class="danger-text">{run.error}</span></Show>
-            </div>
+      <div class="workspace">
+        <div class="work-column">
+          <PageHeader title="Transfers"><Bandwidth {...props} /></PageHeader>
+          <ThroughputGraph store={props.store} />
+          <section class="panel">
+            <SectionHeader title="Active transfers"><span class="chip numeric">{stats()?.transferring.length ?? 0} active · {stats()?.errors ?? '—'} errors</span></SectionHeader>
+            <Index each={stats()?.transferring} fallback={<Empty>No active transfers.</Empty>}>{(item) => (
+              <article class="ledger-row transfer-row">
+                <div class="ledger-heading"><strong class="path selectable">{item().name}</strong><span class="numeric">{formatSpeed(item().speed)}</span></div>
+                <Progress label={item().name} value={item().bytes} total={item().size} />
+                <div class="ledger-heading secondary numeric"><span>{formatBytes(item().bytes)} of {formatBytes(item().size)}</span><span>ETA {formatDuration(item().eta)}</span></div>
+              </article>
+            )}</Index>
+          </section>
+          <div class="ledger-heading">
+            <Segmented label="Transfer history" options={HISTORY} value={history()} onChange={setHistory} />
+            <button type="button" class="button quiet" disabled={!stats() || reset.pending()} onClick={() => void reset.run(window.api.resetStats, 'Transfer stats reset.')}>
+              <RotateCcw size={14} /> Reset stats
+            </button>
+          </div>
+          <Feedback action={reset} />
+          <section class="panel">
+            <Show when={history() === HISTORY[0]}>
+              <Show when={historySession()} keyed fallback={<Empty>Connect to rclone to view completed transfers.</Empty>}>
+                <CompletedTransfers {...props} />
+              </Show>
+            </Show>
+            <Show when={history() === HISTORY[1]}>
+              <For each={props.store.snapshot()?.jobRuns} fallback={<Empty>No job runs yet.</Empty>}>{(run) => (
+                <div class="compact-ledger">
+                  <div class="ledger-heading"><strong>{jobs().find((job) => job.id === run.jobId)?.name ?? 'Deleted job'}</strong><RunBadge run={run} /></div>
+                  <span class="secondary">{formatTime(run.finishedAt ?? run.startedAt)}</span>
+                  <Show when={run.error}><span class="danger-text">{run.error}</span></Show>
+                </div>
+              )}</For>
+            </Show>
+          </section>
+        </div>
+        <section class="inspector job-list">
+          <SectionHeader title="Sync and copy jobs">
+            <button type="button" class="button primary" onClick={() => setDrawer('new')}><Plus size={15} /> New job</button>
+          </SectionHeader>
+          <For each={jobs().map(({ id }) => id)} fallback={<Empty>No saved jobs.</Empty>}>{(id) => (
+            <JobRow store={props.store} navigate={props.navigate} job={jobs().find((job) => job.id === id)!}
+              onEdit={() => setDrawer(jobs().find((job) => job.id === id))} />
           )}</For>
         </section>
       </div>

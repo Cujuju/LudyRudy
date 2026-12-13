@@ -3,6 +3,8 @@ import { createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import { Activity, Copy, FolderOpen, LockKeyhole, Pencil, Plus, Trash2 } from 'lucide-solid';
 import { dependentsMessage, remoteDependents } from '@shared/remoteDependents';
 import type { MountProfile, RemoteSummary } from '@shared/types';
+import { StorageSummary } from '../components/StorageSummary';
+import { DriveArt } from '../components/DriveArt';
 import { CryptDrawer } from '../components/CryptDrawer';
 import { MountButton, MountRow, Prerequisites } from '../components/MountLedger';
 import { MountDrawer } from '../components/MountDrawer';
@@ -37,30 +39,32 @@ function groupRemotes(remotes: RemoteSummary[]) {
   return { byName, children, roots: remotes.map(({ name }) => name).filter((name) => !parents.has(name)) };
 }
 
-function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible: ReadonlySet<string>; mountedOnly: boolean; open: (drawer: DrawerState) => void }) {
+function remoteRoutes(store: PageProps['store'], name: string) {
+  const snapshot = store.snapshot();
+  const mounts = snapshot?.mounts ?? [];
+  const profiles = store.settings().mounts.filter((profile) => profile.remote === name &&
+    profile.configId && profile.configId === snapshot?.daemon.configId);
+  const routes = new Map<string, { name: string; path: string; remotePath: string; profile?: MountProfile; activeId?: string }>();
+  for (const profile of profiles) {
+    const active = mounts.find((mount) => mount.profileId === profile.id);
+    routes.set('profile:' + profile.id, { name: profile.name, path: active?.mountPoint ?? profile.mountPoint,
+      remotePath: profile.remotePath, profile, activeId: active?.id });
+  }
+  for (const mount of mounts) {
+    if (mount.fs.startsWith(name + ':') && !routes.has('profile:' + mount.profileId)) {
+      routes.set('active:' + mount.id, { name: mount.mountPoint, path: mount.mountPoint,
+        remotePath: mount.fs.slice(name.length + 1), activeId: mount.id });
+    }
+  }
+  return routes;
+}
+
+function RemoteRow(props: PageProps & { name: string; selected?: string; select: (name: string) => void; tree: RemoteTree; visible: ReadonlySet<string>; mountedOnly: boolean; open: (drawer: DrawerState) => void }) {
   const action = useAction();
   const remote = () => props.tree.byName.get(props.name)!;
   const children = () => props.tree.children.get(props.name) ?? [];
   const remotes = () => props.store.snapshot()?.remotes ?? [];
-  const routes = createMemo(() => {
-    const snapshot = props.store.snapshot();
-    const mounts = snapshot?.mounts ?? [];
-    const profiles = props.store.settings().mounts.filter((profile) => profile.remote === props.name &&
-      profile.configId && profile.configId === snapshot?.daemon.configId);
-    const routes = new Map<string, { name: string; path: string; remotePath: string; profile?: MountProfile; activeId?: string }>();
-    for (const profile of profiles) {
-      const active = mounts.find((mount) => mount.profileId === profile.id);
-      routes.set('profile:' + profile.id, { name: profile.name, path: active?.mountPoint ?? profile.mountPoint,
-        remotePath: profile.remotePath, profile, activeId: active?.id });
-    }
-    for (const mount of mounts) {
-      if (mount.fs.startsWith(props.name + ':') && !routes.has('profile:' + mount.profileId)) {
-        routes.set('active:' + mount.id, { name: mount.mountPoint, path: mount.mountPoint,
-          remotePath: mount.fs.slice(props.name.length + 1), activeId: mount.id });
-      }
-    }
-    return routes;
-  });
+  const routes = createMemo(() => remoteRoutes(props.store, props.name));
   const deleteBlocker = createMemo(() => {
     if (remote().source !== 'file') return null;
     const snapshot = props.store.snapshot();
@@ -86,14 +90,16 @@ function RemoteRow(props: PageProps & { name: string; tree: RemoteTree; visible:
     </Show>
   </>;
   return (
-    <article class="remote-well" classList={{ 'vault-well': remote().isCrypt }} aria-label={props.name} data-remote={props.name}>
+    <article class="remote-well" classList={{ 'vault-well': remote().isCrypt, selected: props.name === props.selected }} aria-label={props.name} data-remote={props.name}>
 
         <div class="remote-heading">
-          <div class="row"><ProviderIcon type={remote().type} />
-            <div class="remote-name">
+          <div class="row">
+            <button type="button" class="remote-select row" aria-label={props.name} aria-pressed={props.name === props.selected}
+              onClick={() => props.select(props.name)}><ProviderIcon type={remote().type} />
+            <span class="remote-name">
               <Show when={!remote().isCrypt}><small class="secondary">{providerName(remote().type)}</small></Show>
               <strong>{props.name}</strong>
-            </div>
+            </span></button>
             {testConnection()}
             <Show when={remote().isCrypt}><span class="chip encrypted">Encrypted</span></Show>
             <Show when={remote().source === 'environment'}><span class="chip" title="Defined by environment variables where rclone runs. Change it there.">Environment</span></Show>
@@ -158,29 +164,69 @@ export function Storage(props: PageProps) {
   const otherMounts = () => mounts().filter((m) => !tree().byName.has(m.fs.split(':')[0]!) && !otherProfiles().some((p) => p.id === m.profileId));
   const connected = () => props.store.snapshot()?.daemon.state === 'running';
   const close = () => setDrawer(undefined);
+  const [selected, select] = createSignal<string>();
+  const detail = createMemo(() => {
+    const name = selected();
+    return name && visible().has(name) ? name : tree().roots.find((root) => visible().has(root));
+  });
+  const routes = createMemo(() => remoteRoutes(props.store, detail() ?? ''));
+
   return (
     <>
-      <PageHeader title="Storage">
-        <div class="actions">
-          <Show when={!!mounts().length && props.store.daemonScope()} keyed>{(scope) =>
-            <Confirm label="Unmount all" question="Unmount every active drive?" action={() => window.api.unmountAll(scope)} />}</Show>
-          <select class="button" aria-label="Filter storage" onChange={(e) => setMountedOnly(e.currentTarget.value === 'mounted')}>
-            <option value="all">All storage</option><option value="mounted">Mounted</option>
-          </select>
-          <button class="button primary" type="button" disabled={!connected()} onClick={() => setDrawer({ kind: 'add' })}><Plus size={16} /> Add remote</button>
+      <div class="workspace">
+        <div class="work-column">
+          <PageHeader title="Storage">
+            <div class="actions">
+              <Show when={!!mounts().length && props.store.daemonScope()} keyed>{(scope) =>
+                <Confirm label="Unmount all" question="Unmount every active drive?" action={() => window.api.unmountAll(scope)} />}</Show>
+              <select class="button" aria-label="Filter storage" onChange={(e) => setMountedOnly(e.currentTarget.value === 'mounted')}>
+                <option value="all">All storage</option><option value="mounted">Mounted</option>
+              </select>
+              <button class="button primary" type="button" disabled={!connected()} onClick={() => setDrawer({ kind: 'add' })}><Plus size={16} /> Add remote</button>
+            </div>
+          </PageHeader>
+          <div class="ledger-heading secondary"><strong>Remotes · {visible().size}</strong><span>{mounts().filter((m) => m.status === 'mounted').length} mounted</span></div>
+          <For each={tree().roots.filter((name) => visible().has(name))} fallback={<Show when={!otherProfiles().length && !otherMounts().length}><Empty>{mountedOnly() ? 'No mounted drives.' : connected() ? 'No cloud remotes.' : 'Connect to rclone to see configured remotes.'}</Empty></Show>}>
+            {(name) => <RemoteRow {...props} name={name} selected={detail()} select={select} tree={tree()} visible={visible()} mountedOnly={mountedOnly()} open={setDrawer} />}
+          </For>
+          <Show when={otherProfiles().length || otherMounts().length}><section class="remote-well other-mounts" aria-labelledby="other-mounts-heading">
+            <header class="remote-name"><h2 id="other-mounts-heading">Other mounts</h2>
+              <small class="secondary">Not linked to a remote in this rclone configuration.</small></header>
+            <For each={otherProfiles().map((p) => p.id)}>{(id) =>
+              <MountRow {...props} detailed profile={otherProfiles().find((p) => p.id === id)} edit={(profile) => setDrawer({ kind: 'mount', remote: profile.remote, profile })} />}</For>
+            <For each={otherMounts()}>{(mount) => <MountRow {...props} external={mount} />}</For>
+          </section></Show>
+          <Prerequisites {...props} mountingOnly />
         </div>
-      </PageHeader>
-      <Prerequisites {...props} mountingOnly />
-      <For each={tree().roots.filter((name) => visible().has(name))} fallback={<Show when={!otherProfiles().length && !otherMounts().length}><Empty>{mountedOnly() ? 'No mounted drives.' : connected() ? 'No cloud remotes.' : 'Connect to rclone to see configured remotes.'}</Empty></Show>}>
-        {(name) => <RemoteRow {...props} name={name} tree={tree()} visible={visible()} mountedOnly={mountedOnly()} open={setDrawer} />}
-      </For>
-      <Show when={otherProfiles().length || otherMounts().length}><section class="remote-well other-mounts" aria-labelledby="other-mounts-heading">
-        <header class="remote-name"><h2 id="other-mounts-heading">Other mounts</h2>
-          <small class="secondary">Not linked to a remote in this rclone configuration.</small></header>
-        <For each={otherProfiles().map((p) => p.id)}>{(id) =>
-          <MountRow {...props} detailed profile={otherProfiles().find((p) => p.id === id)} edit={(profile) => setDrawer({ kind: 'mount', remote: profile.remote, profile })} />}</For>
-        <For each={otherMounts()}>{(mount) => <MountRow {...props} external={mount} />}</For>
-      </section></Show>
+        <Show when={detail()} keyed>{(name) => (
+          <aside class="inspector storage-details">
+            <h2>Storage details</h2>
+            <StorageSummary remote={tree().byName.get(name)!} remotes={remotes()} />
+            <button class="button primary" onClick={() => { props.store.setBrowserTarget({ remote: name, path: '' }); props.navigate('Browser'); }}>
+              <FolderOpen size={15} /> Browse {name}
+            </button>
+            <For each={tree().children.get(name)?.filter((child) => visible().has(child))}>{(child) => (
+              <button class="button" onClick={() => select(child)}><LockKeyhole size={15} />{child}</button>
+            )}</For>
+            <For each={[...routes().keys()].filter((id) => !mountedOnly() || routes().get(id)?.activeId)}>{(id) => (
+              <Show when={routes().get(id)}>{(route) => (
+                <section class="work-column">
+                  <div class="row"><DriveArt mounted={!!route().activeId} encrypted={tree().byName.get(name)?.isCrypt} />
+                    <div><strong>{route().name}</strong><p class="secondary path selectable">{route().path}</p></div>
+                  </div>
+                  <dl class="properties">
+                    <div><dt>Remote path</dt><dd class="path">{name}:{route().remotePath}</dd></div>
+                    <Show when={route().profile}>{(profile) => <>
+                      <div><dt>VFS cache</dt><dd>{profile().vfsCacheMode}</dd></div>
+                      <div><dt>Auto-mount</dt><dd>{profile().autoMount ? 'On' : 'Off'}</dd></div>
+                    </>}</Show>
+                  </dl>
+                </section>
+              )}</Show>
+            )}</For>
+          </aside>
+        )}</Show>
+      </div>
       <Show when={drawer()} keyed>{(current) => {
         switch (current.kind) {
           case 'add': return <RemoteDrawer store={props.store} close={close} />;

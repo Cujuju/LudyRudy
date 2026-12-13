@@ -24,6 +24,7 @@ export function FileTable(props: {
   ref: (focusRow: (index: number) => void) => void;
   savedScroll: (key: string) => number;
   onSaveScroll: (top: number) => void;
+  selected?: IndexedEntry; inspect: (row: IndexedEntry) => void;
   renderCells: (row: IndexedEntry, tabIndex: () => number) => JSX.Element;
 }) {
   const [scrollTop, setScrollTop] = createSignal(0);
@@ -232,9 +233,10 @@ export function FileTable(props: {
               <td colSpan={props.columns.length + 2} style={{ height: `${visible().offsets.get(row)}px` }} />
             </tr>
           ) : (
-            <tr data-entry={row.entry.path} aria-rowindex={visible().offsets.get(row)}
+            <tr data-entry={row.entry.path} classList={{ selected: props.selected === row }} aria-rowindex={visible().offsets.get(row)}
+              onClick={(event) => { if (!(event.target as Element).closest('button')) props.inspect(row); }}
               onKeyDown={(event) => tabRowBoundary(event, visible().offsets.get(row)!)}
-              onFocusIn={() => setFocused(row.entry)} onFocusOut={(event) => {
+              onFocusIn={() => { setFocused(row.entry); props.inspect(row); }} onFocusOut={(event) => {
                 if (updatingRows || props.dialogEntry === row.entry) return;
                 if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
                   setFocused((entry) => entry === row.entry ? undefined : entry);

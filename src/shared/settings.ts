@@ -21,7 +21,7 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  general: { theme: SYSTEM_THEME, closeToTray: false, minimizeToTray: false, sidebarCollapsed: false, launchAtLogin: false, startMinimized: false },
+  general: { theme: SYSTEM_THEME, closeToTray: false, minimizeToTray: false, sidebarCollapsed: true, launchAtLogin: false, startMinimized: false },
   daemon: { binaryPath: '', configPath: '', endpoint: '', autoStart: true, defaultVfsCacheMode: 'off', defaultCacheDir: '', bwLimit: 'off' },
   notifications: { ...DEFAULT_NOTICE_CONFIG, daemonErrors: true },
   updates: { autoCheck: true, autoInstall: 'off', installMinute: DEFAULT_UPDATE_INSTALL_MINUTE, channel: 'stable' },
@@ -70,7 +70,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
     general: {
       theme: THEME_CHOICES.find((theme) => theme === general.theme) ?? DEFAULT_SETTINGS.general.theme,
       closeToTray: bool(general.closeToTray), minimizeToTray: bool(general.minimizeToTray),
-      sidebarCollapsed: bool(general.sidebarCollapsed),
+      sidebarCollapsed: bool(general.sidebarCollapsed, DEFAULT_SETTINGS.general.sidebarCollapsed),
       launchAtLogin: bool(general.launchAtLogin), startMinimized: bool(general.startMinimized),
     },
     daemon: {

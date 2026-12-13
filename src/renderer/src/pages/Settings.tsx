@@ -2,9 +2,11 @@ import { For, Match, Show, Switch } from 'solid-js';
 import { NOTICE_DELIVERIES, NOTICE_POSITIONS, NOTICE_STYLES } from '@cujuju/electron-notices';
 import type { AppSettings } from '@shared/settings';
 import { DaemonSettings } from '../components/DaemonSettings';
-import { ThemePicker } from '../components/ThemePicker';
+import { Bell, CloudDownload, Info, Palette, Settings2, ShieldCheck } from 'lucide-solid';
+import { Dynamic } from 'solid-js/web';
+import { PreferencesHero, ThemePicker } from '../components/ThemePicker';
 import { UpdateSettings } from '../components/UpdateSettings';
-import { Feedback, PageHeader, SectionHeader, Select, sentenceCase, Toggle } from '../components/ui';
+import { Feedback, SectionHeader, Select, sentenceCase, Toggle } from '../components/ui';
 import { useAction } from '../lib/actions';
 import { trayName } from '../lib/platform';
 import { SETTINGS_SECTIONS, type PageProps } from '../store';
@@ -32,16 +34,6 @@ function General(props: PageProps) {
           </Show>
         )}</For>
       </div>
-    </section>
-  );
-}
-
-function Appearance(props: PageProps) {
-  const general = () => props.store.settings().general;
-  return (
-    <section class="panel">
-      <SectionHeader title="Appearance" />
-      <div class="settings-body"><ThemePicker value={general().theme} onChange={(theme) => void props.store.updateGeneral({ theme })} /></div>
     </section>
   );
 }
@@ -78,34 +70,60 @@ function Notifications(props: PageProps) {
   );
 }
 
+const SECTIONS = {
+  General: { icon: Settings2, group: 'Preferences', caption: 'Startup and window controls' },
+  Appearance: { icon: Palette, group: '', caption: '' },
+  'Daemon & Security': { icon: ShieldCheck, group: 'System', caption: 'rclone and configuration encryption' },
+  Notifications: { icon: Bell, group: '', caption: 'Desktop alerts and delivery' },
+  Updates: { icon: CloudDownload, group: 'Application', caption: 'Release channel and installation' },
+  About: { icon: Info, group: '', caption: 'LudyRudy' },
+};
+
 export function Settings(props: PageProps) {
   const section = () => props.store.settingsSection();
   return (
     <div class="settings-stack">
-      <PageHeader title="Settings" description="Set app preferences, daemon defaults, notifications, and updates." />
       <nav class="settings-nav" aria-label="Settings sections">
-        <For each={SETTINGS_SECTIONS}>{(item) => <button type="button" aria-current={section() === item ? 'page' : undefined}
-          onClick={() => props.store.setSettingsSection(item)}>{item}</button>}</For>
+        <h1>Settings</h1>
+        <For each={SETTINGS_SECTIONS}>{(item) => (
+          <>
+            <Show when={SECTIONS[item].group}><span class="sidebar-group">{SECTIONS[item].group}</span></Show>
+            <button type="button" class="nav-btn" aria-current={section() === item ? 'page' : undefined}
+              onClick={() => props.store.setSettingsSection(item)}><Dynamic component={SECTIONS[item].icon} size={16} />{item}</button>
+          </>
+        )}</For>
+        <div class="settings-version row"><img src="./relay.svg" alt="" width="32" />
+          <div>LudyRudy<p class="secondary">Version {props.store.build()?.version}</p></div>
+        </div>
       </nav>
-      <Switch>
-        <Match when={section() === 'General'}><General store={props.store} navigate={props.navigate} /></Match>
-        <Match when={section() === 'Appearance'}><Appearance store={props.store} navigate={props.navigate} /></Match>
-        <Match when={section() === 'Daemon & Security'}><DaemonSettings store={props.store} /></Match>
-        <Match when={section() === 'Notifications'}><Notifications store={props.store} navigate={props.navigate} /></Match>
-        <Match when={section() === 'Updates'}><UpdateSettings store={props.store} /></Match>
-        <Match when={section() === 'About'}>
-          <section class="panel">
-            <SectionHeader title="About LudyRudy" />
-            <dl class="properties settings-body">
-              <div><dt>Version</dt><dd class="path">{props.store.build()?.version}</dd></div>
-              <div><dt>Build</dt><dd class="path">{props.store.build()?.build}{props.store.build()?.modified ? ' (modified)' : ''}</dd></div>
-              <div><dt>rclone</dt><dd class="path">{props.store.snapshot()?.daemon.version ?? props.store.snapshot()?.prereqs.rcloneVersion ?? 'Unavailable'}</dd></div>
-              <div><dt>Platform</dt><dd class="path">{window.api.platform} / {window.api.arch}</dd></div>
-              <div><dt>License</dt><dd>MIT</dd></div>
-            </dl>
-          </section>
-        </Match>
-      </Switch>
+      <div class="settings-content">
+        <h2>{section()}</h2>
+        <Show when={section() !== 'Appearance'}>
+          <PreferencesHero>
+            <Dynamic component={SECTIONS[section()].icon} size={32} />
+            <strong>{SECTIONS[section()].caption}</strong>
+          </PreferencesHero>
+        </Show>
+        <Switch>
+          <Match when={section() === 'General'}><General store={props.store} navigate={props.navigate} /></Match>
+          <Match when={section() === 'Appearance'}><ThemePicker store={props.store} /></Match>
+          <Match when={section() === 'Daemon & Security'}><DaemonSettings store={props.store} /></Match>
+          <Match when={section() === 'Notifications'}><Notifications store={props.store} navigate={props.navigate} /></Match>
+          <Match when={section() === 'Updates'}><UpdateSettings store={props.store} /></Match>
+          <Match when={section() === 'About'}>
+            <section class="panel">
+              <SectionHeader title="About LudyRudy" />
+              <dl class="properties settings-body">
+                <div><dt>Version</dt><dd class="path">{props.store.build()?.version}</dd></div>
+                <div><dt>Build</dt><dd class="path">{props.store.build()?.build}{props.store.build()?.modified ? ' (modified)' : ''}</dd></div>
+                <div><dt>rclone</dt><dd class="path">{props.store.snapshot()?.daemon.version ?? props.store.snapshot()?.prereqs.rcloneVersion ?? 'Unavailable'}</dd></div>
+                <div><dt>Platform</dt><dd class="path">{window.api.platform} / {window.api.arch}</dd></div>
+                <div><dt>License</dt><dd>MIT</dd></div>
+              </dl>
+            </section>
+          </Match>
+        </Switch>
+      </div>
     </div>
   );
 }

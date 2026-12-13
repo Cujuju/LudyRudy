@@ -1,6 +1,7 @@
-import { batch, createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js';
+import { BrowserDetails, FileGrid, FolderShelf, GRID_PAGE_SIZE } from './BrowserDetails';
 import { BrowserEntryCells, ColumnPicker } from './BrowserTableControls';
-import { ChevronRight, FolderPlus, RefreshCw, Upload } from 'lucide-solid';
+import { ChevronRight, FolderPlus, Grid2X2, List, RefreshCw, Upload } from 'lucide-solid';
 import type { DirectoryRef, EntryRef, RemoteEntry } from '@shared/types';
 import { parentRemotePath } from '@shared/remotePath';
 import { DriveClientTip } from '../components/DriveClientTip';
@@ -14,7 +15,7 @@ import {
 } from '../lib/browserCache';
 import {
   BROWSER_COLUMNS, DEFAULT_BROWSER_COLUMNS, indexEntries, isBrowserColumnList, nextSort, sortIndexedEntries,
-  type BrowserColumnKey, type SortKey, type SortState,
+  type BrowserColumnKey, type IndexedEntry, type SortKey, type SortState,
 } from '../lib/fileTypes';
 import { readView, writeView } from '../lib/persisted';
 import type { PageProps } from '../store';
@@ -109,6 +110,35 @@ function BrowserSession(props: PageProps) {
     return query ? indexed().filter(({ searchName }) => searchName.includes(query)) : indexed();
   });
   const filtered = createMemo(() => sortIndexedEntries(matches(), sort()));
+  const [grid, setGrid] = createSignal(false);
+  const [inspected, inspect] = createSignal<IndexedEntry>();
+  const [gridPage, setGridPage] = createSignal(0);
+  const defaultRow = createMemo(() => filtered().find((row) => !row.entry.isDir) ?? filtered()[0]);
+  const selected = () => inspected() ?? (grid() ? filtered()[gridPage() * GRID_PAGE_SIZE] : defaultRow());
+  createEffect(on([key, filter, filtered], ([directory, query, entries], previous) => {
+    const sameView = previous && directory === previous[0] && query === previous[1];
+    const before = sameView && inspected()?.entry;
+    const index = before ? entries.findIndex(({ entry }) => entry.isDir === before.isDir &&
+      (before.id ? entry.id === before.id : !entry.id && entry.path === before.path)) : -1;
+    inspect(entries[index]);
+    const last = Math.max(0, Math.ceil(entries.length / GRID_PAGE_SIZE) - 1);
+    setGridPage(index >= 0 ? Math.floor(index / GRID_PAGE_SIZE) : sameView ? Math.min(gridPage(), last) : 0);
+  }));
+
+  let details: HTMLElement | undefined;
+  const focusDetails = (row: IndexedEntry) => {
+    inspect(row);
+    details?.focus();
+  };
+  const open = (row: IndexedEntry) => go(selection(), row.entry.path, row.entry.id);
+  const actions = (row: IndexedEntry) => ({
+    get nativeTransfers() { return nativeTransfers(); },
+    get pending() { return action.pending(); },
+    writable: !!scope,
+    download: () => void action.run(() => untrack(() => window.api.downloadFile(scope!, entryRef(row.entry), row.entry.name))),
+    rename: () => rename(row.entry),
+    remove: () => setDeleting(row.entry),
+  });
   const activeColumns = createMemo(() => BROWSER_COLUMNS.filter((col) => columns().includes(col.key)));
   const toggleSort = (key: SortKey) => setSort((prev) => nextSort(prev, key));
   const toggleColumn = (key: BrowserColumnKey) => {
@@ -140,6 +170,13 @@ function BrowserSession(props: PageProps) {
     window.clearTimeout(scrollTimer);
     scrollTimer = window.setTimeout(flushScroll, SCROLL_PERSIST_DEBOUNCE_MS);
   };
+
+  createEffect(on([key, items], ([viewKey, entries]) => {
+    if (entries && (savedView?.remote !== selection() || savedView.path !== path())) {
+      persistScroll(cache.restoreScroll(viewKey));
+      flushScroll();
+    }
+  }));
 
   function cancelPrefetch(): void {
     window.clearTimeout(prefetchTimer);
@@ -244,80 +281,98 @@ function BrowserSession(props: PageProps) {
     }
     if (disposed || !sameSession()) return;
     setDeleting(undefined);
-    if (key() === directory.key) focusFileRow?.(Math.min(index, filtered().length - 1));
+    if (!grid() && key() === directory.key) focusFileRow?.(Math.min(index, filtered().length - 1));
   }
 
   return (
     <>
-      <PageHeader title="Browser" description="Work with files and folders on a configured remote." />
-      <Show when={connected() && selection()} fallback={<Empty>Connect to rclone and add a remote to browse files.</Empty>}>
-        <section class="panel file-panel">
-          <div class="file-toolbar">
-            <label class="row">Remote
-              <Select label="Remote" value={selection()} options={remotes().map((item) => ({
-                value: item.name,
-                label: item.isCrypt ? `${item.name} (encrypted)` : item.name,
-                icon: () => <ProviderIcon type={item.type} size="sm" />,
-              }))}
-                onChange={(value) => go(value, '')} />
-            </label>
-            <div class="actions">
-              <SearchField label="Filter filenames" value={filter()} onInput={setFilter} />
-              <button type="button" class="button" disabled={!scope} onClick={newFolder}><FolderPlus size={15} /> New folder</button>
-              <button type="button" class="button" disabled={!scope || !nativeTransfers() || action.pending()}
-                title={nativeTransfers() ? undefined : 'File uploads require the managed daemon.'} onClick={() => void action.run(async () => {
-                  const dir = untrack(directory);
-                  const { remote: name, path } = dir;
-                  const { uploaded, skipped, failure } = await window.api.uploadFiles(scope!, dir);
-                  if (sameSession() && (uploaded.length || failure)) {
-                    cache.invalidateDirectory(name, path);
-                    cache.invalidateQuota(name);
-                    await refresh(true);
-                  }
-                  if (failure) throw new Error([
-                    `Stopped at ${failure.file}. ${failure.message}`,
-                    uploaded.length && `Uploaded ${uploaded.join(', ')}.`,
-                    skipped?.length && `Skipped ${skipped.join(', ')}.`,
-                  ].filter(Boolean).join(' '));
-                })}><Upload size={15} /> Upload files</button>
-              <button type="button" class="button" disabled={listingLoading() || action.pending()} onClick={() => void action.run(() => refresh(true))}><RefreshCw size={15} /> Refresh</button>
-            </div>
-          </div>
-          <DriveClientTip show={sharedClient()} />
-          <nav class="breadcrumbs path" aria-label="Remote folder path">
-            <button type="button" class="text-button" aria-current={!path() ? 'location' : undefined} onClick={() => go(selection(), '')}>{selection()}:</button>
-            <For each={parts()}>{(part, index) => (
-              <div class="row"><ChevronRight size={13} />
-                <button type="button" class="text-button" aria-current={index() === parts().length - 1 ? 'location' : undefined}
-                  onClick={() => go(selection(), parts().slice(0, index() + 1).join('/'))}>{part}</button>
+      <div class="workspace browser-workspace">
+        <section class="file-panel">
+          <PageHeader title="Browser">
+            <Show when={connected() && selection()}>
+              <div class="actions">
+                <button type="button" class="button" disabled={!scope} onClick={newFolder}><FolderPlus size={15} /> New folder</button>
+                <button type="button" class="button primary" disabled={!scope || !nativeTransfers() || action.pending()}
+                  title={nativeTransfers() ? undefined : 'File uploads require the managed daemon.'} onClick={() => void action.run(async () => {
+                    const dir = untrack(directory);
+                    const { remote: name, path } = dir;
+                    const { uploaded, skipped, failure } = await window.api.uploadFiles(scope!, dir);
+                    if (sameSession() && (uploaded.length || failure)) {
+                      cache.invalidateDirectory(name, path);
+                      cache.invalidateQuota(name);
+                      await refresh(true);
+                    }
+                    if (failure) throw new Error([
+                      `Stopped at ${failure.file}. ${failure.message}`,
+                      uploaded.length && `Uploaded ${uploaded.join(', ')}.`,
+                      skipped?.length && `Skipped ${skipped.join(', ')}.`,
+                    ].filter(Boolean).join(' '));
+                  })}><Upload size={15} /> Upload files</button>
+                <button type="button" class="button quiet" title="Refresh" aria-label="Refresh" disabled={listingLoading() || action.pending()} onClick={() => void action.run(() => refresh(true))}><RefreshCw size={15} /></button>
               </div>
-            )}</For>
-            <ColumnPicker visible={columns()} onToggle={toggleColumn} onReset={resetColumns} />
-          </nav>
-          <FileTable entries={filtered()} columns={activeColumns()} sort={sort()} onSort={toggleSort}
-            directory={key()} query={filter()} ready={items() !== undefined} cache={cache}
-            dialogEntry={edit()?.entry ?? deleting()} savedScroll={savedScroll} onSaveScroll={persistScroll}
-            ref={(focus) => { focusFileRow = focus; }}
-            renderCells={(row, tabIndex) => <BrowserEntryCells row={row} columns={activeColumns()} tabIndex={tabIndex}
-              nativeTransfers={nativeTransfers()} pending={action.pending()} writable={!!scope} open={() => go(selection(), row.entry.path, row.entry.id)}
-              prefetch={() => schedulePrefetch(row.entry)} cancelPrefetch={cancelPrefetch}
-              download={() => void action.run(() => untrack(() => window.api.downloadFile(scope!, entryRef(row.entry), row.entry.name)))}
-              rename={() => rename(row.entry)} remove={() => setDeleting(row.entry)} />} />
-          <Show when={listingLoading() && !items()?.length}><p class="empty" role="status">Loading files…</p></Show>
-          <Show when={current()?.error}>{(error) => <p class="banner error" role="alert">{error()}</p>}</Show>
-          <Show when={current() && !current()?.error && !listingLoading() && !filtered().length}><Empty>{filter() ? 'No matching files.' : 'This folder is empty.'}</Empty></Show>
-          <Feedback action={action} />
-          <footer class="file-footer">
-            <span>{filtered().length} {filtered().length === 1 ? 'item' : 'items'}</span>
-            <span>{remote()?.isCrypt ? 'Encrypted' : 'Direct remote'}</span>
-            <Show when={currentQuota()?.value} fallback={<span class="secondary" title={currentQuota()?.error}>
-              {!currentQuota() || currentQuota()?.loading ? 'Loading quota…' : 'Storage quota unavailable'}
-            </span>}>
-              {(value) => <Quota value={value()} />}
             </Show>
-          </footer>
+          </PageHeader>
+          <Show when={connected() && selection()} fallback={<Empty>Connect to rclone and add a remote to browse files.</Empty>}>
+            <div class="file-toolbar">
+              <label class="row">Remote
+                <Select label="Remote" value={selection()} options={remotes().map((item) => ({
+                  value: item.name,
+                  label: item.isCrypt ? `${item.name} (encrypted)` : item.name,
+                  icon: () => <ProviderIcon type={item.type} size="sm" />,
+                }))}
+                  onChange={(value) => go(value, '')} />
+              </label>
+              <div class="actions">
+                <SearchField label="Filter filenames" value={filter()} onInput={setFilter} />
+                <div class="segmented" role="group" aria-label="File view">
+                  <button aria-label="List view" title="List view" aria-pressed={!grid()} onClick={() => setGrid(false)}><List size={16} /></button>
+                  <button aria-label="Grid view" title="Grid view" aria-pressed={grid()} onClick={() => { if (!grid()) { inspect(undefined); setGridPage(0); setGrid(true); } }}><Grid2X2 size={16} /></button>
+                </div>
+              </div>
+            </div>
+            <DriveClientTip show={sharedClient()} />
+            <nav class="breadcrumbs path" aria-label="Remote folder path">
+              <button type="button" class="text-button" aria-current={!path() ? 'location' : undefined} onClick={() => go(selection(), '')}>{selection()}:</button>
+              <For each={parts()}>{(part, index) => (
+                <div class="row"><ChevronRight size={13} />
+                  <button type="button" class="text-button" aria-current={index() === parts().length - 1 ? 'location' : undefined}
+                    onClick={() => go(selection(), parts().slice(0, index() + 1).join('/'))}>{part}</button>
+                </div>
+              )}</For>
+              <Show when={!grid()}><ColumnPicker visible={columns()} onToggle={toggleColumn} onReset={resetColumns} /></Show>
+            </nav>
+            <Show when={!grid()} fallback={
+              <FileGrid entries={filtered()} selected={selected()} select={inspect} open={open}
+                page={gridPage()} changePage={(page) => { inspect(undefined); setGridPage(page); }} />
+            }>
+              <FolderShelf entries={filtered()} open={open} />
+              <FileTable selected={selected()} inspect={inspect} entries={filtered()} columns={activeColumns()} sort={sort()} onSort={toggleSort}
+                directory={key()} query={filter()} ready={items() !== undefined} cache={cache}
+                dialogEntry={edit()?.entry ?? deleting()} savedScroll={savedScroll} onSaveScroll={persistScroll}
+                ref={(focus) => { focusFileRow = focus; }}
+                renderCells={(row, tabIndex) => <BrowserEntryCells row={row} columns={activeColumns()} tabIndex={tabIndex}
+                  actions={actions(row)} focusDetails={() => focusDetails(row)} open={() => open(row)}
+                  prefetch={() => schedulePrefetch(row.entry)} cancelPrefetch={cancelPrefetch} />} />
+            </Show>
+            <Show when={listingLoading() && !items()?.length}><p class="empty" role="status">Loading files…</p></Show>
+            <Show when={current()?.error}>{(error) => <p class="banner error" role="alert">{error()}</p>}</Show>
+            <Show when={current() && !current()?.error && !listingLoading() && !filtered().length}><Empty>{filter() ? 'No matching files.' : 'This folder is empty.'}</Empty></Show>
+            <Feedback action={action} />
+            <footer class="file-footer">
+              <span>{filtered().length} {filtered().length === 1 ? 'item' : 'items'}</span>
+              <span>{remote()?.isCrypt ? 'Encrypted' : 'Direct remote'}</span>
+              <Show when={currentQuota()?.value} fallback={<span class="secondary" title={currentQuota()?.error}>
+                {!currentQuota() || currentQuota()?.loading ? 'Loading quota…' : 'Storage quota unavailable'}
+              </span>}>
+                {(value) => <Quota value={value()} />}
+              </Show>
+            </footer>
+          </Show>
         </section>
-      </Show>
+        <Show when={selected()}>{(row) => (
+          <BrowserDetails ref={(element) => { details = element; }} row={row()} remote={selection()} actions={actions(row())} open={() => open(row())} />
+        )}</Show>
+      </div>
       <Show when={edit()} keyed>{(item) => <PathDialog edit={item} platform={props.store.snapshot()?.daemon.hostPlatform ?? null}
         close={() => setEdit(undefined)} />}</Show>
       <Show when={deleting()} keyed>{(entry) => <DeleteDialog entry={entry} remove={() => remove(entry)}

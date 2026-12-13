@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS, type AppSettings } from '@shared/settings';
 import { errorMessage } from './lib/actions';
 import { browseDirectory } from './lib/browse';
 import { BROWSER_VIEW_KEY, browserLocation, createBrowserCache, isBrowserView, type BrowserView } from './lib/browserCache';
+import { recordSpeed, type SpeedSample } from './lib/speedHistory';
 import { readView } from './lib/persisted';
 
 export const SETTINGS_SECTIONS = ['General', 'Appearance', 'Daemon & Security', 'Notifications', 'Updates', 'About'] as const;
@@ -30,9 +31,15 @@ export interface AppStoreOptions { onInitialMaximized?: (maximized: boolean) => 
 
 export function createAppStore(options?: AppStoreOptions) {
   const api = window.api;
+  const darkMedia = matchMedia('(prefers-color-scheme: dark)');
+  const [prefersDark, setPrefersDark] = createSignal(darkMedia.matches);
+  const onTheme = (event: MediaQueryListEvent) => setPrefersDark(event.matches);
+  darkMedia.addEventListener('change', onTheme);
+  onCleanup(() => darkMedia.removeEventListener('change', onTheme));
   const [settings, setSettings] = createSignal(DEFAULT_SETTINGS);
   const [settingsSection, setSettingsSection] = createSignal<SettingsSection>('General');
   const [build, setBuild] = createSignal<BuildInfo>();
+  const [speeds, setSpeeds] = createSignal<SpeedSample[]>([]);
   const [snapshot, setSnapshot] = createSignal<AppSnapshot>();
   const daemonScope = createMemo(() => getDaemonScope(snapshot()?.daemon), null, {
     equals: (previous, next) => previous?.sessionId === next?.sessionId && previous?.configId === next?.configId,
@@ -66,6 +73,10 @@ export function createAppStore(options?: AppStoreOptions) {
         if (location) browserCache.prefetchDirectory(location, (signal) => browseDirectory(location, signal));
       }
     }
+    const previous = untrack(snapshot);
+    const reset = value.daemon.sessionId !== previous?.daemon.sessionId || (value.stats?.bytes ?? 0) < (previous?.stats?.bytes ?? 0);
+    setSpeeds((history) => value.daemon.state === 'running' && value.stats && !value.stale.stats
+      ? recordSpeed(reset ? [] : history, Date.now(), value.stats.speed) : []);
     setSnapshot(value);
   };
 
@@ -148,7 +159,7 @@ export function createAppStore(options?: AppStoreOptions) {
     }
   }
 
-  return { settings, browserSession, daemonScope, settingsSection, setSettingsSection, build, snapshot, logs, auth, browserTarget, setBrowserTarget,
+  return { settings, prefersDark, browserSession, daemonScope, settingsSection, setSettingsSection, build, snapshot, speeds, logs, auth, browserTarget, setBrowserTarget,
     browserCache, launchAtLoginSupported, ready, settingsProblem, initError, initializing, retryInitialize, error, refreshing, updateGeneral, updateUpdates, refresh };
 }
 

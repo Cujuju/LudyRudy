@@ -33,12 +33,14 @@ export async function verifyDashboard({ page, abort, click, contains, escape }: 
     `document.querySelector('.sidebar-toggle').getAttribute('aria-expanded') === "${value}"`,
   )) || null, abort);
   await page.eval("document.querySelector('.sidebar-toggle').click()");
-  await sidebarExpanded(false);
-  await page.eval(`document.querySelector('.nav-btn[aria-label="Dashboard"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
   await sidebarExpanded(true);
+  await page.eval(`document.querySelector('.nav-btn[aria-label="Dashboard"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  await sidebarExpanded(false);
   await page.eval("document.querySelector('.build-card').click()");
   await contains('Check automatically');
   await openPage(page, 'Dashboard', abort);
+  await click('Archive Bucket', '.drive-map');
+  await contains('Archive Bucket', '.drive-bay .inspector');
   await click('New mount');
   await contains('VFS cache mode', 'dialog[open]');
   const selectPlaceholderVisible = await page.eval<boolean>(`(() => {
@@ -62,6 +64,8 @@ export async function verifyDashboard({ page, abort, click, contains, escape }: 
 
 export async function verifyMounts({ page, abort, click, contains, input, key }: SmokeDriver) {
   await openPage(page, 'Storage', abort);
+  await click('gdrive-vault', '.remote-well');
+  await contains('Personal Vault', '.storage-details');
   const unbound = `[data-mount="${DEMO_UNBOUND_MOUNT}"]`;
   await contains('Not bound to a configuration', unbound);
   await page.eval(`[...document.querySelectorAll('${unbound} button')]
@@ -419,6 +423,13 @@ export async function verifyTransfers({ page, abort, click, contains, input, esc
   `)) || null, abort);
   await click('25M');
   await until('bandwidth cap', async () => (await page.eval<boolean>(`document.querySelector('.bandwidth-controls button[aria-pressed=true]')?.textContent === '25M'`)) || null, abort);
+  await click('Options for Photos to Encrypted Vault');
+  await contains('Delete job', '.options-menu');
+  await escape();
+  await click('Recent job runs');
+  await contains('No job runs yet.');
+  await click('Completed transfers');
+  await contains('replacement-history.zip');
   await click('Run dry run');
   await contains('Finished (dry run)');
   await click('New job');
@@ -434,7 +445,11 @@ export async function verifyTransfers({ page, abort, click, contains, input, esc
 
 export async function verifyLogs({ page, abort, click, contains }: SmokeDriver) {
   await openPage(page, 'Logs', abort);
+  await page.eval(`document.querySelector('.log-marker').focus(); window.api.stopDaemon().then(() => window.api.startDaemon())`);
+  if (!await page.eval("document.activeElement.matches('.log-marker')")) throw new Error('Live event lost marker focus.');
   await click('Pause');
+  await click('Jump to info event', '.log-timeline');
+  await contains('Info', '.log-line.selected');
   await contains('Resume');
   await click('Clear view');
   await contains('No log entries in this view.');
@@ -448,7 +463,11 @@ export async function verifySettings({ page, abort, click, contains }: SmokeDriv
     throw new Error('Launch at login is unavailable in the demo profile.');
   }
   await click('Appearance');
-  await contains('System', '.theme-grid');
+  await contains('Follow system appearance', '.theme-grid');
+  await click('Light', '.theme-grid');
+  await contains('Light theme', '.theme-grid');
+  await click('Tonal', '.theme-grid');
+  await contains('Dark theme', '.theme-grid');
   await click('Daemon & Security');
   await contains('rclone.conf encryption');
   await click('Notifications');
