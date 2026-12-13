@@ -21,7 +21,8 @@ const DEV_TRANSIENT_LOAD_ERRORS = new Set([
 ]);
 const MAX_CRASH_RECOVERIES = 3;
 const isMac = process.platform === 'darwin';
-const TRAFFIC_LIGHTS = { x: 14, y: 11 };
+// Center native controls in the 56px title bar.
+const TRAFFIC_LIGHTS = { x: 18, y: 19 };
 
 type Delivery = [channel: string, payload: unknown];
 let window: { win: BrowserWindow; show: () => void; send: (...delivery: Delivery) => void } | null = null;

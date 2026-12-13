@@ -45,7 +45,7 @@ const pushedSnapshot: AppSnapshot = {
 };
 const pushedSettings: AppSettings = {
   ...DEFAULT_SETTINGS,
-  general: { ...DEFAULT_SETTINGS.general, sidebarCollapsed: true },
+  general: { ...DEFAULT_SETTINGS.general, sidebarCollapsed: false },
 };
 
 function mockListener<T>() {
@@ -60,6 +60,7 @@ function mountStore(initialize: DesktopApi['initialize']) {
   const log = mockListener<LogLine>();
   const auth = mockListener<AuthSession>();
   const onInitialMaximized = vi.fn();
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   vi.stubGlobal('window', {
     api: { initialize, onSnapshot: snapshot.register, onSettings: settings.register, onLog: log.register, onAuth: auth.register },
   });

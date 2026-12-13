@@ -75,3 +75,20 @@
 .mount-facts > div { display: flex; gap: var(--spacing-1); }
 .mount-facts dt { color: var(--color-text-secondary); }
 .mount-facts dd { color: var(--color-text); }
+.remote-well { background: var(--color-surface); }
+.remote-well.selected { border-color: var(--color-accent-light); box-shadow: 0 0 0 2px var(--color-accent-subtle); }
+.remote-select { color: var(--color-text); text-align: start; padding: var(--spacing-1); border: 0; background: transparent; border-radius: var(--radius-btn); }
+.remote-select:hover { background: var(--color-nav-hover); }
+.remote-actions .button { font-size: var(--text-body); padding-inline: var(--spacing-2); }
+.vault-route { padding: var(--spacing-2); border-radius: var(--radius-btn); background: var(--route-grid), var(--color-surface-sunken); }
+.vault-route .conduit-node { border: 0; padding: var(--spacing-1); }
+.storage-details .compact-ledger { padding: 0 0 var(--spacing-4); gap: var(--spacing-2); }
+.storage-details .button { white-space: normal; overflow-wrap: anywhere; }
+.storage-details section { padding-top: var(--spacing-4); border-top: var(--border-width) solid var(--color-border); }
+@container page (min-width: 901px) {
+  .storage-details { position: sticky; top: 0; }
+}
+@container page (max-width: 1130px) {
+  .storage-conduit .conduit-cipher.encrypted { grid-template-columns: auto minmax(0,1fr); }
+  .storage-conduit .cipher-details { grid-area: 3 / 1 / 4 / 3; text-align: start; justify-self: start; }
+}

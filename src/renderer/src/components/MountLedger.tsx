@@ -1,5 +1,5 @@
-import { For, Show, untrack } from 'solid-js';
-import { Activity, FolderOpen, ExternalLink, HardDrive, Plus } from 'lucide-solid';
+import { createMemo, createSignal, For, Show, untrack } from 'solid-js';
+import { Activity, FolderOpen, ExternalLink, ArrowLeftRight, LockKeyhole, Plus, RefreshCw } from 'lucide-solid';
 import type { ActiveMount, DaemonScope, MountProfile } from '@shared/types';
 import { mountTypeAvailable, NFS_MOUNT } from '@shared/mountCapabilities';
 import type { PageProps } from '../store';
@@ -7,6 +7,9 @@ import { useAction } from '../lib/actions';
 import { formatSpeed } from '../lib/format';
 import { daemonHostLabel } from '../lib/platform';
 import { Confirm, Empty, Feedback, OptionsMenu, SectionHeader } from './ui';
+import { providerName, storageProvider } from '../lib/remotes';
+import { DriveArt, HostArt } from './DriveArt';
+import { ProviderIcon } from './ProviderIcon';
 import { VolumeConduit } from './VolumeConduit';
 
 type MountProps = PageProps & { detailed?: boolean; edit?: (profile: MountProfile) => void; add: () => void };
@@ -64,8 +67,9 @@ export function MountButton(props: Pick<PageProps, 'store'> & { profile: MountPr
     onClick={() => void props.action.run(() => untrack(() => window.api.mountProfile(scope()!, props.profile.id)))}>{props.label ?? 'Mount drive'}</button>;
 }
 
-export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfile; external?: ActiveMount }) {
-  const action = useAction();
+type MountRowProps = Omit<MountProps, 'add'> & { profile?: MountProfile; external?: ActiveMount };
+
+function mountInfo(props: MountRowProps) {
   const mount = () => props.external ?? props.store.snapshot()?.mounts.find(({ profileId }) => profileId === props.profile?.id);
   const path = () => mount()?.mountPoint ?? props.profile?.mountPoint ?? '';
   const spec = () => mount()?.fs ?? `${props.profile?.remote}:${props.profile?.remotePath}`;
@@ -76,6 +80,37 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
   );
   const transferSpeed = () => activeTransfers().reduce((sum, item) => sum + item.speed, 0);
   const daemon = () => props.store.snapshot()?.daemon;
+  return { mount, path, spec, remotes, remote, activeTransfers, transferSpeed, daemon };
+}
+
+function DriveRoute(props: MountRowProps & { selected: boolean; select: () => void }) {
+  const { mount, path, spec, remotes, remote, activeTransfers, transferSpeed } = mountInfo(props);
+  const provider = () => storageProvider(remote(), remotes());
+  return (
+    <button class="drive-route" type="button" aria-label={props.profile?.name ?? path()} aria-pressed={props.selected} onClick={() => props.select()}>
+      <span class="drive-node" title={path()}>
+        <DriveArt encrypted={remote()?.isCrypt} mounted={mount()?.status === 'mounted'} />
+        <span><b>{props.profile?.name ?? path()}</b>
+          <small>{mount()?.status ?? 'Saved'}{props.profile ? ` · ${props.profile.vfsCacheMode}` : ''}</small>
+        </span>
+      </span>
+      <span class="drive-link">
+        <span class="chip" classList={{ encrypted: !!remote()?.isCrypt }}>
+          <Show when={remote()?.isCrypt} fallback={<><ArrowLeftRight size={13} />Direct</>}><LockKeyhole size={13} />Encrypted</Show>
+        </span>
+        <small>{activeTransfers().length ? formatSpeed(transferSpeed()) : mount() ? 'Idle' : 'Offline'}</small>
+      </span>
+      <span class="drive-node">
+        <ProviderIcon type={provider()} />
+        <span><b>{remote()?.isCrypt ? remote()?.config.remote || spec() : spec()}</b><small>{remote() ? providerName(provider()) : 'Unavailable'}</small></span>
+      </span>
+    </button>
+  );
+}
+
+export function MountRow(props: MountRowProps) {
+  const action = useAction();
+  const { mount, path, spec, remotes, remote, activeTransfers, transferSpeed, daemon } = mountInfo(props);
   const scope = () => props.store.daemonScope();
   const needsBinding = () => !!props.profile && (props.profile.configId === null || props.profile.configId !== daemon()?.configId);
   // Only claim absence once the remote list is known to be complete.
@@ -93,8 +128,8 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
   return (
     <article ref={row} tabIndex={-1} class="ledger-row" data-mount={props.profile?.id}>
       <div class="ledger-heading">
-        <div class="row"><HardDrive size={17} /><strong>{props.profile?.name ?? 'External mount'}</strong>
-          <Show when={remote()?.isCrypt}><span class="chip encrypted">Encrypted</span></Show>
+        <div class="row"><DriveArt encrypted={remote()?.isCrypt} mounted={mount()?.status === 'mounted'} /><strong>{props.profile?.name ?? 'External mount'}</strong>
+          <span class="chip" classList={{ positive: mount()?.status === 'mounted' }}>{mount()?.status ?? 'Saved'}</span>
           <Show when={activeTransfers().length}>
             <button type="button" class="transfer-pill" onClick={() => props.navigate('Transfers')}>
               <Activity size={13} aria-hidden="true" /> {activeTransfers().length} active <span>{formatSpeed(transferSpeed())}</span>
@@ -115,7 +150,7 @@ export function MountRow(props: Omit<MountProps, 'add'> & { profile?: MountProfi
         )}</Show>
       </div>
       <VolumeConduit remoteLayout mountPoint={path()} spec={spec()} remote={remote()} remotes={remotes()}
-        browseAction={<Show when={!needsBinding() && remote()}>{(source) => <button class="button route-button" title={`Browse ${spec()}`}
+        browseAction={<Show when={!needsBinding() && remote()}>{(source) => <button class="button primary route-button" title={`Browse ${spec()}`}
           onClick={() => { props.store.setBrowserTarget({ remote: source().name, path: parseSpec(spec())?.path ?? '' }); props.navigate('Browser'); }}>
           <FolderOpen size={14} />Browse</button>}</Show>}
         mountAction={<Show when={mount()} fallback={
@@ -162,25 +197,47 @@ export function MountLedger(props: PageProps & { add: () => void }) {
   const remotesStale = () => !!props.store.snapshot()?.stale.remotes;
   const hasRemotes = () => (props.store.snapshot()?.remotes.length ?? 0) > 0;
   const emptyRemotes = () => connected() && !remotesStale() && !hasRemotes();
+  const [selection, select] = createSignal<string>();
+  const drives = createMemo(() => {
+    const rows = new Map<string, { profile?: MountProfile; external?: ActiveMount }>();
+    for (const profile of props.store.settings().mounts) rows.set(`profile:${profile.id}`, { profile });
+    for (const mount of external()) rows.set(`external:${mount.id}`, { external: mount });
+    return rows;
+  });
+  const selected = () => drives().has(selection() ?? '') ? selection() : drives().keys().next().value;
   return (
-    <>
-      <section class="panel">
+    <div class="workspace drive-bay">
+      <section class="work-column">
         <SectionHeader title="Active drive bay">
-          <button type="button" class="button primary" disabled={!hasRemotes()}
-            title={hasRemotes() ? undefined : emptyRemotes() ? 'Connect a remote first.' : remotesStale() ? 'Remote list could not be verified.' : 'Connect to rclone first.'}
-            onClick={() => props.add()}><Plus size={15} />New mount</button>
+          <div class="actions">
+            <button type="button" class="button" aria-label="Refresh" title="Refresh" disabled={props.store.refreshing()} onClick={() => void props.store.refresh()}><RefreshCw size={15} /></button>
+            <button type="button" class="button primary" disabled={!hasRemotes()}
+              title={hasRemotes() ? undefined : emptyRemotes() ? 'Connect a remote first.' : remotesStale() ? 'Remote list could not be verified.' : 'Connect to rclone first.'}
+              onClick={() => props.add()}><Plus size={15} />New mount</button>
+          </div>
         </SectionHeader>
-        <For each={props.store.settings().mounts.map(({ id }) => id)} fallback={<Empty>
+        <Show when={drives().size} fallback={<Empty>
           {emptyRemotes() ? 'Connect a remote before creating a mount profile.' : connected() && remotesStale() && !hasRemotes() ? 'The remote list could not be loaded.' : 'No saved mount profiles.'}
-        </Empty>}>{(id) => (
-          <MountRow store={props.store} navigate={props.navigate}
-            profile={props.store.settings().mounts.find((profile) => profile.id === id)} />
-        )}</For>
-        <For each={external()}>{(mount) => (
-          <MountRow store={props.store} navigate={props.navigate} external={mount} />
-        )}</For>
+        </Empty>}>
+          <div class="drive-map">
+            <div class="drive-host"><HostArt /><strong>{daemonHostLabel(props.store.snapshot()?.daemon)}</strong>
+              <small>{props.store.snapshot()?.mounts.filter((mount) => mount.status === 'mounted').length} mounted</small>
+            </div>
+            <div>
+              <For each={[...drives().keys()]}>{(id) => (
+                <DriveRoute {...props} profile={drives().get(id)?.profile} external={drives().get(id)?.external}
+                  selected={selected() === id} select={() => select(id)} />
+              )}</For>
+            </div>
+          </div>
+        </Show>
       </section>
-
-    </>
+      <Show when={selected()} keyed>{(id) => (
+        <aside class="inspector">
+          <h2>Mount details</h2>
+          <MountRow {...props} profile={drives().get(id)?.profile} external={drives().get(id)?.external} />
+        </aside>
+      )}</Show>
+    </div>
   );
 }

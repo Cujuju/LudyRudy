@@ -24,7 +24,11 @@
   --radius-btn: 6px;
   --radius-card: 10px;
   --radius-pill: 999px;
-  --titlebar-height: 40px;
+  --titlebar-height: 56px;
+  --inspector-width: 290px;
+  --rail-button-size: 42px;
+  --route-grid: radial-gradient(var(--color-border) 1px, transparent 1.2px) center / var(--spacing-4) var(--spacing-4);
+
   --traffic-light-reserve: 82px;
   --nav-btn-size: 30px;
   --icon-button-size: 36px;
@@ -48,6 +52,7 @@
 }
 
 :root, .theme-scope {
+  --accent-text: color-mix(in srgb, var(--color-accent-light) 66%, var(--color-text));
   --color-accent-subtle: color-mix(in srgb, var(--color-accent) 14%, transparent);
   --color-accent-border: color-mix(in srgb, var(--color-accent) 52%, transparent);
   --color-nav-hover: color-mix(in srgb, var(--color-surface-input) 45%, transparent);

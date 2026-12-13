@@ -17,6 +17,37 @@ export async function verifyBrowser(
     return placeholder.color === getComputedStyle(field).color && placeholder.opacity === '1' && placeholder.fontStyle === 'italic';
   })()`);
   if (!placeholderVisible) throw new Error('Browser placeholder did not use the readable input text color.');
+  const minimumWindow = { width: 760, height: 520 };
+  await page.send('Emulation.setDeviceMetricsOverride', { ...minimumWindow, deviceScaleFactor: 1, mobile: false });
+  try {
+    await until('compact inspector follows the file list', async () => (await page.eval<boolean>(`(() => {
+      const bounds = (selector) => document.querySelector(selector).getBoundingClientRect();
+      return bounds('.file-details').top >= bounds('.file-footer').bottom &&
+        bounds('.file-footer').top >= bounds('.table-scroll').bottom;
+    })()`)) || null, abort);
+  } finally {
+    await page.send('Emulation.clearDeviceMetricsOverride');
+  }
+  await click('Grid view');
+  await click('Photos', '.file-grid');
+  await contains('gdrive:Photos', '.file-details');
+  await click('Refresh');
+  await until('refreshed grid selection', async () => (await page.eval<boolean>(`
+    !document.querySelector('button[aria-label="Refresh"]').disabled &&
+    document.querySelector('.file-grid [aria-pressed=true]')?.textContent === 'Photos'
+  `)) || null, abort);
+  await click('Open', '.file-details');
+  await contains('reports.zip', '.file-grid');
+  if (!await page.eval(`JSON.parse(localStorage.getItem('ludyrudy.view.browser.viewport')).path === 'Photos'`)) {
+    throw new Error('Grid navigation did not persist the loaded directory.');
+  }
+  await click('gdrive:', '.breadcrumbs');
+  await contains('schedule.pdf', '.file-grid');
+  await click('List view');
+  await page.eval("document.querySelector('.file-table button.file-name').focus()");
+  await key('Enter');
+  if (!await page.eval("document.activeElement.matches('.file-details')")) throw new Error('Enter did not focus file details.');
+  await contains('gdrive:schedule.pdf', '.file-details');
   await click('Documents');
   await contains('field-notes.txt');
   await click('New folder');
@@ -71,7 +102,7 @@ export async function verifyBrowser(
 }
 
 export async function verifyLargeBrowserListing(
-  { page, abort, click, contains, key }: SmokeDriver, daemon: DemoDaemon,
+  { page, abort, click, contains, key, input }: SmokeDriver, daemon: DemoDaemon,
 ) {
   const largeCount = 650_000;
   daemon.setLargeBrowserListing('Documents/Large listing', largeCount);
@@ -238,5 +269,10 @@ export async function verifyLargeBrowserListing(
       box.left >= view.left && box.right <= view.left + viewport.clientWidth;
   })()`)) || null, abort);
   await page.eval(`document.querySelector(${JSON.stringify(fileList)}).style.width = ''`);
+  await click('Grid view');
+  const lastPage = await page.eval<string>("document.querySelector('.grid-jump input').max");
+  await input('.grid-jump input', lastPage);
+  await click('Go', '.grid-jump');
+  await contains(`file-${largeCount}.txt`, '.file-grid');
   console.log('smoke: 650,000 files reached visible aria-rowindex="650001" with compressed Tab and horizontal reveal');
 }

@@ -1,13 +1,4 @@
-.telemetry.transfer-telemetry { display: grid; grid-template-columns: auto minmax(0,1fr) auto; }
-.transfer-telemetry .banner { grid-column: 1 / -1; }
-.transfer-telemetry .bandwidth-controls {
-  border-inline-start: var(--border-width) solid var(--color-border-strong);
-  padding-inline-start: var(--spacing-4);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-2);
-}
+.bandwidth-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); }
 .bandwidth-editor {
   position: fixed;
   position-area: bottom span-left;
@@ -23,7 +14,7 @@
 .bandwidth-editor .button { justify-self: end; }
 .job-route {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-3);
   background: var(--color-surface-sunken);
   border: var(--border-width) solid var(--color-border);
@@ -33,54 +24,6 @@
 .job-route div { display: grid; }
 .job-route span { color: var(--color-text-secondary); font-size: var(--text-xs); }
 .job-route strong { font-weight: 550; }
-.log-toolbar { justify-content: flex-start; border-bottom: var(--border-width) solid var(--color-border); }
-.log-toolbar .actions { margin-inline-start: auto; }
-.page[aria-label='Logs'] .page-content, .logs-layout { display: flex; flex-direction: column; }
-.logs-layout, .page-content > .settings-stack { row-gap: inherit; }
-.page[aria-label='Logs'] .page-content { height: 100%; }
-.logs-layout, .log-panel { flex: 1; min-height: 0; }
-.log-panel { display: flex; flex-direction: column; border-radius: var(--radius-card); }
-.log-panel > .banner { margin: var(--spacing-2) var(--spacing-4); }
-.log-view {
-  min-height: 150px;
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat(3, max-content) minmax(0, 1fr);
-  align-content: start;
-  column-gap: var(--spacing-3);
-  overflow: auto;
-  background: var(--color-surface-sunken);
-  border: 0;
-  border-radius: 0;
-  font-variant-numeric: tabular-nums;
-}
-.log-view:last-child { border-end-start-radius: var(--radius-card); border-end-end-radius: var(--radius-card); }
-.log-view:focus-visible { outline-offset: -2px; }
-.log-view > * { grid-column: 1 / -1; }
-.log-line {
-  display: grid;
-  grid-template-columns: subgrid;
-  padding: var(--spacing-2) var(--spacing-4);
-  color: var(--color-text-secondary);
-  border-bottom: var(--border-width) solid var(--color-border);
-}
-.log-line:hover { background: var(--color-nav-hover); }
-.log-line > span:last-child { color: var(--color-text); font-family: var(--font-mono); overflow-wrap: anywhere; }
-.log-line [data-level='warn'] { color: var(--color-amber); }
-.log-line [data-level='error'] { color: var(--color-red-light); }
-.settings-stack { max-width: var(--settings-max); display: grid; gap: var(--spacing-4); }
-.settings-nav { display: flex; flex-wrap: wrap; gap: var(--spacing-2); border-bottom: var(--border-width) solid var(--color-border); }
-.settings-nav button {
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  padding: var(--spacing-2) var(--spacing-3);
-  margin-bottom: calc(-1 * var(--border-width));
-  color: var(--color-text-secondary);
-  background: transparent;
-}
-.settings-nav button:hover { color: var(--color-text); background: var(--color-nav-hover); }
-.settings-nav button[aria-current='page'] { color: var(--color-text); border-bottom-color: var(--color-accent-light); font-weight: 620; background: transparent; }
 .settings-body { display: grid; gap: var(--spacing-3); min-width: 0; padding: var(--spacing-4); }
 .settings-body > * + *:not(.banner) { padding-top: var(--spacing-3); border-top: var(--border-width) solid var(--color-border); }
 .settings-body .field {
@@ -106,15 +49,7 @@
 .properties dt { color: var(--color-text-secondary); }
 .properties dd { user-select: text; overflow-wrap: anywhere; }
 @media (max-width: 950px) {
-  .dashboard-split, .history-split { grid-template-columns: 1fr; }
   .setup-step { grid-template-columns: 24px minmax(0, 1fr); }
   .setup-step > .button { grid-column: 2; justify-self: start; }
   .job-actions > .secondary { margin-inline-start: 0; }
-}
-
-@media (max-width: 850px) {
-  .telemetry.transfer-telemetry { grid-template-columns: minmax(0,1fr) auto; }
-  .transfer-telemetry .bandwidth-controls { grid-column: 1 / -1; grid-row: 2; border-inline-start: 0; padding-inline-start: 0;
-    border-top: var(--border-width) solid var(--color-border-strong); padding-top: var(--spacing-2); }
-  .transfer-telemetry .telemetry-actions { grid-column: 2; grid-row: 1; }
 }

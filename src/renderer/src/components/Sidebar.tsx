@@ -2,6 +2,7 @@ import { For, Show } from 'solid-js';
 import { ArrowLeftRight, ChevronLeft, ChevronRight, FolderOpen, HardDrive, LayoutDashboard, ScrollText, Settings } from 'lucide-solid';
 import type { BuildInfo } from '@shared/buildInfo';
 import type { DaemonStatus, PrereqStatus } from '@shared/types';
+import { StatusDot } from './ui';
 import { shortModifier } from '../lib/platform';
 
 const NAVIGATION = [
@@ -20,7 +21,7 @@ const NAVIGATION = [
 type NavItem = typeof NAVIGATION[number]['items'][number];
 export type Page = NavItem['label'];
 
-const NAV_ICON_SIZE = 15;
+const NAV_ICON_SIZE = 20;
 const TOGGLE_ICON_SIZE = 12;
 
 export function Sidebar(props: {
@@ -53,21 +54,12 @@ export function Sidebar(props: {
           )}</For>
         </>
       )}</For>
-      <Show when={!props.collapsed}>
-        <button type="button" class="build-card" onClick={() => props.openUpdates()}>
-          <span class="build-row">
-            <span class="build-title">LudyRudy<span class="build-version">{props.build?.version ?? '—'}</span></span>
-            <span class="build-sub">
-              {props.build?.build ? `build ${props.build.build}` : 'unstamped build'}
-              <Show when={props.build?.modified}><span class="build-modified"> · modified</span></Show>
-            </span>
-          </span>
-          <span class="build-row">
-            <span class="build-title">rclone<span class="build-version">{(props.daemon?.version ?? props.prereqs?.rcloneVersion)?.replace(/^v/, '') ?? '—'}</span></span>
-            <span class="build-sub">{rcloneStatus()}</span>
-          </span>
-        </button>
-      </Show>
+      <button type="button" class="build-card" onClick={() => props.openUpdates()}
+        title={`LudyRudy ${props.build?.version ?? '—'} · ${props.build?.build ?? 'unstamped build'}${props.build?.modified ? ' · modified' : ''} · Updates`}>
+        <StatusDot state={props.daemon?.state ?? 'stopped'} />
+        <strong>rclone {rcloneStatus()}</strong>
+        <span class="secondary">{props.daemon?.version ?? props.prereqs?.rcloneVersion}</span>
+      </button>
       <button type="button" class="sidebar-toggle" title={toggleLabel()} aria-label={toggleLabel()}
         aria-expanded={!props.collapsed} onClick={() => props.toggle()}>
         {props.collapsed ? <ChevronRight size={TOGGLE_ICON_SIZE} /> : <ChevronLeft size={TOGGLE_ICON_SIZE} />}
