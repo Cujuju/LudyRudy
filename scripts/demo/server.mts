@@ -113,7 +113,7 @@ export async function startDemoRclone() {
 
   const methods: DemoRcMethods = {
     '/rc/noop': (input) => input,
-    '/core/version': () => ({ version: 'v1.76.0', os: process.platform === 'win32' ? 'windows' : process.platform }),
+    '/core/version': () => ({ version: 'v1.76.1', os: process.platform === 'win32' ? 'windows' : process.platform }),
     '/core/pid': () => ({ pid: process.pid }),
     '/core/quit': () => { setImmediate(() => { void close().catch((error) => console.error('[demo]', error)); }); return {}; },
     '/core/stats-reset': () => { stats = { ...EMPTY_STATS }; history.length = 0; return {}; },

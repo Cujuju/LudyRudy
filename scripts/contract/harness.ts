@@ -27,7 +27,7 @@ export const electronFixture = {
   },
 };
 
-export const PINNED_VERSION = 'v1.76.0';
+export const PINNED_VERSION = 'v1.76.1';
 const binaryName = process.platform === 'win32' ? 'rclone.exe' : 'rclone';
 const binaryPath = resolve(import.meta.dirname, '../../resources/bin', `${process.platform}-${process.arch}`, binaryName);
 export const hasPinnedBinary = existsSync(binaryPath);

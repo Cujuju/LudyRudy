@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-const VERSION = '1.76.0';
+const VERSION = '1.76.1';
 const COPYING_SHA256 = '8cd2e9e750b90a04b7d82dbbca3930c696ae0309d7c10464f90a44f45754cd04';
 const COPYING_URL = `https://raw.githubusercontent.com/rclone/rclone/v${VERSION}/COPYING`;
 const targets = { 'darwin-arm64': 'osx-arm64', 'darwin-x64': 'osx-amd64', 'win32-x64': 'windows-amd64', 'linux-x64': 'linux-amd64' };
