@@ -96,9 +96,9 @@ export function ThemePicker(props: { store: AppStore }) {
       </div>
       <div class="row system-choice"><PanelLeft size={16} />
         Sidebar icons
-        <div class="segmented" role="radiogroup" aria-label="Sidebar icons">
+        <div class="segmented" role="group" aria-label="Sidebar icons">
           <For each={SIDEBAR_ICON_STYLES}>{(style) => (
-            <button type="button" role="radio" aria-checked={icons() === style} aria-pressed={icons() === style}
+            <button type="button" aria-pressed={icons() === style}
               onClick={() => void props.store.updateGeneral({ sidebarIcons: style })}>{SIDEBAR_ICON_LABELS[style]}</button>
           )}</For>
         </div>

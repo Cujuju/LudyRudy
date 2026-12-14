@@ -22,7 +22,8 @@
   border-radius: var(--radius-btn);
   color: #fff;
 }
-.nav-tile > svg { width: var(--nav-glyph-size); height: var(--nav-glyph-size); }
+/* Set on the svg itself: Lucide's own stroke-width attribute outranks an inherited value. 2 is Lucide's default. */
+.nav-tile > svg { width: var(--nav-glyph-size); height: var(--nav-glyph-size); stroke-width: var(--nav-stroke, 2); }
 @media (prefers-reduced-motion: no-preference) {
   .nav-tile { transition: background var(--transition-fast), box-shadow var(--transition-fast); }
   .nav-tile > svg { transition: filter var(--transition-fast); }
@@ -83,22 +84,21 @@
 
 /* Neon and ink: neon on dark schemes, ink on light ones. */
 .sidebar[data-icons='neon-ink'] .nav-tile { --nav-glyph-size: 18px; }
-/* Neon tube: a 15% white core keeps every hue >= 3:1 on hover rows. Settings uses the text colour. */
-.sidebar[data-icons='neon-ink'] .nav-btn { --nav-neon: color-mix(in srgb, var(--nav-from) 85%, #fff); }
-.sidebar[data-icons='neon-ink'] .nav-btn[data-page='Settings'] { --nav-neon: var(--color-text); }
+/* Neon tube: a pale core of the page hue inside a glow of that hue.
+   A core matching its glow would drop to 1.6:1 against it; this one keeps >= 4.5:1 as rendered. */
 :root[data-scheme='dark'] .sidebar[data-icons='neon-ink'] .nav-tile {
-  --neon-reach: 5px;
-  --neon-strength: 67%;
-  color: var(--nav-neon);
-  stroke-width: 1.75;
+  --nav-stroke: 1.75;
+  --neon-reach: 4px;
+  --neon-strength: 70%;
+  color: color-mix(in srgb, var(--nav-from) 50%, #fff);
 }
 :root[data-scheme='dark'] .sidebar[data-icons='neon-ink'] .nav-tile > svg {
-  filter: drop-shadow(0 0 2px currentColor) drop-shadow(0 0 var(--neon-reach) color-mix(in srgb, currentColor var(--neon-strength), transparent));
+  filter: drop-shadow(0 0 var(--neon-reach) color-mix(in srgb, var(--nav-from) var(--neon-strength), transparent));
 }
-:root[data-scheme='dark'] .sidebar[data-icons='neon-ink'] .nav-btn:is(:hover, [aria-current='page']) .nav-tile { --neon-reach: 9px; --neon-strength: 100%; }
+:root[data-scheme='dark'] .sidebar[data-icons='neon-ink'] .nav-btn:is(:hover, [aria-current='page']) .nav-tile { --neon-reach: 6px; --neon-strength: 100%; }
 :root[data-scheme='dark'] .sidebar[data-icons='neon-ink'] .nav-btn[aria-current='page'] {
-  background: color-mix(in srgb, var(--nav-neon) 12%, transparent);
-  box-shadow: inset 0 0 0 var(--border-width) color-mix(in srgb, var(--nav-neon) 40%, transparent);
+  background: color-mix(in srgb, var(--nav-from) 12%, transparent);
+  box-shadow: inset 0 0 0 var(--border-width) color-mix(in srgb, var(--nav-from) 40%, transparent);
   color: var(--color-text);
 }
 /* Ink: a deep glyph on a soft disc; the active page becomes a solid disc with a white glyph. */
@@ -108,7 +108,7 @@
   border-radius: 50%;
   background: color-mix(in srgb, var(--nav-from) var(--ink-disc), transparent);
   color: var(--nav-to);
-  stroke-width: 2.4;
+  --nav-stroke: 2.4;
 }
 /* Hover stays at 24% so the deep glyph keeps >= 3:1 on Browser's orange in Catppuccin Latte. */
 :root[data-scheme='light'] .sidebar[data-icons='neon-ink'] .nav-btn:hover .nav-tile { --ink-disc: 24%; }
