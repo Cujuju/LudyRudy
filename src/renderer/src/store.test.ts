@@ -12,9 +12,17 @@ it('keys Browser state on the daemon session and configuration', () => {
   expect(browserSessionKey({ ...snapshot, daemon: { ...snapshot.daemon, configId: 'other-config' } })).not.toBe(key);
 });
 
-it('drops folder IDs from the Browser target when the session changes', () => {
-  const target = { remote: 'drive', path: 'dup', id: 'b', filename: 'x.txt' };
-  expect(sessionTarget(target)).toEqual({ remote: 'drive', path: 'dup', id: undefined, filename: 'x.txt' });
+it('drops folder IDs and breadcrumb trails from the Browser target when the session changes', () => {
+  const target = {
+    remote: 'drive',
+    path: 'dup/sub',
+    id: 'sub-b',
+    filename: 'x.txt',
+    trail: [{ remote: 'drive', path: 'dup', id: 'b' }, { remote: 'drive', path: 'dup/sub', id: 'sub-b' }],
+  };
+  expect(sessionTarget(target)).toEqual({ remote: 'drive', path: 'dup/sub', id: undefined, filename: 'x.txt' });
+  expect(sessionTarget({ remote: 'drive', path: 'dup', id: 'b', filename: 'x.txt' }))
+    .toEqual({ remote: 'drive', path: 'dup', id: undefined, filename: 'x.txt' });
   expect(sessionTarget(undefined)).toBeUndefined();
 });
 
