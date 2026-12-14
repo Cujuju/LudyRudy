@@ -25,9 +25,9 @@
   --radius-card: 10px;
   --radius-pill: 999px;
   --titlebar-height: 32px;
+  --brand-icon-size: 24px;
   --inspector-width: 290px;
   --rail-button-size: 42px;
-  --page-grid: radial-gradient(var(--color-border) 1px, transparent 1.2px) center / var(--spacing-4) var(--spacing-4);
 
   --traffic-light-reserve: 82px;
   --nav-btn-size: 30px;
