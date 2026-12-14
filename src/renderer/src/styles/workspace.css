@@ -2,9 +2,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--inspector-width);
   align-items: start;
-  gap: var(--spacing-5);
+  gap: var(--workspace-gap);
 }
-.work-column { display: grid; align-content: start; grid-template-columns: minmax(0,1fr); gap: var(--spacing-4); }
+.work-column { display: grid; align-content: start; grid-template-columns: minmax(0,1fr); gap: var(--workspace-gap); }
 .inspector {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -59,18 +59,19 @@
   .job-list .section-header { grid-column: 1 / -1; }
 }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.page[aria-label='Dashboard'] { padding-block: var(--spacing-3); }
+/* Fits the viewport, so no reserved scrollbar gutter: sides match the bottom. */
+.page[aria-label='Dashboard'] { padding: var(--spacing-3); scrollbar-gutter: auto; }
 .page[aria-label='Dashboard'] .page-content {
   display: flex;
   flex-direction: column;
   height: 100%;
-  gap: var(--spacing-2);
+  gap: var(--card-gap);
   --section-header-height: 36px;
 }
 .page[aria-label='Dashboard'] .page-content > :is(.banner, .prerequisites, .setup-guide) { flex: none; }
 .drive-bay.workspace {
   grid-template-columns: minmax(0, 1fr) min(36%, var(--inspector-width));
-  gap: var(--spacing-3);
+  gap: var(--card-gap);
   align-items: stretch;
   /* Leave room for the heading and at least one selectable drive. */
   min-height: 10rem;
@@ -80,11 +81,19 @@
   grid-template-rows: auto minmax(0,1fr);
   min-height: 0;
   gap: var(--spacing-2);
-  background: radial-gradient(ellipse at left, var(--color-accent-subtle), transparent 76%);
 }
 .drive-bay .section-header { border: 0; padding: 0; }
 .drive-bay .section-header h2 { font-size: var(--text-stat); letter-spacing: -.04em; }
-.drive-map { display: grid; grid-template-columns: 18% minmax(0,1fr); align-items: safe center; overflow: auto; padding: var(--spacing-1); }
+.drive-map {
+  display: grid;
+  grid-template-columns: 18% minmax(0,1fr);
+  align-items: safe center;
+  overflow: auto;
+  padding: var(--spacing-1);
+  /* Below the heading. farthest-side reaches zero at the top and bottom edges; the early midpoint eases the tail out. */
+  --bay-glow-midpoint: 35%;
+  background: radial-gradient(farthest-side at left, var(--color-accent-subtle), var(--bay-glow-midpoint), transparent);
+}
 .drive-host { display: grid; text-align: center; color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .drive-host svg { width: 100%; max-width: 115px; margin: auto; }
 .drive-host strong { color: var(--color-text); }
@@ -160,7 +169,7 @@
 .drive-bay .storage-conduit .conduit-node > div > span { grid-column-end: 3; }
 .drive-bay .storage-conduit .conduit-cipher.encrypted { grid-template-columns: auto minmax(0,1fr) auto; }
 .drive-bay .storage-conduit .cipher-details { grid-area: 1 / 3 / 3 / 4; text-align: right; }
-.dashboard-split { display: grid; gap: var(--spacing-3); grid-template-columns: repeat(2,minmax(0,1fr)); }
+.dashboard-split { display: grid; gap: var(--card-gap); grid-template-columns: repeat(2,minmax(0,1fr)); }
 /* Reserve the graph and one active transfer before sharing the remaining height between lists. */
 .dashboard-split:has(.throughput) { flex: 0 0 clamp(7rem, 16vh, 10rem); min-height: 0; }
 .dashboard-split .panel { overflow: auto; }

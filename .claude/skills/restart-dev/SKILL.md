@@ -5,14 +5,14 @@ description: Start or restart the LudyRudy dev app through its Start Menu link. 
 
 # Restart the dev app
 
-The Start Menu link `Dev\LudyRudy Dev` is the dev app's launcher: it runs `pnpm dev` in the main checkout with no console window, one instance at a time. Start and restart the dev app only through it.
+The Start Menu link `Dev\LudyRudy` is the dev app's launcher: it runs `pnpm dev` in the main checkout with no console window, one instance at a time. Start and restart the dev app only through it.
 
 ## Restart (or start)
 
 From the repo root (main checkout or any worktree):
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .claude/skills/restart-dev/restart-dev.ps1 -Link 'Dev\LudyRudy Dev'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .claude/skills/restart-dev/restart-dev.ps1 -Link 'Dev\LudyRudy'
 ```
 
 The same command starts the app when it isn't running. The script detaches first, so the app comes back even if your turn or shell ends mid-restart. Never stop the app and relaunch it as separate steps: a session that dies in between leaves the app down.
@@ -24,7 +24,7 @@ The detached script:
 
 ## Check
 
-- `%TEMP%\Dev-LudyRudy-Dev-restart.log` ends with `relaunched from the Start Menu link`.
+- `%TEMP%\Dev-LudyRudy-restart.log` ends with `relaunched from the Start Menu link`.
 - Build and app output: `%TEMP%\ludyRudy-dev.log`.
 
 The link always runs the main checkout, never a worktree's changes.
