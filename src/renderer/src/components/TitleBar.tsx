@@ -1,16 +1,17 @@
-import { Show } from 'solid-js';
+import { Show, type JSX } from 'solid-js';
 import { Copy, Minus, Square, X } from 'lucide-solid';
 import { APP_NAME } from '@shared/app';
 import { isMac } from '../lib/platform';
 
-export function TitleBar(props: { maximized: boolean }) {
+export function TitleBar(props: { maximized: boolean; children?: JSX.Element }) {
   const hasApi = () => typeof window !== 'undefined' && Boolean(window.api);
   return (
     <header class="titlebar" classList={{ mac: isMac }}>
       <div class="brand">
-        <img src="./relay.svg" alt="" width="31" height="31" />
+        <img src="./relay.svg" alt="" width="24" height="24" />
         <span class="wordmark" role="img" aria-label={APP_NAME} />
       </div>
+      {props.children}
       <Show when={!isMac}>
         <div class="window-controls">
           <button type="button" aria-label="Minimize" disabled={!hasApi()} onClick={() => window.api?.minimize()}><Minus size={15} /></button>

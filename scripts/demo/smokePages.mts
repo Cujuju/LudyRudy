@@ -29,6 +29,19 @@ async function pressOutside({ page }: Pick<SmokeDriver, 'page'>) {
 
 export async function verifyDashboard({ page, abort, click, contains, escape }: SmokeDriver) {
   await openPage(page, 'Dashboard', abort);
+  const defaultWindow = { width: 1120, height: 760 };
+  await page.send('Emulation.setDeviceMetricsOverride', { ...defaultWindow, mobile: false, deviceScaleFactor: 1 });
+  try {
+    const fits = await page.eval<boolean>(`(() => {
+      const bar = document.querySelector('.titlebar');
+      return bar.offsetHeight === 32 && bar.querySelector('.build-card')?.textContent.trim() === 'rclone running'
+        && [...document.querySelectorAll('main, .drive-map, .drive-bay .inspector, .dashboard-split .panel')]
+          .every((panel) => panel.scrollHeight <= panel.clientHeight && panel.scrollWidth <= panel.clientWidth);
+    })()`);
+    if (!fits) throw new Error('The populated dashboard must fit the default window under the compact daemon controls.');
+  } finally {
+    await page.send('Emulation.clearDeviceMetricsOverride');
+  }
   const sidebarExpanded = (value: boolean) => until('sidebar toggle', async () => (await page.eval<boolean>(
     `document.querySelector('.sidebar-toggle').getAttribute('aria-expanded') === "${value}"`,
   )) || null, abort);
@@ -94,7 +107,7 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
     const bar = title.getBoundingClientRect();
     const drawer = document.querySelector('dialog[aria-label="Edit mount profile"]').getBoundingClientRect();
     const hit = document.elementFromPoint(bar.right - 1, bar.bottom - 1);
-    return title.contains(hit) && drawer.top >= bar.bottom && document.querySelector('.shell-body').inert;
+    return title.contains(hit) && drawer.top >= bar.bottom && document.querySelector('.shell-body').inert && title.querySelector('.daemon-controls').inert;
   })()`);
   if (!titleBarClear) throw new Error('Mount editor must leave the title bar accessible and the workspace inert.');
   if (await page.eval(`!!document.querySelector('dialog [aria-label="Choose folder"]')`)) {

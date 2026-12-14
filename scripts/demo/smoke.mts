@@ -127,6 +127,21 @@ export async function smoke(): Promise<string[]> {
       return true;
     })()`);
     if (!verified) throw new Error('Phase 2 backend smoke assertions failed.');
+    for (const reachable of [true, false]) {
+      await until('stop available', () => matches("!!document.querySelector('.daemon-controls .button:enabled')"), abort);
+      await ui.click('Stop', '.titlebar');
+      await ui.contains('rclone stopped', '.titlebar');
+      if (!reachable) await app.daemon.close();
+      await until('ready to reconnect', () => matches("!!document.querySelector('.daemon-controls .button:enabled')"), abort);
+      await ui.click('Reconnect', '.titlebar');
+      if (reachable) await ui.contains('rclone running', '.titlebar');
+    }
+    await until('visible daemon failure', () => matches(`(() => {
+      const notice = document.querySelector('.shell-body > [role="alert"]');
+      return !!notice?.querySelector('span')?.textContent.trim() && notice.getBoundingClientRect().top >= document.querySelector('.titlebar').getBoundingClientRect().bottom
+        && notice.getBoundingClientRect().bottom <= innerHeight;
+    })()`), abort);
+    await ui.click('Dismiss', '.shell-body > [role="alert"]');
     const failure = abort();
     if (failure) throw new Error(failure);
     return [...PAGES];

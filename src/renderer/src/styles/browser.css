@@ -142,7 +142,7 @@
   display: grid;
   place-items: center;
   height: 154px;
-  background: var(--route-grid), radial-gradient(ellipse at bottom, var(--color-accent-subtle), transparent), var(--color-surface);
+  background: radial-gradient(ellipse at bottom, var(--color-accent-subtle), transparent), var(--color-surface);
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-card);
   color: var(--accent-text);

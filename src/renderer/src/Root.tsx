@@ -65,15 +65,14 @@ export function Root(props: RootProps) {
 
   return (
     <div class="shell">
-      <TitleBar maximized={maximized()} />
-      <Show when={api()} fallback={<MissingBridgeFallback onError={report} onReload={reload} />}>
+      <Show when={api()} fallback={<><TitleBar maximized={maximized()} /><MissingBridgeFallback onError={report} onReload={reload} /></>}>
         <ErrorBoundary
           fallback={(cause) => {
             report(cause);
-            return <RendererError title="Something went wrong" message={formatErrorMessage(cause)} onReload={reload} />;
+            return <><TitleBar maximized={maximized()} /><RendererError title="Something went wrong" message={formatErrorMessage(cause)} onReload={reload} /></>;
           }}
         >
-          {props.renderApp ? props.renderApp(applyInitialMaximized) : <App onInitialMaximized={applyInitialMaximized} />}
+          {props.renderApp ? props.renderApp(applyInitialMaximized) : <App maximized={maximized()} onInitialMaximized={applyInitialMaximized} />}
         </ErrorBoundary>
       </Show>
     </div>
