@@ -5,6 +5,7 @@ import { Root } from './Root';
 import { applyTheme } from './lib/format';
 import './styles/tokens.css';
 import './styles/base.css';
+import './styles/sidebar-icons.css';
 import './styles/components.css';
 import './styles/forms.css';
 import './styles/pages.css';

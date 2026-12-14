@@ -1,0 +1,115 @@
+/* Sidebar navigation icons, one style per settings.general.sidebarIcons.
+   Every style keeps its glyph >= 3:1 against what sits behind it, in every theme, at rest, on hover and when active. */
+
+/* Page hues shared by every style. */
+.sidebar .nav-btn[data-page='Dashboard'] { --nav-from: #8b7cff; --nav-to: #5b3fd6; }
+.sidebar .nav-btn[data-page='Storage'] { --nav-from: #1e9be8; --nav-to: #2559d9; }
+.sidebar .nav-btn[data-page='Browser'] { --nav-from: #dd7210; --nav-to: #c2410c; }
+.sidebar .nav-btn[data-page='Transfers'] { --nav-from: #0e9f7e; --nav-to: #047857; }
+.sidebar .nav-btn[data-page='Logs'] { --nav-from: #e64472; --nav-to: #b3134a; }
+.sidebar .nav-btn[data-page='Settings'] { --nav-from: #78849a; --nav-to: #4b5563; }
+
+.nav-tile {
+  --nav-tile-size: 26px;
+  --nav-glyph-size: 16px;
+  /* Outer glow or ring; states change it, never the box, so nothing shifts. */
+  --nav-glow: 0 0 transparent;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--nav-tile-size);
+  height: var(--nav-tile-size);
+  border-radius: var(--radius-btn);
+  color: #fff;
+}
+.nav-tile > svg { width: var(--nav-glyph-size); height: var(--nav-glyph-size); }
+@media (prefers-reduced-motion: no-preference) {
+  .nav-tile { transition: background var(--transition-fast), box-shadow var(--transition-fast); }
+  .nav-tile > svg { transition: filter var(--transition-fast); }
+}
+
+/* Tiles: a colour gradient per page. Top sheen plus a dark hairline so the edge holds on light sidebars. */
+.sidebar[data-icons='tiles'] .nav-tile {
+  background: linear-gradient(160deg, var(--nav-from), var(--nav-to));
+  box-shadow: inset 0 var(--border-width) 0 rgb(255 255 255 / .28), inset 0 0 0 var(--border-width) rgb(0 0 0 / .14);
+}
+
+/* Frosted glass: the page hue glows through glass behind the glyph. */
+.sidebar[data-icons='glass'] .nav-tile {
+  --glass-core: 80%;
+  --glass-pane: rgb(255 255 255 / .05);
+  background:
+    radial-gradient(circle at 30% 28%, color-mix(in srgb, var(--nav-from) var(--glass-core), transparent),
+      color-mix(in srgb, var(--nav-to) 20%, transparent) 62%, transparent 80%),
+    var(--glass-pane);
+  box-shadow: inset 0 var(--border-width) 0 rgb(255 255 255 / .22), inset 0 0 0 var(--border-width) rgb(255 255 255 / .14), var(--nav-glow);
+}
+.sidebar[data-icons='glass'] .nav-tile > svg { filter: drop-shadow(0 0 3px var(--nav-from)); }
+.sidebar[data-icons='glass'] .nav-btn:hover .nav-tile { --nav-glow: 0 0 8px color-mix(in srgb, var(--nav-from) 33%, transparent); }
+.sidebar[data-icons='glass'] .nav-btn[aria-current='page'] .nav-tile { --nav-glow: 0 0 14px color-mix(in srgb, var(--nav-from) 53%, transparent); }
+/* Milk glass with a deep glyph. A weaker core than the dark pane's keeps that glyph >= 3:1. */
+:root[data-scheme='light'] .sidebar[data-icons='glass'] .nav-tile {
+  --glass-core: 35%;
+  --glass-pane: rgb(255 255 255 / .6);
+  box-shadow: inset 0 var(--border-width) 0 #fff, inset 0 0 0 var(--border-width) rgb(255 255 255 / .9),
+    0 var(--border-width) 3px rgb(15 23 42 / .14), var(--nav-glow);
+  color: var(--nav-to);
+}
+:root[data-scheme='light'] .sidebar[data-icons='glass'] .nav-tile > svg { filter: none; }
+
+/* Relay: the app icon's cyan (a) and violet (b) gradients on its night tile. */
+.sidebar[data-icons='relay'] .nav-tile {
+  --nav-glyph-size: 20px;
+  --relay-a0: #f0feff; --relay-a1: #8ff8ff; --relay-a2: #589dff;
+  --relay-b0: #6277ff; --relay-b1: #b995ff; --relay-b2: #f4cdff;
+  --relay-ring: #8ff8ff;
+  --relay-hover: brightness(1.15);
+  background: linear-gradient(135deg, #292856, #151532 55%, #090b1a);
+  box-shadow: inset 0 0 0 var(--border-width) rgb(255 255 255 / .18), var(--nav-glow);
+}
+.sidebar[data-icons='relay'] .nav-btn:hover .nav-tile > svg { filter: var(--relay-hover); }
+.sidebar[data-icons='relay'] .nav-btn[aria-current='page'] .nav-tile {
+  --nav-glow: 0 0 0 1.5px var(--relay-ring), 0 0 12px color-mix(in srgb, var(--relay-ring) 40%, transparent);
+}
+/* Pale tile. Deeper stops keep every stop >= 3:1, and hover darkens instead of brightening. */
+:root[data-scheme='light'] .sidebar[data-icons='relay'] .nav-tile {
+  --relay-a0: #0891b2; --relay-a1: #1c7ad1; --relay-a2: #2f62f0;
+  --relay-b0: #4b3fe0; --relay-b1: #724ee8; --relay-b2: #9a5cf0;
+  --relay-ring: #2f62f0;
+  --relay-hover: brightness(.9);
+  background: linear-gradient(135deg, #fff, #eceeff);
+  box-shadow: inset 0 0 0 var(--border-width) rgb(70 60 180 / .18), 0 var(--border-width) 2px rgb(15 23 42 / .08), var(--nav-glow);
+}
+
+/* Neon and ink: neon on dark schemes, ink on light ones. */
+.sidebar[data-icons='neon-ink'] .nav-tile { --nav-glyph-size: 18px; }
+/* Neon tube: a 15% white core keeps every hue >= 3:1 on hover rows. Settings uses the text colour. */
+.sidebar[data-icons='neon-ink'] .nav-btn { --nav-neon: color-mix(in srgb, var(--nav-from) 85%, #fff); }
+.sidebar[data-icons='neon-ink'] .nav-btn[data-page='Settings'] { --nav-neon: var(--color-text); }
+:root[data-scheme='dark'] .sidebar[data-icons='neon-ink'] .nav-tile {
+  --neon-reach: 5px;
+  --neon-strength: 67%;
+  color: var(--nav-neon);
+  stroke-width: 1.75;
+}
+:root[data-scheme='dark'] .sidebar[data-icons='neon-ink'] .nav-tile > svg {
+  filter: drop-shadow(0 0 2px currentColor) drop-shadow(0 0 var(--neon-reach) color-mix(in srgb, currentColor var(--neon-strength), transparent));
+}
+:root[data-scheme='dark'] .sidebar[data-icons='neon-ink'] .nav-btn:is(:hover, [aria-current='page']) .nav-tile { --neon-reach: 9px; --neon-strength: 100%; }
+:root[data-scheme='dark'] .sidebar[data-icons='neon-ink'] .nav-btn[aria-current='page'] {
+  background: color-mix(in srgb, var(--nav-neon) 12%, transparent);
+  box-shadow: inset 0 0 0 var(--border-width) color-mix(in srgb, var(--nav-neon) 40%, transparent);
+  color: var(--color-text);
+}
+/* Ink: a deep glyph on a soft disc; the active page becomes a solid disc with a white glyph. */
+:root[data-scheme='light'] .sidebar[data-icons='neon-ink'] .nav-tile {
+  --nav-tile-size: 30px;
+  --ink-disc: 18%;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--nav-from) var(--ink-disc), transparent);
+  color: var(--nav-to);
+  stroke-width: 2.4;
+}
+/* Hover stays at 24% so the deep glyph keeps >= 3:1 on Browser's orange in Catppuccin Latte. */
+:root[data-scheme='light'] .sidebar[data-icons='neon-ink'] .nav-btn:hover .nav-tile { --ink-disc: 24%; }
+:root[data-scheme='light'] .sidebar[data-icons='neon-ink'] .nav-btn[aria-current='page'] .nav-tile { background: var(--nav-to); color: #fff; }

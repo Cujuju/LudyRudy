@@ -60,6 +60,7 @@ export function App(props: { maximized: boolean; onInitialMaximized?: (value: bo
   let content!: HTMLDivElement;
   let restoreOffset: number | undefined;
   const collapsed = () => store.settings().general.sidebarCollapsed;
+  const sidebarIcons = () => store.settings().general.sidebarIcons;
   const toggle = () => { if (store.ready()) void store.updateGeneral({ sidebarCollapsed: !collapsed() }); };
 
   createEffect(() => applyTheme(store.settings().general.theme || SYSTEM_THEME, store.prefersDark()));
@@ -140,7 +141,7 @@ export function App(props: { maximized: boolean; onInitialMaximized?: (value: bo
         </Show>
       </TitleBar>
       <div class="shell-body">
-        <Sidebar page={page()} collapsed={collapsed()} mounts={store.snapshot()?.mounts.length ?? 0}
+        <Sidebar page={page()} collapsed={collapsed()} icons={sidebarIcons()} mounts={store.snapshot()?.mounts.length ?? 0}
           jobs={store.snapshot()?.jobRuns.filter((run) => run.finishedAt === null).length ?? 0} navigate={navigate}
           toggle={toggle} />
         <Show when={daemonError()} keyed>{(message) => <DaemonError message={message} />}</Show>

@@ -10,9 +10,12 @@ export const UPDATE_INSTALL_MODES = ['off', 'now', 'scheduled', 'restart'] as co
 export type UpdateInstallMode = (typeof UPDATE_INSTALL_MODES)[number];
 /** Quiet overnight install time, in local minutes after midnight. */
 export const DEFAULT_UPDATE_INSTALL_MINUTE = 3 * MINUTES_PER_HOUR;
+/** How the sidebar draws its navigation icons; the first is the default. */
+export const SIDEBAR_ICON_STYLES = ['glass', 'relay', 'neon-ink', 'tiles'] as const;
+export type SidebarIconStyle = (typeof SIDEBAR_ICON_STYLES)[number];
 
 export interface AppSettings {
-  general: { theme: string; closeToTray: boolean; minimizeToTray: boolean; sidebarCollapsed: boolean; launchAtLogin: boolean; startMinimized: boolean };
+  general: { theme: string; sidebarIcons: SidebarIconStyle; closeToTray: boolean; minimizeToTray: boolean; sidebarCollapsed: boolean; launchAtLogin: boolean; startMinimized: boolean };
   daemon: { binaryPath: string; configPath: string; endpoint: string; autoStart: boolean; defaultVfsCacheMode: MountProfile['vfsCacheMode']; defaultCacheDir: string; bwLimit: string };
   notifications: NoticeConfig & { daemonErrors: boolean };
   updates: { autoCheck: boolean; autoInstall: UpdateInstallMode; installMinute: number; channel: UpdateChannel };
@@ -21,7 +24,7 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  general: { theme: SYSTEM_THEME, closeToTray: false, minimizeToTray: false, sidebarCollapsed: true, launchAtLogin: false, startMinimized: false },
+  general: { theme: SYSTEM_THEME, sidebarIcons: SIDEBAR_ICON_STYLES[0], closeToTray: false, minimizeToTray: false, sidebarCollapsed: true, launchAtLogin: false, startMinimized: false },
   daemon: { binaryPath: '', configPath: '', endpoint: '', autoStart: true, defaultVfsCacheMode: 'off', defaultCacheDir: '', bwLimit: 'off' },
   notifications: { ...DEFAULT_NOTICE_CONFIG, daemonErrors: true },
   updates: { autoCheck: true, autoInstall: 'off', installMinute: DEFAULT_UPDATE_INSTALL_MINUTE, channel: 'stable' },
@@ -69,6 +72,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   return {
     general: {
       theme: THEME_CHOICES.find((theme) => theme === general.theme) ?? DEFAULT_SETTINGS.general.theme,
+      sidebarIcons: SIDEBAR_ICON_STYLES.find((style) => style === general.sidebarIcons) ?? DEFAULT_SETTINGS.general.sidebarIcons,
       closeToTray: bool(general.closeToTray), minimizeToTray: bool(general.minimizeToTray),
       sidebarCollapsed: bool(general.sidebarCollapsed, DEFAULT_SETTINGS.general.sidebarCollapsed),
       launchAtLogin: bool(general.launchAtLogin), startMinimized: bool(general.startMinimized),
