@@ -48,5 +48,7 @@ export function applyTheme(choice: string, prefersDark: boolean): void {
   const theme = resolveTheme(choice, prefersDark);
   const root = document.documentElement;
   root.style.colorScheme = theme.scheme;
+  // CSS cannot read color-scheme back; scheme-specific styles select on this.
+  root.dataset.scheme = theme.scheme;
   for (const [name, value] of Object.entries(themeTokens(theme))) root.style.setProperty(name, value);
 }

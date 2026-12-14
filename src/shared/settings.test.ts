@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, DEFAULT_UPDATE_INSTALL_MINUTE, normalizeSettings, UPDATE_INSTALL_MODES } from './settings';
+import { DEFAULT_SETTINGS, DEFAULT_UPDATE_INSTALL_MINUTE, normalizeSettings, SIDEBAR_ICON_STYLES, UPDATE_INSTALL_MODES } from './settings';
 
 describe('normalizeSettings', () => {
   it('creates fresh defaults for an invalid or missing profile', () => {
@@ -41,6 +41,16 @@ describe('normalizeSettings', () => {
     expect(settings.mounts[0]?.mountOpts).toEqual({ CaseInsensitive: 'true', NoAppleDouble: false });
     expect(settings.mounts[0]?.vfsOpts).toEqual({ PollInterval: '30s', ChunkStreams: 3 });
     expect(normalizeSettings(settings)).toEqual(settings);
+  });
+
+  it('keeps a known sidebar icon style and falls back to frosted glass otherwise', () => {
+    expect(DEFAULT_SETTINGS.general.sidebarIcons).toBe('glass');
+    for (const sidebarIcons of SIDEBAR_ICON_STYLES) {
+      expect(normalizeSettings({ general: { sidebarIcons } }).general.sidebarIcons).toBe(sidebarIcons);
+    }
+    for (const sidebarIcons of ['conduit', 'Tiles', 42, null]) {
+      expect(normalizeSettings({ general: { sidebarIcons } }).general.sidebarIcons).toBe('glass');
+    }
   });
 
   it('normalizes update preferences, channels, install modes, and scheduled minutes', () => {

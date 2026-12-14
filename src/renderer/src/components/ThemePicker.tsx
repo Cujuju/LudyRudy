@@ -1,5 +1,6 @@
 import { For, Show, type JSX } from 'solid-js';
-import { Activity, ArrowLeftRight, Check, Cloud, HardDrive, LockKeyhole, Monitor, Moon, Sun } from 'lucide-solid';
+import { Activity, ArrowLeftRight, Check, Cloud, HardDrive, LockKeyhole, Monitor, Moon, PanelLeft, Sun } from 'lucide-solid';
+import { SIDEBAR_ICON_STYLES, type SidebarIconStyle } from '@shared/settings';
 import { resolveTheme, SYSTEM_THEME, THEMES, themeTokens, type Theme } from '@shared/themes';
 import type { AppStore } from '../store';
 import { Progress, Toggle } from './ui';
@@ -39,6 +40,9 @@ const transfers = [
   { name: 'Photos.zip', speed: '8.4 MiB/s', fraction: 0.72 },
   { name: 'Studio.mov', speed: '3.2 MiB/s', fraction: 0.36 },
 ];
+const SIDEBAR_ICON_LABELS: Record<SidebarIconStyle, string> = {
+  glass: 'Frosted glass', relay: 'Relay', 'neon-ink': 'Neon and ink', tiles: 'Tiles',
+};
 const swatches = ['green', 'amber', 'red', 'redLight', 'accent', 'accentLight', 'text', 'secondary', 'muted', 'borderStrong'] as const;
 
 function ThemePreview(props: { theme: Theme }) {
@@ -74,6 +78,7 @@ export function ThemePicker(props: { store: AppStore }) {
   const choice = () => props.store.settings().general.theme;
   const current = () => resolveTheme(choice(), props.store.prefersDark());
   const select = (theme: string) => void props.store.updateGeneral({ theme });
+  const icons = () => props.store.settings().general.sidebarIcons;
   return (
     <div class="theme-grid">
       <PreferencesHero>
@@ -88,6 +93,15 @@ export function ThemePicker(props: { store: AppStore }) {
       <div class="row system-choice"><Monitor size={16} />
         <Toggle label="Follow system appearance" checked={choice() === SYSTEM_THEME}
           onChange={(system) => select(system ? SYSTEM_THEME : current().id)} />
+      </div>
+      <div class="row system-choice"><PanelLeft size={16} />
+        Sidebar icons
+        <div class="segmented" role="group" aria-label="Sidebar icons">
+          <For each={SIDEBAR_ICON_STYLES}>{(style) => (
+            <button type="button" aria-pressed={icons() === style}
+              onClick={() => void props.store.updateGeneral({ sidebarIcons: style })}>{SIDEBAR_ICON_LABELS[style]}</button>
+          )}</For>
+        </div>
       </div>
       <div class="theme-options" role="radiogroup" aria-label="Theme">
         <For each={THEMES}>{(theme) => (

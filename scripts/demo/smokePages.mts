@@ -2,7 +2,7 @@ import { deepStrictEqual } from 'node:assert';
 import { until } from './cdp.mts';
 import type { launchDemo } from './launch.mts';
 import { DEMO_UNBOUND_MOUNT } from './fixtures.mts';
-import { openPage } from './pages.mts';
+import { openPage, PAGES } from './pages.mts';
 import { CDP_SHIFT_MODIFIER, type SmokeDriver } from './smokeDriver.mts';
 
 const flyout = ':popover-open .cujuju-select-flyout-panel';
@@ -503,6 +503,14 @@ export async function verifySettings({ page, abort, click, contains, key }: Smok
   if (!await page.eval("document.activeElement.matches('input[name=theme]:checked:focus-visible')")) {
     throw new Error('Theme selection lost keyboard focus.');
   }
+  const sidebarIcons = (style: string, relayGlyphs: number) => until(`${style} sidebar icons`, async () => (await page.eval<boolean>(`
+    !!document.querySelector('.sidebar[data-icons="${style}"]') && document.querySelectorAll('.sidebar .relay-glyph').length === ${relayGlyphs}
+  `)) || null, abort);
+  await sidebarIcons('glass', 0);
+  await click('Relay', '[aria-label="Sidebar icons"]');
+  await sidebarIcons('relay', PAGES.length);
+  await click('Frosted glass', '[aria-label="Sidebar icons"]');
+  await sidebarIcons('glass', 0);
   await click('Daemon & Security');
   await contains('rclone.conf encryption');
   await click('Notifications');
