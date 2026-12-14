@@ -128,11 +128,11 @@ export async function smoke(): Promise<string[]> {
     })()`);
     if (!verified) throw new Error('Phase 2 backend smoke assertions failed.');
     for (const reachable of [true, false]) {
-      await until('stop available', () => matches("!!document.querySelector('.daemon-controls .button:enabled')"), abort);
+      await until('stop available', () => matches("!!document.querySelector('.daemon-controls .icon-button:enabled')"), abort);
       await ui.click('Stop', '.titlebar');
       await ui.contains('rclone stopped', '.titlebar');
       if (!reachable) await app.daemon.close();
-      await until('ready to reconnect', () => matches("!!document.querySelector('.daemon-controls .button:enabled')"), abort);
+      await until('ready to reconnect', () => matches("!!document.querySelector('.daemon-controls .icon-button:enabled')"), abort);
       await ui.click('Reconnect', '.titlebar');
       if (reachable) await ui.contains('rclone running', '.titlebar');
     }

@@ -25,9 +25,7 @@
   font-size: var(--text-body);
   -webkit-app-region: no-drag;
 }
-.daemon-controls .button { min-height: var(--spacing-6); padding: 0 var(--spacing-2); }
-.build-card { padding: 0 var(--spacing-2); background: transparent; border: none; }
-.build-card:hover strong { color: var(--accent-text); }
+.build-card { align-self: stretch; padding: 0 var(--spacing-2); background: transparent; border: none; }
 .daemon-controls button:focus-visible { outline-offset: var(--border-width); }
 .status-dot[data-state='running'] { box-shadow: 0 0 0 var(--spacing-1) var(--color-green-subtle); }
 

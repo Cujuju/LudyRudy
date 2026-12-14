@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type Component } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
+import { Play, RotateCw, Square } from 'lucide-solid';
 import type { DataSource } from '@shared/ipc';
 import { SYSTEM_THEME } from '@shared/themes';
 import { TitleBar } from './components/TitleBar';
@@ -25,7 +26,8 @@ const PAGE_DATA: Record<Page, readonly DataSource[]> = {
 const STALE_LABELS: Record<DataSource, string> = {
   remotes: 'Remote list', mounts: 'Mounted drives', stats: 'Transfer stats', bandwidth: 'Bandwidth limit',
 };
-const isPage = (value: unknown): value is Page => typeof value === 'string' && Object.hasOwn(PAGES, value);
+const DAEMON_ICON_SIZE = 15;
+const isPage =(value: unknown): value is Page => typeof value === 'string' && Object.hasOwn(PAGES, value);
 const isSettingsSection = (value: string): value is SettingsSection => (SETTINGS_SECTIONS as readonly string[]).includes(value);
 const isScrollOffset = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
@@ -50,7 +52,8 @@ export function App(props: { maximized: boolean; onInitialMaximized?: (value: bo
   const busy = () => daemon()?.state === 'starting' || action.pending();
   const running = () => daemon()?.state === 'running';
   const attached = () => daemon()?.mode === 'attached';
-  const status = () => !running() && !attached() && store.snapshot()?.prereqs.rcloneInstalled === false ? 'not installed' : daemon()?.state;
+  const restartLabel = () => attached() && !running() ? 'Reconnect' : 'Restart';
+  const status = () =>!running() && !attached() && store.snapshot()?.prereqs.rcloneInstalled === false ? 'not installed' : daemon()?.state;
   const saved = readView('page', 'Dashboard', (v): v is Page | 'Mounts' | 'Remotes' => isPage(v) || v === 'Mounts' || v === 'Remotes');
   const [page, setPage] = createSignal<Page>(saved === 'Mounts' || saved === 'Remotes' ? 'Storage' : saved);
   let scroller!: HTMLElement;
@@ -119,17 +122,19 @@ export function App(props: { maximized: boolean; onInitialMaximized?: (value: bo
         <Show when={store.ready() && daemon()}>
           <div class="row daemon-controls">
             <button type="button" class="row build-card" onClick={() => openSettings('Updates')}
-              title={`LudyRudy ${build()?.version ?? '—'} · ${build()?.build ?? 'unstamped build'}${build()?.modified ? ' · modified' : ''} · Updates`}>
+              title={`rclone ${status()} · LudyRudy ${build()?.version ?? '—'} · ${build()?.build ?? 'unstamped build'}${build()?.modified ? ' · modified' : ''} · Updates`}>
               <StatusDot state={daemon()!.state} />
-              <strong aria-live="polite">rclone {status()}</strong>
+              <span class="visually-hidden" aria-live="polite">rclone {status()}</span>
             </button>
             <Show when={running() || !attached()}>
-              <button class="button" type="button" disabled={busy()} onClick={() => void action.run(running() ? window.api.stopDaemon : window.api.startDaemon)}>
-                {running() ? 'Stop' : 'Start'}
+              <button class="icon-button" type="button" aria-label={running() ? 'Stop' : 'Start'} title={running() ? 'Stop' : 'Start'}
+                disabled={busy()} onClick={() => void action.run(running() ? window.api.stopDaemon : window.api.startDaemon)}>
+                <Show when={running()} fallback={<Play size={DAEMON_ICON_SIZE} fill="currentColor" />}><Square size={DAEMON_ICON_SIZE} fill="currentColor" /></Show>
               </button>
             </Show>
-            <button class="button" type="button" disabled={busy()} onClick={() => void action.run(window.api.restartDaemon)}>
-              {attached() && !running() ? 'Reconnect' : 'Restart'}
+            <button class="icon-button" type="button" aria-label={restartLabel()} title={restartLabel()}
+              disabled={busy()} onClick={() => void action.run(window.api.restartDaemon)}>
+              <RotateCw size={DAEMON_ICON_SIZE} />
             </button>
           </div>
         </Show>

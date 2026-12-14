@@ -2,20 +2,21 @@ import { For, Show } from 'solid-js';
 import { ArrowLeftRight, ChevronLeft, ChevronRight, FolderOpen, HardDrive, LayoutDashboard, ScrollText, Settings } from 'lucide-solid';
 import { shortModifier } from '../lib/platform';
 
+/** Groups render separated by a divider; the last group sits at the bottom. */
 const NAVIGATION = [
-  { group: 'Storage', items: [
+  [
     { label: 'Dashboard', icon: LayoutDashboard },
     { label: 'Storage', icon: HardDrive },
     { label: 'Browser', icon: FolderOpen },
     { label: 'Transfers', icon: ArrowLeftRight },
-  ] },
-  { group: 'System', items: [
+  ],
+  [
     { label: 'Logs', icon: ScrollText },
     { label: 'Settings', icon: Settings },
-  ] },
+  ],
 ] as const;
 
-type NavItem = typeof NAVIGATION[number]['items'][number];
+type NavItem = typeof NAVIGATION[number][number];
 export type Page = NavItem['label'];
 
 const NAV_ICON_SIZE = 20;
@@ -32,8 +33,7 @@ export function Sidebar(props: {
       <For each={NAVIGATION}>{(group, index) => (
         <>
           <Show when={index() > 0}><div class="sidebar-divider" role="separator" /></Show>
-          <Show when={!props.collapsed}><div class="sidebar-group">{group.group}</div></Show>
-          <For each={group.items as readonly NavItem[]}>{(item) => (
+          <For each={group as readonly NavItem[]}>{(item) => (
             <button type="button" class="nav-btn" aria-label={item.label}
               title={props.collapsed ? `${item.label}${count(item.label) ? ` (${count(item.label)} active)` : ''}` : undefined}
               aria-current={props.page === item.label ? 'page' : undefined} onClick={() => props.navigate(item.label)} onDblClick={() => props.toggle()}>

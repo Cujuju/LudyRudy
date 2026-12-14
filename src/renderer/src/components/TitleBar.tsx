@@ -8,7 +8,7 @@ export function TitleBar(props: { maximized: boolean; children?: JSX.Element }) 
   return (
     <header class="titlebar" classList={{ mac: isMac }}>
       <div class="brand">
-        <img src="./relay.svg" alt="" width="24" height="24" />
+        <img src="./relay.svg" alt="" />
         <span class="wordmark" role="img" aria-label={APP_NAME} />
       </div>
       {props.children}
