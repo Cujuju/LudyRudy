@@ -25,7 +25,10 @@
   font-size: var(--text-body);
   -webkit-app-region: no-drag;
 }
-.build-card { align-self: stretch; padding: 0 var(--spacing-2); background: transparent; border: none; }
+/* Fits inside the title bar with room for the focus outline. */
+.daemon-controls button { height: var(--spacing-6); }
+.daemon-controls .icon-button { width: var(--spacing-6); }
+.build-card { padding: 0 var(--spacing-2); background: transparent; border: none; }
 .daemon-controls button:focus-visible { outline-offset: var(--border-width); }
 .status-dot[data-state='running'] { box-shadow: 0 0 0 var(--spacing-1) var(--color-green-subtle); }
 
