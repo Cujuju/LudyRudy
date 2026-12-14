@@ -61,7 +61,7 @@
   .storage-conduit .conduit-cipher.encrypted { grid-template-columns: auto minmax(0,1fr); }
   .storage-conduit .cipher-details { grid-area: 3 / 1 / 4 / 3; text-align: start; justify-self: start; }
 }
-.storage-workspace .work-column { display: flex; flex-direction: column; min-width: 0; gap: var(--spacing-3_5); }
+.storage-workspace .work-column { display: flex; flex-direction: column; min-width: 0; gap: var(--card-gap); }
 .storage-workspace .work-column > .ledger-heading { margin-top: var(--spacing-3); font-size: var(--text-body); }
 .remote-well, .other-mounts .ledger-row {
   border: var(--border-width) solid var(--color-border);

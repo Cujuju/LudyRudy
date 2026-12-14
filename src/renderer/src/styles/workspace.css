@@ -2,15 +2,15 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--inspector-width);
   align-items: start;
-  gap: var(--workspace-gap);
+  gap: var(--card-gap);
 }
-.work-column { display: grid; align-content: start; grid-template-columns: minmax(0,1fr); gap: var(--workspace-gap); }
+.work-column { display: grid; align-content: start; grid-template-columns: minmax(0,1fr); gap: var(--card-gap); }
 .inspector {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: var(--spacing-4);
-  padding: var(--spacing-4);
+  gap: var(--card-gap);
+  padding: var(--card-gap);
   border-radius: var(--radius-card);
   border: var(--border-width) solid var(--color-border);
   background: var(--color-surface-sunken);
@@ -59,13 +59,12 @@
   .job-list .section-header { grid-column: 1 / -1; }
 }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-/* Fits the viewport, so no reserved scrollbar gutter: sides match the bottom. */
-.page[aria-label='Dashboard'] { padding: var(--spacing-3); scrollbar-gutter: auto; }
+/* Denser card gap so the drive bay and lists fit the viewport. */
+.page[aria-label='Dashboard'] { --card-gap: var(--spacing-2); }
 .page[aria-label='Dashboard'] .page-content {
   display: flex;
   flex-direction: column;
   height: 100%;
-  gap: var(--card-gap);
   --section-header-height: 36px;
 }
 .page[aria-label='Dashboard'] .page-content > :is(.banner, .prerequisites, .setup-guide) { flex: none; }
@@ -89,7 +88,11 @@
   grid-template-columns: 18% minmax(0,1fr);
   align-items: safe center;
   overflow: auto;
-  padding: var(--spacing-1);
+  /* Room for the selection ring and the routes' outer padding, pulled back out so the card gaps hold. */
+  --drive-ring-width: 3px;
+  --route-pad: var(--spacing-2);
+  padding: 0 var(--drive-ring-width);
+  margin: calc(-1 * var(--route-pad)) calc(-1 * var(--drive-ring-width));
   /* Below the heading. farthest-side reaches zero at the top and bottom edges; the early midpoint eases the tail out. */
   --bay-glow-midpoint: 35%;
   background: radial-gradient(farthest-side at left, var(--color-accent-subtle), var(--bay-glow-midpoint), transparent);
@@ -104,7 +107,7 @@
   display: grid;
   grid-template-columns: minmax(0,1fr) 29% minmax(0,1.05fr);
   align-items: center;
-  padding: var(--spacing-2) 0 var(--spacing-2) var(--branch);
+  padding: var(--route-pad) 0 var(--route-pad) var(--branch);
   background: transparent;
   border: 0;
   text-align: left;
@@ -141,7 +144,7 @@
 .drive-art { width: 40px; flex: none; }
 .drive-node small, .drive-link small { display: block; color: var(--color-text-secondary); margin-top: var(--spacing-1); font-size: var(--text-xs); }
 .drive-route:hover .drive-node { border-color: var(--color-accent-border); }
-.drive-route[aria-pressed=true] .drive-node { border-color: var(--color-accent-light); box-shadow: 0 0 0 3px var(--color-accent-subtle); }
+.drive-route[aria-pressed=true] .drive-node { border-color: var(--color-accent-light); box-shadow: 0 0 0 var(--drive-ring-width) var(--color-accent-subtle); }
 .drive-link { position: relative; text-align: center; }
 .drive-link::before { content: ''; position: absolute; left: 0; top: 50%; width: 100%; height: var(--border-width); background: var(--color-accent-border); }
 .drive-link .chip { position: relative; gap: var(--spacing-1); padding: var(--spacing-1_5); background: var(--color-surface-sunken); border-radius: var(--radius-pill); }
@@ -216,12 +219,12 @@
   }
 }
 
-.page:is([aria-label='Storage'], [aria-label='Browser']) { padding: 0; scrollbar-gutter: auto; }
+.page:is([aria-label='Storage'], [aria-label='Browser']) { padding: 0; }
 .page[aria-label='Storage'] .page-content { display: flex; flex-direction: column; }
 :is(.storage-workspace, .browser-workspace).workspace { gap: 0; flex: 1; align-items: stretch; }
-:is(.storage-workspace, .browser-workspace) > :first-child { padding: var(--spacing-5) var(--spacing-6); }
+:is(.storage-workspace, .browser-workspace) > :first-child { padding: var(--card-gap); }
 :is(.storage-workspace, .browser-workspace) .inspector {
-  padding: var(--spacing-6) var(--spacing-5);
+  padding: var(--card-gap);
   border: 0;
   border-inline-start: var(--border-width) solid var(--color-border);
   border-radius: 0;
