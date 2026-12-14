@@ -43,7 +43,9 @@
   --page-max: 1320px;
   --settings-max: 860px;
   --setting-input-width: 420px;
+  /* Same gap on both axes. Dense card gap for the fit-to-viewport Dashboard; workspace gap elsewhere. */
   --card-gap: var(--spacing-2);
+  --workspace-gap: var(--spacing-4);
   --dot-size: 8px;
   --bar-height: 5px;
   --scrollbar-size: 10px;
