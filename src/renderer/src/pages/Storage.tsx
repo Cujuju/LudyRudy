@@ -190,8 +190,7 @@ export function Storage(props: PageProps) {
             {(name) => <RemoteRow {...props} name={name} selected={detail()} select={select} tree={tree()} visible={visible()} mountedOnly={mountedOnly()} open={setDrawer} />}
           </For>
           <Show when={otherProfiles().length || otherMounts().length}><section class="remote-well other-mounts" aria-labelledby="other-mounts-heading">
-            <header class="remote-name"><h2 id="other-mounts-heading">Other mounts</h2>
-              <small class="secondary">Not linked to a remote in this rclone configuration.</small></header>
+            <h2 id="other-mounts-heading">Other mounts</h2>
             <For each={otherProfiles().map((p) => p.id)}>{(id) =>
               <MountRow {...props} detailed profile={otherProfiles().find((p) => p.id === id)} edit={(profile) => setDrawer({ kind: 'mount', remote: profile.remote, profile })} />}</For>
             <For each={otherMounts()}>{(mount) => <MountRow {...props} external={mount} />}</For>

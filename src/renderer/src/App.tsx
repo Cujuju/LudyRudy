@@ -2,6 +2,9 @@ import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type Com
 import { Dynamic } from 'solid-js/web';
 import type { DataSource } from '@shared/ipc';
 import { SYSTEM_THEME } from '@shared/themes';
+import { TitleBar } from './components/TitleBar';
+import { StatusDot } from './components/ui';
+import { useAction } from './lib/actions';
 import { Sidebar, type Page } from './components/Sidebar';
 import { applyTheme } from './lib/format';
 import { readView, writeView } from './lib/persisted';
@@ -26,8 +29,28 @@ const isPage = (value: unknown): value is Page => typeof value === 'string' && O
 const isSettingsSection = (value: string): value is SettingsSection => (SETTINGS_SECTIONS as readonly string[]).includes(value);
 const isScrollOffset = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
-export function App(props: { onInitialMaximized?: (value: boolean) => void }) {
+function DaemonError(props: { message: string }) {
+  const [dismissed, setDismissed] = createSignal(false);
+  return (
+    <Show when={!dismissed()}>
+      <div class="banner error" role="alert">
+        <span>{props.message}</span>
+        <button type="button" class="text-button" onClick={() => setDismissed(true)}>Dismiss</button>
+      </div>
+    </Show>
+  );
+}
+
+export function App(props: { maximized: boolean; onInitialMaximized?: (value: boolean) => void }) {
   const store = createAppStore({ onInitialMaximized: (value) => props.onInitialMaximized?.(value) });
+  const action = useAction();
+  const daemon = () => store.snapshot()?.daemon;
+  const daemonError = () => !action.pending() && (action.message() || daemon()?.error);
+  const build = () => store.build();
+  const busy = () => daemon()?.state === 'starting' || action.pending();
+  const running = () => daemon()?.state === 'running';
+  const attached = () => daemon()?.mode === 'attached';
+  const status = () => !running() && !attached() && store.snapshot()?.prereqs.rcloneInstalled === false ? 'not installed' : daemon()?.state;
   const saved = readView('page', 'Dashboard', (v): v is Page | 'Mounts' | 'Remotes' => isPage(v) || v === 'Mounts' || v === 'Remotes');
   const [page, setPage] = createSignal<Page>(saved === 'Mounts' || saved === 'Remotes' ? 'Storage' : saved);
   let scroller!: HTMLElement;
@@ -91,35 +114,56 @@ export function App(props: { onInitialMaximized?: (value: boolean) => void }) {
   }
 
   return (
-    <div class="shell-body">
-      <Sidebar page={page()} collapsed={collapsed()} daemon={store.snapshot()?.daemon} prereqs={store.snapshot()?.prereqs}
-        build={store.build()} mounts={store.snapshot()?.mounts.length ?? 0}
-        jobs={store.snapshot()?.jobRuns.filter((run) => run.finishedAt === null).length ?? 0} navigate={navigate}
-        openUpdates={() => openSettings('Updates')} toggle={toggle} />
-      <main class="page" ref={scroller} tabindex="-1" aria-label={page()}
-        onScroll={rememberScroll}>
-        <div class="page-content" ref={content}>
-          <Show
-            when={store.ready()}
-            fallback={
-              <Show when={store.initError()} fallback={<p role="status">Loading LudyRudy…</p>}>
-                {(message) => (
-                  <div class="banner error" role="alert">
-                    <span>{message()}</span>
-                    <button type="button" class="button" disabled={store.initializing()} onClick={() => void store.retryInitialize()}>Retry</button>
-                  </div>
-                )}
-              </Show>
-            }
-          >
-            <Show when={store.error()}>{(message) => <p class="banner error" role="alert">{message()}</p>}</Show>
-            <Show when={store.settingsProblem()}>{(message) => <p class="banner error" role="alert">{message()}</p>}</Show>
-            <For each={PAGE_DATA[page()].filter((source) => store.snapshot()?.stale[source])}>{(source) =>
-              <p class="banner" role="status">{STALE_LABELS[source]} may be out of date. {store.snapshot()?.stale[source]}</p>}</For>
-            <Dynamic component={PAGES[page()]} store={store} navigate={navigate} />
-          </Show>
-        </div>
-      </main>
-    </div>
+    <>
+      <TitleBar maximized={props.maximized}>
+        <Show when={store.ready() && daemon()}>
+          <div class="row daemon-controls">
+            <button type="button" class="row build-card" onClick={() => openSettings('Updates')}
+              title={`LudyRudy ${build()?.version ?? '—'} · ${build()?.build ?? 'unstamped build'}${build()?.modified ? ' · modified' : ''} · Updates`}>
+              <StatusDot state={daemon()!.state} />
+              <strong aria-live="polite">rclone {status()}</strong>
+            </button>
+            <Show when={running() || !attached()}>
+              <button class="button" type="button" disabled={busy()} onClick={() => void action.run(running() ? window.api.stopDaemon : window.api.startDaemon)}>
+                {running() ? 'Stop' : 'Start'}
+              </button>
+            </Show>
+            <button class="button" type="button" disabled={busy()} onClick={() => void action.run(window.api.restartDaemon)}>
+              {attached() && !running() ? 'Reconnect' : 'Restart'}
+            </button>
+          </div>
+        </Show>
+      </TitleBar>
+      <div class="shell-body">
+        <Sidebar page={page()} collapsed={collapsed()} mounts={store.snapshot()?.mounts.length ?? 0}
+          jobs={store.snapshot()?.jobRuns.filter((run) => run.finishedAt === null).length ?? 0} navigate={navigate}
+          toggle={toggle} />
+        <Show when={daemonError()} keyed>{(message) => <DaemonError message={message} />}</Show>
+        <main class="page" ref={scroller} tabindex="-1" aria-label={page()}
+          onScroll={rememberScroll}>
+          <div class="page-content" ref={content}>
+            <Show
+              when={store.ready()}
+              fallback={
+                <Show when={store.initError()} fallback={<p role="status">Loading LudyRudy…</p>}>
+                  {(message) => (
+                    <div class="banner error" role="alert">
+                      <span>{message()}</span>
+                      <button type="button" class="button" disabled={store.initializing()} onClick={() => void store.retryInitialize()}>Retry</button>
+                    </div>
+                  )}
+                </Show>
+              }
+            >
+              <Show when={store.error()}>{(message) => <p class="banner error" role="alert">{message()}</p>}</Show>
+              <Show when={store.settingsProblem()}>{(message) => <p class="banner error" role="alert">{message()}</p>}</Show>
+              <For each={PAGE_DATA[page()].filter((source) => store.snapshot()?.stale[source])}>{(source) =>
+                <p class="banner" role="status">{STALE_LABELS[source]} may be out of date. {store.snapshot()?.stale[source]}</p>}</For>
+              <Dynamic component={PAGES[page()]} store={store} navigate={navigate} />
+            </Show>
+          </div>
+        </main>
+      </div>
+    </>
   );
 }

@@ -19,22 +19,16 @@
 .status-dot[data-state='running'] { background: var(--color-green); }
 .status-dot[data-state='starting'] { background: var(--color-amber); }
 .status-dot[data-state='error'] { background: var(--color-red-light); }
-.build-card {
-  position: absolute;
-  top: 0;
-  inset-inline-end: calc(3 * var(--window-control-width) + var(--spacing-5));
-  height: var(--titlebar-height);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-3);
-  background: transparent;
-  border: none;
+.daemon-controls {
+  margin-inline: auto var(--spacing-4);
+  gap: var(--spacing-1);
   font-size: var(--text-body);
   -webkit-app-region: no-drag;
 }
-.titlebar.mac + .shell-body .build-card { inset-inline-end: var(--spacing-5); }
+.daemon-controls .button { min-height: var(--spacing-6); padding: 0 var(--spacing-2); }
+.build-card { padding: 0 var(--spacing-2); background: transparent; border: none; }
 .build-card:hover strong { color: var(--accent-text); }
-.build-card:focus-visible { outline-offset: -3px; }
+.daemon-controls button:focus-visible { outline-offset: var(--border-width); }
 .status-dot[data-state='running'] { box-shadow: 0 0 0 var(--spacing-1) var(--color-green-subtle); }
 
 .transfer-pill {

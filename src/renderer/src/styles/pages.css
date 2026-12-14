@@ -1,22 +1,4 @@
-.telemetry {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-3) var(--spacing-4);
-  padding: var(--spacing-3) var(--spacing-4);
-  background: var(--color-surface-sunken);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-card);
-  font-variant-numeric: tabular-nums;
-}
-.telemetry-metrics { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-4); }
-.telemetry-metrics > .telemetry-unit + .telemetry-unit { padding-inline-start: var(--spacing-4); border-inline-start: var(--border-width) solid var(--color-border); }
-.telemetry-actions { margin-inline-start: auto; }
-.telemetry-unit { display: flex; gap: var(--spacing-3); align-items: center; }
-.telemetry-unit > svg { color: var(--color-accent-light); }
-.telemetry-unit strong { font-size: var(--text-header); }
-.telemetry-unit div > span { display: block; color: var(--color-text-secondary); font-size: var(--text-xs); }
-.telemetry .banner, .prerequisites .banner { flex: 1 0 100%; }
+.prerequisites .banner { flex: 1 0 100%; }
 .prerequisites {
   display: flex;
   justify-content: space-between;

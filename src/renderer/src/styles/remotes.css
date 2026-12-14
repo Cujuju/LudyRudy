@@ -68,19 +68,18 @@
 .options-menu-items .confirm { padding: var(--spacing-1) var(--options-menu-inset); }
 /* Neutral tint: these mounts sit outside the configuration the tinted wells describe. */
 .other-mounts { --well-tint: var(--color-text-muted); gap: var(--spacing-3); }
-.other-mounts > .remote-name { gap: var(--spacing-0_5); }
 .other-mounts .ledger-row { padding: 0; border: 0; }
 .other-mounts .ledger-row + .ledger-row { padding-top: var(--spacing-3); border-top: var(--border-width) solid var(--color-border); }
 .mount-facts { display: flex; flex-wrap: wrap; gap: var(--spacing-1) var(--spacing-3); margin: 0; }
 .mount-facts > div { display: flex; gap: var(--spacing-1); }
 .mount-facts dt { color: var(--color-text-secondary); }
 .mount-facts dd { color: var(--color-text); }
-.remote-well { background: var(--color-surface); }
+.remote-well { background: color-mix(in srgb, var(--color-surface) 50%, transparent); }
 .remote-well.selected { border-color: var(--color-accent-light); box-shadow: 0 0 0 2px var(--color-accent-subtle); }
 .remote-select { color: var(--color-text); text-align: start; padding: var(--spacing-1); border: 0; background: transparent; border-radius: var(--radius-btn); }
 .remote-select:hover { background: var(--color-nav-hover); }
 .remote-actions .button { font-size: var(--text-body); padding-inline: var(--spacing-2); }
-.vault-route { padding: var(--spacing-2); border-radius: var(--radius-btn); background: var(--route-grid), var(--color-surface-sunken); }
+.vault-route { padding: var(--spacing-2); }
 .vault-route .conduit-node { border: 0; padding: var(--spacing-1); }
 .storage-details .compact-ledger { padding: 0 0 var(--spacing-4); gap: var(--spacing-2); }
 .storage-details .button { white-space: normal; overflow-wrap: anywhere; }

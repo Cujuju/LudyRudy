@@ -6,7 +6,7 @@ import type { AppStore } from '../store';
 
 const CHART_WIDTH = 600;
 
-export function ThroughputGraph(props: { store: AppStore }) {
+export function ThroughputGraph(props: { store: AppStore; showLimit?: boolean }) {
   const gradient = createUniqueId();
   const stats = () => props.store.snapshot()?.stats;
   const [now, setNow] = createSignal(sampleTime(Date.now()));
@@ -26,7 +26,7 @@ export function ThroughputGraph(props: { store: AppStore }) {
   });
   return (
     <section class="panel throughput">
-      <div class="row secondary"><Activity size={16} />Transfer speed</div>
+      <div class="row secondary"><Activity size={16} />Transfer speed<Show when={props.showLimit}><span>· Cap {stats()?.bwLimit ?? 'off'}</span></Show></div>
       <strong>{formatSpeed(stats()?.speed ?? null)}</strong>
       <span class="secondary">{formatBytes(stats()?.bytes ?? null)} transferred</span>
       <div class="speed-chart">

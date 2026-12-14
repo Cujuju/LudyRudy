@@ -1,8 +1,5 @@
 import { For, Show } from 'solid-js';
 import { ArrowLeftRight, ChevronLeft, ChevronRight, FolderOpen, HardDrive, LayoutDashboard, ScrollText, Settings } from 'lucide-solid';
-import type { BuildInfo } from '@shared/buildInfo';
-import type { DaemonStatus, PrereqStatus } from '@shared/types';
-import { StatusDot } from './ui';
 import { shortModifier } from '../lib/platform';
 
 const NAVIGATION = [
@@ -25,18 +22,11 @@ const NAV_ICON_SIZE = 20;
 const TOGGLE_ICON_SIZE = 12;
 
 export function Sidebar(props: {
-  page: Page; collapsed: boolean; daemon?: DaemonStatus; prereqs?: PrereqStatus; build?: BuildInfo; mounts: number; jobs: number;
-  navigate: (page: Page) => void; openUpdates: () => void; toggle: () => void;
+  page: Page; collapsed: boolean; mounts: number; jobs: number;
+  navigate: (page: Page) => void; toggle: () => void;
 }) {
   const count = (page: Page) => page === 'Storage' ? props.mounts : page === 'Transfers' ? props.jobs : 0;
   const toggleLabel = () => `${props.collapsed ? 'Expand' : 'Collapse'} sidebar (${shortModifier}B)`;
-  const rcloneStatus = () => {
-    const daemon = props.daemon;
-    if (!daemon) return '—';
-    if (daemon.state === 'running') return `${daemon.mode} · running`;
-    return daemon.mode === 'managed' && props.prereqs?.rcloneInstalled === false ? 'not installed' : daemon.state;
-  };
-
   return (
     <nav class="sidebar" classList={{ collapsed: props.collapsed }} aria-label="Main navigation">
       <For each={NAVIGATION}>{(group, index) => (
@@ -54,12 +44,6 @@ export function Sidebar(props: {
           )}</For>
         </>
       )}</For>
-      <button type="button" class="build-card" onClick={() => props.openUpdates()}
-        title={`LudyRudy ${props.build?.version ?? '—'} · ${props.build?.build ?? 'unstamped build'}${props.build?.modified ? ' · modified' : ''} · Updates`}>
-        <StatusDot state={props.daemon?.state ?? 'stopped'} />
-        <strong>rclone {rcloneStatus()}</strong>
-        <span class="secondary">{props.daemon?.version ?? props.prereqs?.rcloneVersion}</span>
-      </button>
       <button type="button" class="sidebar-toggle" title={toggleLabel()} aria-label={toggleLabel()}
         aria-expanded={!props.collapsed} onClick={() => props.toggle()}>
         {props.collapsed ? <ChevronRight size={TOGGLE_ICON_SIZE} /> : <ChevronLeft size={TOGGLE_ICON_SIZE} />}
