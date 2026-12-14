@@ -114,6 +114,26 @@ button:disabled { opacity: var(--opacity-disabled); cursor: default; }
   box-shadow: inset 0 0 0 var(--border-width) var(--color-nav-active-ring);
 }
 .sidebar.collapsed .nav-btn { position: relative; justify-content: center; width: var(--rail-button-size); padding: 0; }
+/* Colour tile per page. Fixed hues so the white glyph keeps >= 3:1 on both stops in every theme. */
+.nav-tile {
+  --nav-tile-size: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--nav-tile-size);
+  height: var(--nav-tile-size);
+  border-radius: var(--radius-btn);
+  background: linear-gradient(160deg, var(--tile-from), var(--tile-to));
+  /* Top sheen plus a dark hairline so the tile edge holds on light sidebars. */
+  box-shadow: inset 0 var(--border-width) 0 rgb(255 255 255 / .28), inset 0 0 0 var(--border-width) rgb(0 0 0 / .14);
+  color: #fff;
+}
+.nav-tile[data-page='Dashboard'] { --tile-from: #8b7cff; --tile-to: #5b3fd6; }
+.nav-tile[data-page='Storage'] { --tile-from: #1e9be8; --tile-to: #2559d9; }
+.nav-tile[data-page='Browser'] { --tile-from: #dd7210; --tile-to: #c2410c; }
+.nav-tile[data-page='Transfers'] { --tile-from: #0e9f7e; --tile-to: #047857; }
+.nav-tile[data-page='Logs'] { --tile-from: #e64472; --tile-to: #b3134a; }
+.nav-tile[data-page='Settings'] { --tile-from: #78849a; --tile-to: #4b5563; }
 /* Collapse toggle: a tab centred on the sidebar's right edge, half over the page (Spillway's toggle). */
 .sidebar-toggle {
   position: absolute;

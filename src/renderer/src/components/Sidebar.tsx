@@ -19,7 +19,8 @@ const NAVIGATION = [
 type NavItem = typeof NAVIGATION[number][number];
 export type Page = NavItem['label'];
 
-const NAV_ICON_SIZE = 20;
+/** Glyph inside the colour tile; the tile size is --nav-tile-size in base.css. */
+const NAV_GLYPH_SIZE = 16;
 const TOGGLE_ICON_SIZE = 12;
 
 export function Sidebar(props: {
@@ -37,7 +38,7 @@ export function Sidebar(props: {
             <button type="button" class="nav-btn" aria-label={item.label}
               title={props.collapsed ? `${item.label}${count(item.label) ? ` (${count(item.label)} active)` : ''}` : undefined}
               aria-current={props.page === item.label ? 'page' : undefined} onClick={() => props.navigate(item.label)} onDblClick={() => props.toggle()}>
-              <item.icon size={NAV_ICON_SIZE} aria-hidden="true" />
+              <span class="nav-tile" data-page={item.label} aria-hidden="true"><item.icon size={NAV_GLYPH_SIZE} /></span>
               <Show when={!props.collapsed}><span>{item.label}</span></Show>
               <Show when={count(item.label)}><span class="nav-count" aria-label={`${count(item.label)} active`}>{count(item.label)}</span></Show>
             </button>
