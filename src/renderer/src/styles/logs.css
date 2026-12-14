@@ -1,6 +1,6 @@
 .page[aria-label='Logs'] .page-content { display: flex; flex-direction: column; height: 100%; }
 .logs-layout { flex: 1; min-height: 0; }
-.logs-layout { min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-3); font-variant-numeric: tabular-nums; }
+.logs-layout { min-width: 0; display: flex; flex-direction: column; gap: var(--card-gap); font-variant-numeric: tabular-nums; }
 .logs-layout .page-header { justify-content: flex-start; }
 .logs-layout .actions { margin-left: auto; }
 .log-timeline { padding: var(--spacing-3) var(--spacing-6) var(--spacing-2) var(--spacing-4); background: var(--color-surface-sunken); }
