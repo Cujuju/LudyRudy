@@ -1,17 +1,3 @@
-.remote-name { display: grid; line-height: 1.2; }
-.remote-well {
-  min-width: 0;
-  display: grid;
-  gap: var(--spacing-2);
-  padding: var(--spacing-3);
-  border: var(--border-width) solid color-mix(in srgb, var(--well-tint, var(--color-accent-light)) 32%, var(--color-border));
-  border-radius: var(--radius-card);
-}
-.remote-well.vault-well { --well-tint: var(--color-accent); }
-.vault-route { display: grid; gap: var(--spacing-3); min-width: 0; }
-.vault-route + .vault-route { border-top: var(--border-width) solid var(--color-border); padding-top: var(--spacing-3); }
-.remote-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--spacing-2); }
-.remote-heading strong { overflow-wrap: anywhere; }
 .conduit.storage-conduit { padding: 0; background: transparent; grid-template-columns: minmax(0,1fr) var(--spacing-4) minmax(0,1fr) var(--spacing-4) minmax(0,1fr); }
 .storage-conduit .conduit-node {
   display: grid;
@@ -66,28 +52,115 @@
 .options-menu-items .button { justify-content: flex-start; width: 100%; }
 .options-menu-items .action-danger { margin: 0; }
 .options-menu-items .confirm { padding: var(--spacing-1) var(--options-menu-inset); }
-/* Neutral tint: these mounts sit outside the configuration the tinted wells describe. */
-.other-mounts { --well-tint: var(--color-text-muted); gap: var(--spacing-3); }
-.other-mounts .ledger-row { padding: 0; border: 0; }
-.other-mounts .ledger-row + .ledger-row { padding-top: var(--spacing-3); border-top: var(--border-width) solid var(--color-border); }
 .mount-facts { display: flex; flex-wrap: wrap; gap: var(--spacing-1) var(--spacing-3); margin: 0; }
 .mount-facts > div { display: flex; gap: var(--spacing-1); }
 .mount-facts dt { color: var(--color-text-secondary); }
 .mount-facts dd { color: var(--color-text); }
-.remote-well { background: color-mix(in srgb, var(--color-surface) 50%, transparent); }
-.remote-well.selected { border-color: var(--color-accent-light); box-shadow: 0 0 0 2px var(--color-accent-subtle); }
-.remote-select { color: var(--color-text); text-align: start; padding: var(--spacing-1); border: 0; background: transparent; border-radius: var(--radius-btn); }
-.remote-select:hover { background: var(--color-nav-hover); }
-.remote-actions .button { font-size: var(--text-body); padding-inline: var(--spacing-2); }
-.vault-route { padding: var(--spacing-2); }
-.vault-route .conduit-node { border: 0; padding: var(--spacing-1); }
-.storage-details .compact-ledger { padding: 0 0 var(--spacing-4); gap: var(--spacing-2); }
-.storage-details .button { white-space: normal; overflow-wrap: anywhere; }
-.storage-details section { padding-top: var(--spacing-4); border-top: var(--border-width) solid var(--color-border); }
-@container page (min-width: 901px) {
-  .storage-details { position: sticky; top: 0; }
-}
 @container page (max-width: 1130px) {
   .storage-conduit .conduit-cipher.encrypted { grid-template-columns: auto minmax(0,1fr); }
   .storage-conduit .cipher-details { grid-area: 3 / 1 / 4 / 3; text-align: start; justify-self: start; }
+}
+.storage-workspace .work-column { display: flex; flex-direction: column; min-width: 0; gap: var(--spacing-3_5); }
+.storage-workspace .work-column > .ledger-heading { margin-top: var(--spacing-3); font-size: var(--text-body); }
+.remote-well, .other-mounts .ledger-row {
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+.remote-well.selected {
+  border-color: var(--color-accent-light);
+  box-shadow: 0 0 0 var(--border-width) var(--color-accent-light), 0 0 var(--spacing-5) var(--color-accent-subtle);
+}
+.remote-heading {
+  flex-wrap: wrap;
+  padding: var(--spacing-2) var(--spacing-4);
+  min-height: 54px;
+  font-size: var(--text-body);
+  border-radius: inherit;
+}
+.remote-heading:has(+ .vault-route) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.selected .remote-heading { background: var(--color-accent-subtle); }
+.remote-heading > span, .mount-identity .options-menu-trigger { margin-left: auto; }
+.remote-heading .status-dot { box-shadow: 0 0 0 var(--spacing-1) var(--color-green-subtle); }
+.remote-select, .vault-route { min-width: 0; border: 0; padding: 0; background: transparent; text-align: left; }
+.remote-select { border-radius: var(--radius-btn); max-width: 100%; }
+.remote-select:first-child strong { font-size: var(--text-header); font-weight: 600; }
+.remote-select:not(:first-child) { color: var(--accent-text); gap: var(--spacing-1); }
+.remote-select[aria-pressed=true]:not(:first-child) strong, .remote-select:hover strong { text-decoration: underline; text-underline-offset: var(--spacing-1); }
+.storage-logo {
+  display: grid;
+  place-items: center;
+  width: var(--control-height);
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-sunken);
+  border: var(--border-width) solid var(--color-border);
+}
+.vault-route {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(9rem,1fr) minmax(0,1.1fr);
+  align-items: center;
+  gap: var(--spacing-3);
+  min-height: 86px;
+  padding: var(--spacing-3) var(--spacing-4);
+  background: radial-gradient(var(--color-border) 1px, transparent 1.2px) center / var(--spacing-4) var(--spacing-4), radial-gradient(ellipse at center, var(--color-surface), var(--color-surface-sunken) 78%);
+  border-top: var(--border-width) solid var(--color-border);
+}
+.vault-route:last-child { border-radius: 0 0 var(--radius-card) var(--radius-card); }
+.vault-route:hover { box-shadow: inset 0 0 0 var(--border-width) var(--color-accent-light); }
+.vault-route small { display: block; color: var(--color-text-secondary); margin-top: var(--spacing-1); }
+.vault-route .path { font-size: var(--text-xs); }
+.vault-route b { font-size: var(--text-sm); font-weight: 600; }
+.route-access { color: var(--color-text-secondary); font-size: var(--text-body); font-weight: 600; }
+.route-access::before, .route-access::after {
+  content: '';
+  flex: 1;
+  height: var(--spacing-1_5);
+  background: radial-gradient(circle, currentColor 50%, transparent 60%) left center / var(--spacing-1_5) 100% no-repeat,
+    radial-gradient(circle, currentColor 50%, transparent 60%) right center / var(--spacing-1_5) 100% no-repeat,
+    linear-gradient(currentColor, currentColor) center / 96% var(--border-width) no-repeat;
+}
+.vault-route[aria-pressed=true] .route-access { color: var(--color-accent-light); }
+.route-access .encrypted {
+  color: var(--accent-text);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-accent-border);
+  border-radius: var(--radius-btn);
+  padding: var(--spacing-1) var(--spacing-2);
+}
+.storage-identity { gap: var(--spacing-4); }
+.storage-identity .storage-logo { width: 52px; background: var(--color-surface); --provider-icon-lg: var(--control-height); }
+.storage-identity h3 { font-size: 1.45em; letter-spacing: -.035em; }
+.storage-details section { border-top: var(--border-width) solid var(--color-border); padding-top: var(--spacing-4); }
+.storage-details section:not(.row) { display: grid; gap: var(--spacing-4); }
+.storage-details .cache-mode { text-transform: capitalize; }
+.storage-details .path { font-size: var(--text-body); }
+.storage-details .mount-actions { margin-top: auto; }
+.storage-details .button { white-space: normal; overflow-wrap: anywhere; padding-inline: var(--spacing-2); flex: 1 0 auto; }
+.storage-details .options-menu-trigger { min-height: var(--spacing-6); }
+.storage-details .storage-quota { display: grid; gap: var(--spacing-1); justify-items: start; }
+.storage-details .quota { width: 100%; font-size: var(--text-body); gap: var(--spacing-2); }
+.storage-details .quota-caption { font-size: inherit; }
+.storage-details .quota-caption strong { color: var(--color-text); }
+.compact-ledger .storage-quota { display: contents; }
+.delete-blocker { padding: var(--spacing-2); max-width: 18rem; overflow-wrap: anywhere; }
+.delete-blocker summary { cursor: pointer; }
+.other-mounts { display: grid; gap: var(--spacing-2); }
+.other-mounts .ledger-row { background: var(--color-surface-sunken); padding: var(--spacing-2) var(--spacing-3); }
+.unbound-profile { flex-wrap: wrap; font-size: var(--text-body); }
+.unbound-profile .drive-art { width: var(--control-height); }
+.unbound-profile small { margin-right: auto; font-size: inherit; }
+.storage-footer { margin-top: auto; flex-wrap: wrap; border-top: var(--border-width) solid var(--color-border); padding-top: var(--spacing-2); }
+.storage-footer .prerequisites, .storage-footer .prerequisites.warning { padding: 0; border: 0; background: transparent; font-size: var(--text-body); }
+.storage-footer .prerequisites strong { display: none; }
+.storage-footer .warning p { color: var(--color-text-secondary); }
+.storage-footer .button { border: 0; background: transparent; padding-inline: var(--spacing-1); font-size: var(--text-body); color: var(--color-text-secondary); }
+.storage-footer .button:hover { background: var(--color-nav-hover); color: var(--color-text); }
+.storage-footer > :last-child:not(.prerequisites) { margin-left: auto; }
+@container page (max-width: 620px) {
+  .vault-route { grid-template-columns: 1fr; }
+  .route-access { width: 75%; margin: auto; }
 }

@@ -179,3 +179,12 @@ export function sortIndexedEntries(entries: readonly IndexedEntry[], sort: SortS
     return diff !== 0 || key === 'name' ? diff * factor : compareNames(a.entry.name, b.entry.name);
   });
 }
+
+export const FOLDER_TILE_LIMIT = 4;
+
+export function splitListing(entries: readonly IndexedEntry[]) {
+  const folders: IndexedEntry[] = [];
+  const files: IndexedEntry[] = [];
+  for (const row of entries) (row.entry.isDir ? folders : files).push(row);
+  return { folders, files };
+}

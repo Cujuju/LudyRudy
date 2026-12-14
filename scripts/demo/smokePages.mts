@@ -84,7 +84,7 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   await page.eval(`[...document.querySelectorAll('${unbound} button')]
     .find((button) => button.textContent.trim() === 'Bind to this configuration').focus()`);
   await key('Enter');
-  await contains('Mount', unbound);
+  await contains('Media Library', unbound);
   await until('bound mount retains row focus', async () => (await page.eval<boolean>(
     `document.activeElement?.matches('${unbound}')`,
   )) || null, abort);
@@ -92,15 +92,16 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
     settings.mounts.find(({ id }) => id === ${JSON.stringify(DEMO_UNBOUND_MOUNT)})?.configId === snapshot.daemon.configId)`)) {
     throw new Error('Binding did not save the verified daemon configuration.');
   }
-  const archive = '[data-mount="archive-bucket"]';
-  const personalVault = '[data-mount="personal-vault"]';
-  await openOptions({ page, abort, click }, personalVault);
+  const inspector = '.storage-details';
+  await openOptions({ page, abort, click }, inspector);
   if (await page.eval(`[...document.querySelectorAll('${optionsMenu} button')].some((button) => button.textContent === 'Open folder')`)) {
     throw new Error('Attached mount exposed the local Open folder action.');
   }
   await pressOutside({ page });
   await until('outside click closes mount options', async () => (await optionsMenuOpen(page, false)) || null, abort);
-  await openOptions({ page, abort, click }, archive);
+  await click('Archive Bucket', '.remote-well');
+  await contains('Archive Bucket', inspector);
+  await openOptions({ page, abort, click }, inspector);
   await click('Edit mount profile', optionsMenu);
   const titleBarClear = await page.eval<boolean>(`(() => {
     const title = document.querySelector('.titlebar');
@@ -115,7 +116,7 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   }
   await input('dialog input', 'Unsaved archive');
   await click('Close drawer', 'dialog[open]');
-  await openOptions({ page, abort, click }, archive);
+  await openOptions({ page, abort, click }, inspector);
   await contains('Archive Bucket', optionsMenu);
   await click('Edit mount profile', optionsMenu);
   const customSize = await page.eval<string>(`document.querySelector('dialog [aria-label="Custom cache max size"]')?.value`);
@@ -143,12 +144,12 @@ export async function verifyMounts({ page, abort, click, contains, input, key }:
   await until('mount options saved', async () => (await page.eval<boolean>(`window.api.initialize().then(({settings}) =>
     settings.mounts.some((mount) => mount.id === 'archive-bucket' && mount.vfsCacheMaxSize === '10G' &&
       mount.vfsOpts?.DirCacheTime === '10m' && !mount.mountOpts))`)) || null, abort);
-  await click('Mount', archive);
-  await contains('Unmount', archive);
-  await openOptions({ page, abort, click }, archive);
+  await click('Mount', inspector);
+  await contains('Unmount', inspector);
+  await openOptions({ page, abort, click }, inspector);
   await click('Refresh VFS cache', optionsMenu);
   await contains('VFS cache refreshed.');
-  await click('Unmount', archive);
+  await click('Unmount', inspector);
   await contains('Drive unmounted.');
   await page.send('Emulation.setEmulatedMedia', { features: [] });
 }
@@ -176,7 +177,8 @@ async function verifyRemoteFolderDrawers({ page, abort, click, contains, escape,
   const expectSubfolder = (browse: string, value: string) => waitFor(`${value} in drawer subfolder field`,
     `document.querySelector('${subfolder(browse)}')?.value === ${JSON.stringify(value)}`);
 
-  await click('Add mount', drive);
+  await click('gdrive', drive);
+  await click('Add mount', '.storage-details');
   await contains('Mount point', drawer);
   const mountTrigger = `${drawer} button[aria-label="${mountBrowse}"]`;
   await page.eval(`document.querySelector('${mountTrigger}').focus()`);
@@ -191,7 +193,7 @@ async function verifyRemoteFolderDrawers({ page, abort, click, contains, escape,
   await expectSubfolder(mountBrowse, 'Photos');
   await click('Close drawer', drawer);
 
-  await click('Create vault', drive);
+  await click('Create vault', '.storage-details');
   await contains('Vault password', drawer);
   await click('Generate password', drawer);
   await waitFor('generated password', 'document.querySelector("dialog input[type=password]")?.value.length === 64');
@@ -221,7 +223,8 @@ async function verifyRemoteFolderDrawers({ page, abort, click, contains, escape,
       await window.api.mkdir({ sessionId, configId }, { remote: 'smoke-smb', path: '' }, 'Personal-Drive');
     })()`);
     await contains('smoke-smb', smb);
-    await click('Create vault', smb);
+    await click('smoke-smb', smb);
+    await click('Create vault', '.storage-details');
     await waitFor('SMB preselected as vault storage', `${storageRemote} === 'smoke-smb'`);
     await contains('This remote requires a bucket or share subfolder.', `${drawer} .field-hint`);
     await click(storageBrowse, drawer);
@@ -248,7 +251,9 @@ async function verifyRemoteFolderDrawers({ page, abort, click, contains, escape,
   }
   await waitFor('temporary SMB remote removed', `!document.querySelector('${smb}')`);
 
-  await click('Edit vault', vault);
+  await click('gdrive-vault', vault);
+  await click('Vault options', '.storage-details');
+  await click('Edit vault', '.options-menu');
   await waitFor('Drive selected as existing vault storage', `${storageRemote} === 'gdrive'`);
   await expectSubfolder(storageBrowse, 'vault');
   await click(storageBrowse, drawer);
@@ -263,26 +268,21 @@ async function verifyRemoteFolderDrawers({ page, abort, click, contains, escape,
 export async function verifyRemotes(driver: SmokeDriver) {
   const { page, abort, click, contains, escape, input, key } = driver;
   await openPage(page, 'Storage', abort);
-  const vault = '[data-remote="gdrive"] > [data-remote="gdrive-vault"]';
+  const vault = '[data-remote="gdrive"]';
+  await click('gdrive-vault', vault);
   if (!await page.eval(`(() => {
     const card = document.querySelector('${vault}');
-    const nodes = [...(card?.querySelectorAll('.conduit-node') ?? [])];
-    return card?.querySelector('.remote-heading .chip.encrypted')?.textContent === 'Encrypted'
-      && card.querySelector('.conduit-cipher .cipher-details')?.textContent.includes('standard filenames')
-      && card.querySelectorAll('.remote-heading').length === 1 && !card.querySelector('.mount-route, [popovertarget]') && nodes.length === 3
-      && nodes.every((node) => node.clientHeight === nodes[0].clientHeight && Math.abs(node.clientWidth - nodes[0].clientWidth) <= 1);
-  })()`)) throw new Error('Vault must be nested under its storage remote with its badge and equal-sized route cards.');
-  const filterMounted = (value: string) => page.eval(`(() => {
-    const filter = document.querySelector('[aria-label="Filter storage"]');
-    filter.value = ${JSON.stringify(value)};
-    filter.dispatchEvent(new Event('change'));
-  })()`);
-  await filterMounted('mounted');
-  if (!await page.eval(`!!document.querySelector('${vault} .conduit-node:first-child button') &&
-    !!document.querySelector('${vault} .conduit-node:last-child [title^="Browse gdrive-vault:"]') &&
-    !document.querySelector('[data-profile="archive-bucket"]')`)) throw new Error('Mounted filter or route controls are misplaced.');
-  await filterMounted('all');
-  const profile = vault + ' > [data-profile="personal-vault"]';
+    const route = card.querySelector('[data-mount="personal-vault"]');
+    return !card.querySelector('.remote-well') && card.querySelectorAll('.remote-heading').length === 1 &&
+      ['Personal Vault', 'Encrypted', 'gdrive:vault'].every(text => route?.textContent.includes(text)) &&
+      document.querySelector('.storage-details .properties').textContent.includes('standard');
+  })()`)) throw new Error('The provider must show one encrypted drive route with its details in the inspector.');
+  await click('Mounted', '[aria-label="Filter storage"]');
+  if (!await page.eval(`!!document.querySelector('${vault} [data-mount="personal-vault"]') &&
+    !!document.querySelector('.storage-details [title^="Browse gdrive-vault:"]') &&
+    !document.querySelector('[data-mount="archive-bucket"]')`)) throw new Error('Mounted filter or route controls are misplaced.');
+  await click('All storage', '[aria-label="Filter storage"]');
+  const profile = '.storage-details';
   await openOptions({ page, abort, click }, profile);
   await click('Edit mount profile', optionsMenu);
   if (!await page.eval(`document.querySelector('dialog[open] input')?.value === 'Personal Vault'`)) throw new Error('Wrong mount profile opened.');
@@ -310,7 +310,8 @@ export async function verifyRemotes(driver: SmokeDriver) {
   await click('Test connection');
   await contains('Connection passed.');
   await verifyRemoteFolderDrawers(driver, vault);
-  await click('Use as template', vault);
+  await click('Vault options', '.storage-details');
+  await click('Use as template', '.options-menu');
   await contains('gdrive-vault (encrypted)', 'dialog[open]');
   if (!await page.eval<boolean>(`document.querySelector('dialog input.path')?.value === 'vault' &&
     [...document.querySelectorAll('dialog input[type=password]')].every((field) => field.value === '')`)) {
@@ -375,8 +376,10 @@ export async function verifyRemotes(driver: SmokeDriver) {
   await page.send('Emulation.clearDeviceMetricsOverride');
   if (!drawerScrolls) throw new Error('Drawer overflowed the viewport or failed to scroll.');
   await click('Close drawer', 'dialog[open]');
-  const editRemote = (name: string) => page.eval(`[...document.querySelectorAll('.remote-actions button')]
-    .find((button) => button.getAttribute('aria-label') === 'Edit' && button.closest('[data-remote]').dataset.remote === ${JSON.stringify(name)}).click()`);
+  const editRemote = async (name: string) => {
+    await click(name, '.remote-well');
+    await click('Edit', '.storage-details');
+  };
   await editRemote('nas-sftp');
   await until('SFTP edit projects configured port and boolean while keeping its host write-only', async () => (await page.eval<boolean>(`(() => {
     const drawer = document.querySelector('dialog[aria-label="Edit remote"]');

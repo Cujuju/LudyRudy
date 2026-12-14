@@ -7,8 +7,6 @@ import { useAction } from '../lib/actions';
 import { providerName, storageProvider } from '../lib/remotes';
 
 export function StorageSummary(props: { remote: RemoteSummary; remotes: readonly RemoteSummary[] }) {
-  const [quota, setQuota] = createSignal<RemoteQuota>();
-  const action = useAction();
   return (
     <div class="compact-ledger">
       <div class="ledger-heading">
@@ -17,16 +15,30 @@ export function StorageSummary(props: { remote: RemoteSummary; remotes: readonly
           <strong>{props.remote.name}</strong>
           <Show when={props.remote.isCrypt}><span class="chip encrypted">Encrypted</span></Show>
         </div>
-        <Show when={!quota()}><button type="button" class="text-button" disabled={action.pending()} onClick={() => void action.run(async () => {
-          setQuota(await untrack(() => window.api.quota(props.remote.name)));
-        })}>{action.pending() ? 'Loading…' : 'Check quota'}</button></Show>
       </div>
       <Show when={props.remote.config.remote} fallback={<span class="secondary">{providerName(props.remote.type)}</span>}>
         {(target) => <span class="row path secondary selectable">
           <ProviderIcon type={storageProvider(props.remote, props.remotes)} size="sm" />{target()}
         </span>}
       </Show>
-      <Show when={quota()}>{(value) => <Quota value={value()} label={`${props.remote.name} storage used`} />}</Show>
+      <StorageQuota remote={props.remote} />
+    </div>
+  );
+}
+
+export function StorageQuota(props: { remote: RemoteSummary; title?: string }) {
+  const [quota, setQuota] = createSignal<RemoteQuota>();
+  const action = useAction();
+  return (
+    <div class="storage-quota">
+      <Show when={!quota()}>
+        <button type="button" class="text-button" disabled={action.pending()} onClick={() => void action.run(async () => {
+          setQuota(await untrack(() => window.api.quota(props.remote.name)));
+        })}>{action.pending() ? 'Loading…' : 'Check quota'}</button>
+      </Show>
+      <Show when={quota()}>{(value) =>
+        <Quota value={value()} title={props.title} label={`${props.remote.name} storage used`} />
+      }</Show>
       <Feedback action={action} />
     </div>
   );

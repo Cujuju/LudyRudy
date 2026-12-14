@@ -31,6 +31,13 @@ export function formatDuration(value: number | null): string {
   return minutes ? `${minutes}m ${seconds % SECONDS_PER_MINUTE}s` : `${seconds}s`;
 }
 
+const dayFormat = new Intl.DateTimeFormat(appLocale(), { dateStyle: 'medium' });
+
+export function formatDate(value: string): string {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? dayFormat.format(time) : unavailable;
+}
+
 export function formatTime(value: string): string {
   if (!value) return unavailable;
   const date = new Date(value);

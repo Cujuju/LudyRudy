@@ -218,19 +218,17 @@ export function FileTable(props: {
         <colgroup>
           <col />
           <For each={props.columns}>{(col) => <col class="file-metadata-column" data-column={col.key} />}</For>
-          <col class="file-actions-column" />
         </colgroup>
         <thead ref={header}>
           <tr aria-rowindex={1}>
             <SortHeader label="Name" sortKey="name" sort={props.sort} onSort={props.onSort} />
             <For each={props.columns}>{(col) => <SortHeader label={col.label} sortKey={col.key} sort={props.sort} onSort={props.onSort} />}</For>
-            <th>Actions</th>
           </tr>
         </thead>
         <tbody>
           <For each={visible().rows}>{(row) => typeof row === 'string' ? (
             <tr aria-hidden="true" class="virtual-spacer">
-              <td colSpan={props.columns.length + 2} style={{ height: `${visible().offsets.get(row)}px` }} />
+              <td colSpan={props.columns.length + 1} style={{ height: `${visible().offsets.get(row)}px` }} />
             </tr>
           ) : (
             <tr data-entry={row.entry.path} classList={{ selected: props.selected === row }} aria-rowindex={visible().offsets.get(row)}

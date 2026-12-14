@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RemoteEntry } from '@shared/types';
-import { classifyEntry, indexEntries, isBrowserColumnList, nextSort, sortIndexedEntries } from './fileTypes';
+import { classifyEntry, indexEntries, isBrowserColumnList, nextSort, sortIndexedEntries, splitListing } from './fileTypes';
 
 function entry(overrides: Partial<RemoteEntry> & { name: string }): RemoteEntry {
   return {
@@ -122,4 +122,15 @@ describe('sortIndexedEntries', () => {
     expect(isBrowserColumnList(['type', 'bogus'])).toBe(false);
     expect(isBrowserColumnList('type')).toBe(false);
   });
+});
+
+it('keeps every folder and file exactly once in listing order, including duplicate names and folders past the tiles', () => {
+  const entries = indexEntries([
+    entry({ name: 'same', id: 'first' }), entry({ name: 'same', id: 'second' }),
+    ...Array.from({ length: 7 }, (_, i) => entry({ name: String(i), isDir: true })),
+  ]);
+  const { files, folders } = splitListing(entries);
+  expect(files).toEqual(entries.slice(0, 2));
+  expect(folders).toEqual(entries.slice(2));
+  expect(folders[0]).toBe(entries[2]);
 });

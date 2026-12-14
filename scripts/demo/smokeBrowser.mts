@@ -11,6 +11,18 @@ export async function verifyBrowser(
   { page, abort, click, contains, escape, input, key }: SmokeDriver, daemon: DemoDaemon,
 ) {
   await openPage(page, 'Browser', abort);
+  if (!await page.eval(`document.querySelectorAll('.folder-tile').length === 4 &&
+    document.querySelectorAll('.file-table [data-entry]').length === 1 &&
+    !!document.querySelector('.file-table [data-entry="schedule.pdf"]')`)) throw new Error('List view duplicated folders or lost the file.');
+  await click('New folder');
+  await input('dialog textarea', 'Zebra');
+  await click('Create folder', 'dialog[open]');
+  await contains('Show all 5 folders', '.folder-shelf');
+  await click('Show all 5 folders');
+  await contains('Zebra', '.file-table');
+  if (!await page.eval(`document.querySelectorAll('.file-table [data-entry]').length === 5 &&
+    !document.querySelector('.folder-tile, .file-table [data-entry="schedule.pdf"]')`)) throw new Error('Folder overflow did not show all folders exactly once.');
+  await click('Back to files');
   const placeholderVisible = await page.eval<boolean>(`(() => {
     const field = document.querySelector('input[aria-label="Filter filenames"]');
     const placeholder = getComputedStyle(field, '::placeholder');
@@ -41,7 +53,7 @@ export async function verifyBrowser(
   if (!await page.eval(`JSON.parse(localStorage.getItem('ludyrudy.view.browser.viewport')).path === 'Photos'`)) {
     throw new Error('Grid navigation did not persist the loaded directory.');
   }
-  await click('gdrive:', '.breadcrumbs');
+  await click('Root', '.breadcrumbs');
   await contains('schedule.pdf', '.file-grid');
   await click('List view');
   await page.eval("document.querySelector('.file-table button.file-name').focus()");
@@ -55,27 +67,29 @@ export async function verifyBrowser(
   await setPath('Documents/Smoke folder');
   await click('Create folder', 'dialog[open]');
   await contains('Smoke folder');
-  await click('Rename or move', 'tr[data-entry="Documents/Smoke folder"]');
+  await click('Details for Smoke folder', '.folder-shelf');
+  await click('Rename or move', '.file-details');
   await setPath('Documents//./Renamed folder/');
   await page.eval("document.querySelector('dialog textarea').focus()");
   await key('Enter');
   await contains('Renamed folder');
-  await click('Delete', 'tr[data-entry="Documents/Renamed folder"]');
+  await click('Details for Renamed folder', '.folder-shelf');
+  await click('Delete', '.file-details');
   await contains('and everything inside it?', 'dialog[open]');
   await escape();
   await until('Delete focus restored after Escape', async () => (await page.eval<boolean>(`
-    document.activeElement?.matches('tr[data-entry="Documents/Renamed folder"] button[aria-label="Delete"]')
+    document.activeElement?.matches('.file-details button[aria-label="Delete"]')
   `)) || null, abort);
   await key('Enter');
   await contains('and everything inside it?', 'dialog[open]');
   await page.eval("document.querySelector('dialog[open] button[type=submit]').focus()");
   await key('Enter');
   await until('folder deletion restores file-row focus', async () => (await page.eval<boolean>(`
-    !document.querySelector('dialog[open], tr[data-entry="Documents/Renamed folder"]') &&
+    !document.querySelector('dialog[open], .folder-tile[data-entry="Documents/Renamed folder"]') &&
     document.activeElement?.matches('tr[data-entry="Documents/field-notes.txt"] button')
   `)) || null, abort);
 
-  await click('Rename or move', 'tr[data-entry="Documents/field-notes.txt"]');
+  await click('Rename or move', '.file-details');
   daemon.replaceBrowserListing();
   await contains('new-root-file.txt');
   if (await page.eval("!!document.querySelector('dialog[open]')")) {
@@ -84,7 +98,9 @@ export async function verifyBrowser(
 
   const deleteWithFailedRefresh = async (path: string, focused: string) => {
     const row = `tr[data-entry=${JSON.stringify(path)}]`;
-    await page.eval(`document.querySelector(${JSON.stringify(`${row} button[aria-label="Delete"]`)}).focus()`);
+    await page.eval(`document.querySelector(${JSON.stringify(`${row} button.file-name`)}).focus()`);
+    await key('Enter');
+    await page.eval(`document.querySelector('.file-details button[aria-label="Delete"]').focus()`);
     await key('Enter');
     await contains(`Delete ${path.split('/').at(-1)}?`, 'dialog[open]');
     daemon.failBrowserListingAfterDelete(path);
@@ -109,20 +125,20 @@ export async function verifyLargeBrowserListing(
   await click('Refresh');
   await contains('Large listing');
   await click('Large listing');
-  const firstDelete = 'tr[aria-rowindex="2"] button[aria-label="Delete"]';
+  const firstFile = 'tr[aria-rowindex="2"] button.file-name';
   const lastRow = `tr[aria-rowindex="${largeCount + 1}"]`;
   await until('first row of 650,000 files', async () => (await page.eval<boolean>(`
-    !!document.querySelector(${JSON.stringify(`table[aria-rowcount="${largeCount + 1}"] ${firstDelete}`)})
+    !!document.querySelector(${JSON.stringify(`table[aria-rowcount="${largeCount + 1}"] ${firstFile}`)})
   `)) || null, abort);
   await page.eval(`(() => {
-    document.querySelector(${JSON.stringify(firstDelete)}).focus();
+    document.querySelector(${JSON.stringify(firstFile)}).focus();
     const viewport = document.querySelector(${JSON.stringify(fileList)});
     viewport.scrollTop = viewport.scrollHeight;
   })()`);
   await until('visible final row 650001 with first row pinned', async () => (await page.eval<boolean>(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
     const row = viewport.querySelector(${JSON.stringify(lastRow)});
-    return row && document.activeElement?.matches(${JSON.stringify(firstDelete)}) &&
+    return row && document.activeElement?.matches(${JSON.stringify(firstFile)}) &&
       row.getBoundingClientRect().bottom <= viewport.getBoundingClientRect().top + viewport.clientHeight &&
       row.getBoundingClientRect().top >= viewport.querySelector('thead th').getBoundingClientRect().bottom &&
       viewport.querySelector('tbody').getBoundingClientRect().height <= ${MAX_VIRTUAL_HEIGHT_PX};
@@ -148,7 +164,7 @@ export async function verifyLargeBrowserListing(
     });
     const next = lastVisible?.nextElementSibling;
     if (!lastVisible || !next?.matches('tr[aria-rowindex]') || next.getBoundingClientRect().bottom <= bottom) return null;
-    lastVisible.querySelector('button[aria-label="Delete"]').focus();
+    lastVisible.querySelector('button.file-name').focus();
     return Number(lastVisible.getAttribute('aria-rowindex'));
   })()`), abort);
   await key('Tab');
@@ -244,7 +260,7 @@ export async function verifyLargeBrowserListing(
   })()`);
   await until('narrow viewport with horizontal overflow at top', async () => (await page.eval<boolean>(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
-    const button = viewport.querySelector(${JSON.stringify(firstDelete)});
+    const button = viewport.querySelector(${JSON.stringify(firstFile)});
     if (!button || viewport.scrollWidth <= viewport.clientWidth) return false;
     button.focus();
     viewport.scrollLeft = viewport.scrollWidth;
@@ -254,7 +270,7 @@ export async function verifyLargeBrowserListing(
   await until('pinned first row with horizontal scroll at bottom', async () => (await page.eval<boolean>(`(() => {
     const viewport = document.querySelector(${JSON.stringify(fileList)});
     return !!viewport.querySelector(${JSON.stringify(lastRow)}) &&
-      document.activeElement?.matches(${JSON.stringify(firstDelete)}) && viewport.scrollLeft > 0;
+      document.activeElement?.matches(${JSON.stringify(firstFile)}) && viewport.scrollLeft > 0;
   })()`)) || null, abort);
   await key('Tab');
   await until('Tab across spacer reveals focused control horizontally and vertically', async () => (await page.eval<boolean>(`(() => {
