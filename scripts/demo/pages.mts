@@ -4,8 +4,8 @@ export const PAGES = ['Dashboard', 'Storage', 'Browser', 'Transfers', 'Logs', 'S
 
 const LIVE_CONTENT: Record<typeof PAGES[number], string[]> = {
   Dashboard: ['Active drive bay', 'Personal Vault', '768 MiB'],
-  Storage: ['gdrive-vault', 'gdrive:vault', 'standard filenames'],
-  Browser: ['schedule.pdf', '42 GiB used'],
+  Storage: ['gdrive-vault', 'gdrive:vault', 'Personal Vault'],
+  Browser: ['schedule.pdf', '42 GiB / 100 GiB'],
   Transfers: ['Photos/field-trip.zip', 'Photos to Encrypted Vault', 'Work Mirror', 'Photos/reports.zip'],
   Logs: ['Attached to rclone'],
   Settings: ['Window behavior', 'Start minimized'],

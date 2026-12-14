@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js';
-import { ExternalLink, X } from 'lucide-solid';
+import { CircleAlert, ExternalLink, X } from 'lucide-solid';
 import { useAction } from '../lib/actions';
 import { readView, writeView } from '../lib/persisted';
 import { Feedback } from './ui';
@@ -18,15 +18,17 @@ export function DriveClientTip(props: { show: boolean }) {
   };
   return (
     <Show when={props.show && !dismissed()}>
-      <div class="banner" role="note">
-        <span>
+      <div class="banner drive-tip" role="note">
+        <CircleAlert size={15} />
+        <details>
+          <summary>Drive’s shared client ID can slow folder listings.</summary>
           This Google Drive remote uses rclone's shared client ID. Every rclone user shares its API quota, so Google
           rate-limits it and folder listings can stall. rclone is also retiring the shared client. Use your own client ID
-          for faster listings.{' '}
-          <button type="button" class="text-button" onClick={() => void action.run(() => window.api.openExternal(CLIENT_ID_GUIDE))}>
-            Create a client ID <ExternalLink size={13} aria-hidden="true" />
-          </button>
-        </span>
+          for faster listings.
+        </details>
+        <button type="button" class="text-button" onClick={() => void action.run(() => window.api.openExternal(CLIENT_ID_GUIDE))}>
+          Create a client ID <ExternalLink size={13} aria-hidden="true" />
+        </button>
         <button type="button" class="icon-button" aria-label="Dismiss Google Drive client tip" onClick={dismiss}><X size={16} /></button>
       </div>
       <Feedback action={action} />

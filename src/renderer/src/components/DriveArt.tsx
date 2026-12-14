@@ -6,7 +6,7 @@ export function DriveArt(props: { encrypted?: boolean; mounted: boolean }) {
     <svg class="drive-art" viewBox="0 0 80 70" aria-hidden="true">
       <defs>
         <linearGradient id={id} x2="0" y2="1">
-          <stop stop-color={props.encrypted ? 'var(--color-green)' : 'var(--color-accent-light)'} />
+          <stop stop-color={!props.mounted ? 'var(--color-text-secondary)' : props.encrypted ? 'var(--color-green)' : 'var(--color-accent-light)'} />
           <stop offset="1" stop-color="var(--color-surface-input)" />
         </linearGradient>
         <linearGradient id={id + 'face'} x2="0" y2="1">

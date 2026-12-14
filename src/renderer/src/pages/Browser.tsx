@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createSignal, Index, on, onCleanup, Show, untrack } from 'solid-js';
 import { BrowserDetails, FileGrid, FolderShelf, GRID_PAGE_SIZE } from './BrowserDetails';
 import { BrowserEntryCells, ColumnPicker } from './BrowserTableControls';
-import { ChevronRight, FolderPlus, Grid2X2, List, RefreshCw, Upload } from 'lucide-solid';
+import { ArrowLeftRight, ChevronRight, FolderPlus, Grid2X2, List, RefreshCw, Upload } from 'lucide-solid';
 import type { DirectoryRef, RemoteEntry } from '@shared/types';
 import { DriveClientTip } from '../components/DriveClientTip';
 import { ProviderIcon } from '../components/ProviderIcon';
@@ -17,7 +17,7 @@ import {
   openDirectoryTarget, persistedBrowserView, type BrowserTarget,
 } from '../lib/browserNavigation';
 import {
-  BROWSER_COLUMNS, DEFAULT_BROWSER_COLUMNS, indexEntries, isBrowserColumnList, nextSort, sortIndexedEntries,
+  BROWSER_COLUMNS, DEFAULT_BROWSER_COLUMNS, indexEntries, isBrowserColumnList, splitListing, FOLDER_TILE_LIMIT, nextSort, sortIndexedEntries,
   type BrowserColumnKey, type IndexedEntry, type SortKey, type SortState,
 } from '../lib/fileTypes';
 import { readView, writeView } from '../lib/persisted';
@@ -121,7 +121,12 @@ function BrowserSession(props: PageProps) {
   const [grid, setGrid] = createSignal(false);
   const [inspected, inspect] = createSignal<IndexedEntry>();
   const [gridPage, setGridPage] = createSignal(0);
-  const defaultRow = createMemo(() => filtered().find((row) => !row.entry.isDir) ?? filtered()[0]);
+  const groups = createMemo(() => splitListing(filtered()));
+  const [showAll, setShowAll] = createSignal(false);
+  const allFolders = () => showAll() && groups().folders.length > FOLDER_TILE_LIMIT;
+  const rows = () => allFolders() ? groups().folders : groups().files;
+  const defaultRow = () => rows()[0] ?? groups().folders[0];
+  createEffect(on([key, filter, grid], () => setShowAll(false)));
   const selected = () => inspected() ?? (grid() ? filtered()[gridPage() * GRID_PAGE_SIZE] : defaultRow());
   createEffect(on([key, filter, filtered], ([directory, query, entries], previous) => {
     const sameView = previous && directory === previous[0] && query === previous[1];
@@ -205,7 +210,7 @@ function BrowserSession(props: PageProps) {
   const mutations = createBrowserMutations({
     directory,
     key,
-    filtered,
+    filtered: rows,
     grid,
     scope,
     sameSession,
@@ -213,7 +218,7 @@ function BrowserSession(props: PageProps) {
     cache,
     updatePreview: listing.updatePreview,
     refresh,
-    focusFileRow: (index) => focusFileRow?.(index),
+    focusFileRow: (index) => focusFileRow?.(rows().length ? Math.max(0, index) : -1),
   });
 
   return (
@@ -223,24 +228,33 @@ function BrowserSession(props: PageProps) {
           <PageHeader title="Browser">
             <Show when={connected() && selection()}>
               <div class="actions">
+                <button type="button" class="button quiet" title="Refresh" aria-label="Refresh" disabled={listingLoading() || action.pending()} onClick={() => void action.run(() => refresh(true))}><RefreshCw size={15} /></button>
                 <button type="button" class="button" disabled={!scope} onClick={mutations.newFolder}><FolderPlus size={15} /> New folder</button>
                 <button type="button" class="button primary" disabled={!scope || !nativeTransfers() || action.pending()}
                   title={nativeTransfers() ? undefined : 'File uploads require the managed daemon.'}
                   onClick={() => void action.run(mutations.upload)}><Upload size={15} /> Upload files</button>
-                <button type="button" class="button quiet" title="Refresh" aria-label="Refresh" disabled={listingLoading() || action.pending()} onClick={() => void action.run(() => refresh(true))}><RefreshCw size={15} /></button>
               </div>
             </Show>
           </PageHeader>
           <Show when={connected() && selection()} fallback={<Empty>Connect to rclone and add a remote to browse files.</Empty>}>
             <div class="file-toolbar">
-              <label class="row">Remote
+              <div class="remote-path row">
                 <Select label="Remote" value={selection()} options={remotes().map((item) => ({
                   value: item.name,
                   label: item.isCrypt ? `${item.name} (encrypted)` : item.name,
-                  icon: () => <ProviderIcon type={item.type} size="sm" />,
+                  icon: () => <ProviderIcon type={item.type} size="lg" />,
                 }))}
                   onChange={(value) => go({ remote: value, path: '' })} />
-              </label>
+                <nav class="breadcrumbs" aria-label="Remote folder path">
+                  <ChevronRight size={13} /><button type="button" class="text-button" aria-current={!path() ? 'location' : undefined} onClick={() => go({ remote: selection(), path: '' })}>Root</button>
+                  <Index each={breadcrumbs()}>{(crumb, index) => (
+                    <div class="row"><ChevronRight size={13} />
+                      <button type="button" class="text-button" aria-current={index === breadcrumbs().length - 1 ? 'location' : undefined}
+                        onClick={() => { const next = breadcrumbTarget(breadcrumbs(), index); if (next) go(next); }}>{crumb().name}</button>
+                    </div>
+                  )}</Index>
+                </nav>
+              </div>
               <div class="actions">
                 <SearchField label="Filter filenames" value={filter()} onInput={setFilter} />
                 <div class="segmented" role="group" aria-label="File view">
@@ -250,27 +264,23 @@ function BrowserSession(props: PageProps) {
               </div>
             </div>
             <DriveClientTip show={sharedClient()} />
-            <nav class="breadcrumbs path" aria-label="Remote folder path">
-              <button type="button" class="text-button" aria-current={!path() ? 'location' : undefined} onClick={() => go({ remote: selection(), path: '' })}>{selection()}:</button>
-              <Index each={breadcrumbs()}>{(crumb, index) => (
-                <div class="row"><ChevronRight size={13} />
-                  <button type="button" class="text-button" aria-current={index === breadcrumbs().length - 1 ? 'location' : undefined}
-                    onClick={() => { const next = breadcrumbTarget(breadcrumbs(), index); if (next) go(next); }}>{crumb().name}</button>
-                </div>
-              )}</Index>
-              <Show when={!grid()}><ColumnPicker visible={columns()} onToggle={toggleColumn} onReset={resetColumns} /></Show>
-            </nav>
             <Show when={!grid()} fallback={
               <FileGrid entries={filtered()} selected={selected()} select={inspect} open={open}
                 page={gridPage()} changePage={(page) => { inspect(undefined); setGridPage(page); }} />
             }>
-              <FolderShelf entries={filtered()} open={open} />
-              <FileTable selected={selected()} inspect={inspect} entries={filtered()} columns={activeColumns()} sort={sort()} onSort={toggleSort}
-                directory={key()} query={filter()} ready={items() !== undefined} cache={cache}
+              <FolderShelf entries={groups().folders} open={open} details={focusDetails} selected={selected()}
+                prefetch={(row) => schedulePrefetch(row.entry)} cancelPrefetch={cancelPrefetch}
+                all={allFolders()} toggle={() => { setShowAll(!allFolders()); inspect(undefined); }} />
+              <div class="listing-heading row">
+                <Show when={!allFolders()}><h2>Files</h2><span class="secondary">{rows().length}</span></Show>
+                <ColumnPicker visible={columns()} onToggle={toggleColumn} onReset={resetColumns} />
+              </div>
+              <FileTable selected={selected()} inspect={inspect} entries={rows()} columns={activeColumns()} sort={sort()} onSort={toggleSort}
+                directory={key()} query={allFolders() ? `folders:${filter()}` : filter()} ready={items() !== undefined} cache={cache}
                 dialogEntry={mutations.edit()?.entry ?? mutations.deleting()?.entry} savedScroll={viewport.savedScroll} onSaveScroll={viewport.persist}
                 ref={(focus) => { focusFileRow = focus; }}
                 renderCells={(row, tabIndex) => <BrowserEntryCells row={row} columns={activeColumns()} tabIndex={tabIndex}
-                  actions={actions(row)} focusDetails={() => focusDetails(row)} open={() => open(row)}
+                  focusDetails={() => focusDetails(row)} open={() => open(row)}
                   prefetch={() => schedulePrefetch(row.entry)} cancelPrefetch={cancelPrefetch} />} />
             </Show>
             <Show when={listingLoading() && !items()?.length}><p class="empty" role="status">Loading files…</p></Show>
@@ -278,18 +288,18 @@ function BrowserSession(props: PageProps) {
             <Show when={current() && !current()?.error && !listingLoading() && !filtered().length}><Empty>{filter() ? 'No matching files.' : 'This folder is empty.'}</Empty></Show>
             <Feedback action={action} />
             <footer class="file-footer">
+              <span class="row"><ArrowLeftRight size={14} />{remote()?.isCrypt ? 'Encrypted' : 'Direct remote'}</span>
               <span>{filtered().length} {filtered().length === 1 ? 'item' : 'items'}</span>
-              <span>{remote()?.isCrypt ? 'Encrypted' : 'Direct remote'}</span>
               <Show when={currentQuota()?.value} fallback={<span class="secondary" title={currentQuota()?.error}>
                 {!currentQuota() || currentQuota()?.loading ? 'Loading quota…' : 'Storage quota unavailable'}
               </span>}>
-                {(value) => <Quota value={value()} />}
+                {(value) => <Quota value={value()} inline />}
               </Show>
             </footer>
           </Show>
         </section>
         <Show when={selected()}>{(row) => (
-          <BrowserDetails ref={(element) => { details = element; }} row={row()} remote={selection()} actions={actions(row())} open={() => open(row())} />
+          <BrowserDetails ref={(element) => { details = element; }} row={row()} remote={selection()} provider={remote()?.type} actions={actions(row())} open={() => open(row())} />
         )}</Show>
       </div>
       <Show when={mutations.edit()} keyed>{(item) => <PathDialog edit={item} platform={props.store.snapshot()?.daemon.hostPlatform ?? null}
