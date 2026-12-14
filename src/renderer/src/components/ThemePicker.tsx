@@ -1,8 +1,8 @@
 import { For, Show, type JSX } from 'solid-js';
-import { ArrowLeftRight, Check, Cloud, HardDrive, LockKeyhole, Monitor, Moon, Sun } from 'lucide-solid';
-import { resolveTheme, SYSTEM_THEME, THEMES, themeTokens } from '@shared/themes';
+import { Activity, ArrowLeftRight, Check, Cloud, HardDrive, LockKeyhole, Monitor, Moon, Sun } from 'lucide-solid';
+import { resolveTheme, SYSTEM_THEME, THEMES, themeTokens, type Theme } from '@shared/themes';
 import type { AppStore } from '../store';
-import { Toggle } from './ui';
+import { Progress, Toggle } from './ui';
 
 const contours = Array.from({ length: 39 }, (_, i) => ({
   path: `M-50 ${105 + i*5} C160 ${335 - i*3} 263 ${218 - i*10} 387 ${92 - i*2.8} S670 ${-175 + i*9} 820 ${60 + i*4.3}`,
@@ -20,7 +20,7 @@ export function PreferencesHero(props: { children: JSX.Element }) {
   );
 }
 
-function Preview() {
+function DriveBayPreview() {
   return (
     <div class="theme-window" aria-hidden="true">
       <div class="row"><i /><i /><i /> LudyRudy</div>
@@ -31,6 +31,41 @@ function Preview() {
           <hr /><Cloud size={16} />{index() ? 'vault' : 'work'}
         </div>
       )}</For>
+    </div>
+  );
+}
+
+const transfers = [
+  { name: 'Photos.zip', speed: '8.4 MiB/s', fraction: 0.72 },
+  { name: 'Studio.mov', speed: '3.2 MiB/s', fraction: 0.36 },
+];
+const swatches = ['green', 'amber', 'red', 'redLight', 'accent', 'accentLight', 'text', 'secondary', 'muted', 'borderStrong'] as const;
+
+function ThemePreview(props: { theme: Theme }) {
+  return (
+    <div class="theme-scope theme-preview" style={themeTokens(props.theme)} aria-hidden="true">
+      <div class="row theme-heading">
+        <strong>Transfers</strong>
+        <span class="transfer-pill"><Activity size={13} />{transfers.length} active</span>
+      </div>
+      <div class="theme-transfers">
+        <For each={transfers}>{(file) => (
+          <div class="theme-transfer">
+            <div class="ledger-heading">
+              <strong class="path">{file.name}</strong>
+              <span class="numeric">{file.speed}</span>
+            </div>
+            <Progress label={file.name} value={file.fraction} total={1} />
+          </div>
+        )}</For>
+      </div>
+      <div class="theme-palette">
+        <For each={swatches}>{(key) => <span style={{ background: props.theme.palette[key] }} />}</For>
+      </div>
+      <div class="ledger-heading theme-name">
+        <strong>{props.theme.label}</strong>
+        <Check size={16} />
+      </div>
     </div>
   );
 }
@@ -48,19 +83,27 @@ export function ThemePicker(props: { store: AppStore }) {
           </span>
           <strong>{current().label}</strong>
         </div>
-        <Preview />
+        <DriveBayPreview />
       </PreferencesHero>
       <div class="row system-choice"><Monitor size={16} />
         <Toggle label="Follow system appearance" checked={choice() === SYSTEM_THEME}
           onChange={(system) => select(system ? SYSTEM_THEME : current().id)} />
       </div>
-      <For each={THEMES}>{(theme) => (
-        <button type="button" class="theme-card" aria-pressed={choice() === theme.id} onClick={() => select(theme.id)}>
-          <span class="theme-scope sampler" style={themeTokens(theme)}><i /><i /><i /><i /></span>
-          {theme.label}
-          <Show when={choice() === theme.id}><Check size={17} /></Show>
-        </button>
-      )}</For>
+      <div class="theme-options" role="radiogroup" aria-label="Theme">
+        <For each={THEMES}>{(theme) => (
+          <div class="theme-card">
+            <input type="radio" name="theme" value={theme.id} aria-label={theme.label}
+              checked={choice() === theme.id}
+              onClick={(event) => {
+                // Only a confirmed settings update should move the checkmark.
+                event.preventDefault();
+                if (choice() !== theme.id) select(theme.id);
+              }}
+              onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.click(); }} />
+            <ThemePreview theme={theme} />
+          </div>
+        )}</For>
+      </div>
     </div>
   );
 }
