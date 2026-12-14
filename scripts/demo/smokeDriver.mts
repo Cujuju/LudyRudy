@@ -21,7 +21,7 @@ export function createSmokeDriver(page: Cdp, abort: () => string | null) {
   const contains = (label: string, scope = 'main') => until(label, async () => (await page.eval<boolean>(
     `document.querySelector(${JSON.stringify(scope)})?.textContent.includes(${JSON.stringify(label)})`,
   )) || null, abort);
-  const keyCodes = { Escape: 27, Tab: 9, Enter: 13 };
+  const keyCodes = { Escape: 27, Tab: 9, Enter: 13, ArrowLeft: 37 };
   const key = async (name: keyof typeof keyCodes, modifiers = 0) => {
     for (const type of ['keyDown', 'keyUp']) {
       const text = name === 'Enter' && type === 'keyDown' ? '\r' : undefined;

@@ -1,3 +1,4 @@
+import { deepStrictEqual } from 'node:assert';
 import { until } from './cdp.mts';
 import type { launchDemo } from './launch.mts';
 import { DEMO_UNBOUND_MOUNT } from './fixtures.mts';
@@ -477,7 +478,7 @@ export async function verifyLogs({ page, abort, click, contains }: SmokeDriver) 
   await contains('No log entries in this view.');
 }
 
-export async function verifySettings({ page, abort, click, contains }: SmokeDriver) {
+export async function verifySettings({ page, abort, click, contains, key }: SmokeDriver) {
   await openPage(page, 'Settings', abort);
   await click('General');
   await contains('Start minimized');
@@ -486,10 +487,22 @@ export async function verifySettings({ page, abort, click, contains }: SmokeDriv
   }
   await click('Appearance');
   await contains('Follow system appearance', '.theme-grid');
-  await click('Light', '.theme-grid');
-  await contains('Light theme', '.theme-grid');
-  await click('Tonal', '.theme-grid');
-  await contains('Dark theme', '.theme-grid');
+  const previews = () => page.eval<string[]>(`[...document.querySelectorAll('.theme-preview')].map((card) =>
+    getComputedStyle(card).backgroundColor + getComputedStyle(card.querySelector('.transfer-pill')).backgroundColor)`);
+  const before = await previews();
+  if (new Set(before).size < 2) throw new Error('Theme cards did not render distinct palettes.');
+  await page.eval(`(() => {
+    const light = document.querySelector('input[name="theme"][value="light"]');
+    light.focus();
+    light.click();
+  })()`);
+  await contains('Light theme', '.preferences-hero');
+  deepStrictEqual(await previews(), before, 'Active theme changed the card previews.');
+  await key('ArrowLeft');
+  await contains('Solarized Dark', '.preferences-hero');
+  if (!await page.eval("document.activeElement.matches('input[name=theme]:checked:focus-visible')")) {
+    throw new Error('Theme selection lost keyboard focus.');
+  }
   await click('Daemon & Security');
   await contains('rclone.conf encryption');
   await click('Notifications');
