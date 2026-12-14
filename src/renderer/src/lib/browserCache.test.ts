@@ -286,6 +286,24 @@ describe('browserCache', () => {
     }
   });
 
+  it('evicts nested ID-keyed children on prefix invalidation while keeping sibling prefixes with IDs', async () => {
+    const cache = createBrowserCache();
+    const docs = at('docs', 'id-docs');
+    const nested = at('docs/sub', 'id-sub');
+    const deep = at('docs/sub/deep', 'id-deep');
+    const sibling = at('docs2', 'id-docs2');
+    const siblingChild = at('docs2/sub', 'id-docs2-sub');
+    await Promise.all([docs, nested, deep, sibling, siblingChild].map((ref) => cache.loadDirectory(ref, async () => [entry(ref.path)])));
+
+    cache.invalidatePrefix('drive', 'docs');
+
+    expect(cache.peekDirectory(docs)).toBeUndefined();
+    expect(cache.peekDirectory(nested)).toBeUndefined();
+    expect(cache.peekDirectory(deep)).toBeUndefined();
+    expect(cache.peekDirectory(sibling)?.items).toEqual([entry('docs2')]);
+    expect(cache.peekDirectory(siblingChild)?.items).toEqual([entry('docs2/sub')]);
+  });
+
   it('keeps scroll positions independently of listing refreshes and clears them with the session', () => {
     const cache = createBrowserCache();
     const key = directoryKey('drive', 'parent//./child/');
