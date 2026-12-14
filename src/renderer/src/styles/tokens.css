@@ -35,6 +35,8 @@
   --flag-input-width: 9rem;
   --endpoint-port-width: 4.5rem;
   --control-height: 32px;
+  /* Content height inside a bordered control wrapper, so the wrapper stays at --control-height. */
+  --control-inner-height: calc(var(--control-height) - 2 * var(--border-width));
   --section-header-height: 48px;
   --window-control-width: 44px;
   --page-pad: clamp(var(--spacing-4), 2.5vw, 32px);

@@ -143,6 +143,7 @@ textarea { resize: vertical; min-height: 68px; }
   background: transparent;
   flex: 1 1 auto;
   min-width: 0;
+  min-height: var(--control-inner-height);
 }
 .input-group > button:focus-visible { outline-offset: -2px; }
 .input-clear, .input-inline-btn {
@@ -164,7 +165,7 @@ textarea { resize: vertical; min-height: 68px; }
   border-radius: 0;
   background: var(--color-surface-raised);
   padding-inline: var(--spacing-3);
-  min-height: var(--control-height);
+  min-height: var(--control-inner-height);
 }
 .drive-letter-select { display: flex; flex-shrink: 0; border-inline-start: var(--border-width) solid var(--color-border); }
 .drive-letter-select .cujuju-select-flyout-trigger { height: 100%; border: 0; border-radius: 0; background: var(--color-surface-raised); }
@@ -228,16 +229,18 @@ textarea { resize: vertical; min-height: 68px; }
 .toggle:checked { background: var(--color-accent-subtle); border-color: var(--color-accent-border); }
 .toggle:checked::before { margin-left: auto; background: var(--color-accent-light); }
 .toggle:disabled { opacity: var(--opacity-disabled); cursor: default; }
+/* Buttons stretch to fill, so the group matches neighbouring controls. */
 .segmented {
   display: inline-flex;
   justify-self: start;
+  height: var(--control-height);
   padding: var(--spacing-0_5);
   gap: var(--spacing-0_5);
   background: var(--color-surface-sunken);
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-btn);
 }
-.segmented button { padding: var(--spacing-1) var(--spacing-2); border: var(--border-width) solid transparent; border-radius: var(--radius-sm); color: var(--color-text-secondary); background: transparent; }
+.segmented button { padding: 0 var(--spacing-2); border: var(--border-width) solid transparent; border-radius: var(--radius-sm); color: var(--color-text-secondary); background: transparent; }
 .segmented button:not(:disabled):hover { color: var(--color-text); background: var(--color-surface-hover); }
 .segmented button[aria-pressed='true'] { color: var(--color-accent-light); background: var(--color-accent-subtle); border-color: var(--color-accent-border); }
 progress { display: block; appearance: none; width: 100%; height: var(--bar-height); border: 0; }

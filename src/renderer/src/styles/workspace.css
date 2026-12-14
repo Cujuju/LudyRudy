@@ -141,7 +141,8 @@
 .drive-bay .ledger-row { padding: 0; border: none; gap: var(--spacing-1); }
 .drive-bay .ledger-heading { font-size: var(--text-body); }
 .drive-bay .ledger-heading .row { display: contents; }
-.drive-bay .ledger-heading strong { overflow-wrap: anywhere; }
+/* The flattened row would otherwise spread the name to the middle; keep it beside the drive art. */
+.drive-bay .ledger-heading strong { overflow-wrap: anywhere; margin-inline-end: auto; }
 .drive-bay .ledger-heading .drive-art { width: var(--spacing-6); }
 .drive-bay .inspector .storage-conduit { grid-template-columns: minmax(0,1fr); gap: var(--spacing-1); }
 .drive-bay .conduit-rail { display: none; }

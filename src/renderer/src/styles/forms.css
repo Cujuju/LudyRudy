@@ -27,6 +27,15 @@
 .drawer .section-header h2 { font-size: 19px; }
 .drawer .form-stack { padding: var(--spacing-4) var(--spacing-5); }
 .drawer details .form-stack { padding: var(--spacing-3) 0 0; }
+/* Save and Cancel stay reachable while a long form scrolls; the footer's own padding replaces the form's. */
+.drawer form.form-stack:has(> .form-actions) { padding-bottom: 0; }
+.drawer form > .form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-raised);
+  padding-bottom: var(--spacing-4);
+  background: var(--color-surface-raised);
+}
 .form-stack, fieldset { display: grid; gap: var(--spacing-3); min-width: 0; }
 fieldset { padding: 0; margin: 0; border: 0; }
 fieldset > .button { justify-self: start; }

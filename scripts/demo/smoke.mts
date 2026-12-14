@@ -7,6 +7,13 @@ import { createSmokeDriver } from './smokeDriver.mts';
 import { verifyDashboard, verifyLogs, verifyMounts, verifyRemotes, verifySettings, verifyTransfers } from './smokePages.mts';
 
 const EXPECTED_REMOTES = ['gdrive', 'gdrive-vault', 'b2-backups', 's3-media', 'nas-sftp'];
+// Grouped controls share --control-height so they line up with buttons and selects in the same row.
+const MISSIZED_CONTROLS = `(() => {
+  const expected = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--control-height'));
+  return [...document.querySelectorAll('main :is(.segmented, .search-field, .input-group)')]
+    .filter((element) => element.getClientRects().length && Math.abs(element.getBoundingClientRect().height - expected) > 0.5)
+    .map((element) => element.getAttribute('aria-label') ?? element.className);
+})()`;
 
 export async function smoke(): Promise<string[]> {
   const port = await freePort();
@@ -40,7 +47,11 @@ export async function smoke(): Promise<string[]> {
         vault.targetPath === 'vault' && ${JSON.stringify(EXPECTED_REMOTES)}.every(
           (name) => snapshot.remotes.some((remote) => remote.name === name));
     })`), abort);
-    for (const label of PAGES) await openPage(page, label, abort);
+    for (const label of PAGES) {
+      await openPage(page, label, abort);
+      const missized = await page.eval<string[]>(MISSIZED_CONTROLS);
+      if (missized.length) throw new Error(`${label} controls differ from --control-height: ${missized.join(', ')}`);
+    }
     const ui = createSmokeDriver(page, abort);
     await verifyDashboard(ui);
     await verifyMounts(ui);
