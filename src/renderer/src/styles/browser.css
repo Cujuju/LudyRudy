@@ -181,7 +181,7 @@
 @container page (max-width: 900px) {
   .workspace.browser-workspace { display: block; flex: none; }
   .file-details { margin-top: var(--card-gap); }
-  .file-panel { height: auto; min-height: calc(100vh - var(--titlebar-height) - 2 * var(--card-gap)); }
+  .file-panel { height: auto; min-height: calc(100vh - var(--titlebar-height) - 2 * var(--page-margin)); }
   .table-scroll { flex: 1 0 min(40vh, 360px); }
   .file-details { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .file-details > h2:first-child, .file-details .file-art { display: none; }

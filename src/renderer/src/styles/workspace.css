@@ -182,7 +182,8 @@
 .dashboard-split .speed-chart { grid-area: 2 / 1 / 3 / 3; height: 100%; }
 .dashboard-split .throughput small { text-align: right; }
 .dashboard-split .throughput .row { flex-wrap: wrap; }
-.dashboard-history { min-height: 6rem; }
+/* Takes the leftover height so the Dashboard reaches the bottom margin on tall windows. */
+.dashboard-history { flex-grow: 1; min-height: 6rem; }
 .dashboard-history .compact-ledger {
   display: flex;
   flex-wrap: wrap;
@@ -222,9 +223,9 @@
 .page:is([aria-label='Storage'], [aria-label='Browser']) { padding: 0; }
 .page[aria-label='Storage'] .page-content { display: flex; flex-direction: column; }
 :is(.storage-workspace, .browser-workspace).workspace { gap: 0; flex: 1; align-items: stretch; }
-:is(.storage-workspace, .browser-workspace) > :first-child { padding: var(--card-gap); }
+:is(.storage-workspace, .browser-workspace) > :first-child { padding: var(--page-margin); }
 :is(.storage-workspace, .browser-workspace) .inspector {
-  padding: var(--card-gap);
+  padding: var(--page-margin);
   border: 0;
   border-inline-start: var(--border-width) solid var(--color-border);
   border-radius: 0;

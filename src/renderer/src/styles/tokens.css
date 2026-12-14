@@ -39,11 +39,11 @@
   --control-inner-height: calc(var(--control-height) - 2 * var(--border-width));
   --section-header-height: 48px;
   --window-control-width: 44px;
-  --page-max: 1320px;
-  --settings-max: 860px;
   --setting-input-width: 420px;
-  /* Gap between cards on both axes; pages and panes use it as their outer margin too. */
+  /* Gap between cards on both axes. */
   --card-gap: var(--spacing-3);
+  /* Outer margin of every page and full-bleed pane; pages may tighten their card gap, never this. */
+  --page-margin: var(--spacing-3);
   --dot-size: 8px;
   --bar-height: 5px;
   --scrollbar-size: 10px;
