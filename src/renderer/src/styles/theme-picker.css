@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
   gap: var(--card-gap);
-  min-height: calc(100vh - var(--titlebar-height) - 2 * var(--card-gap));
+  min-height: calc(100vh - var(--titlebar-height) - 2 * var(--page-margin));
 }
 .settings-nav { display: flex; flex-direction: column; border-right: var(--border-width) solid var(--color-border); padding-right: var(--card-gap); }
 .settings-nav h1 { margin: var(--spacing-2); }
@@ -10,7 +10,7 @@
 .settings-nav button { gap: var(--spacing-3); height: 40px; }
 .settings-version { margin-top: auto; padding: var(--spacing-4) var(--spacing-2) 0; border-top: var(--border-width) solid var(--color-border); }
 .settings-version p { font-size: var(--text-xs); }
-.settings-content { align-content: start; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--card-gap); max-width: var(--settings-max); }
+.settings-content { align-content: start; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--card-gap); }
 .settings-content > h2 { font-size: 22px; letter-spacing: -.03em; margin: var(--spacing-1) 0; }
 .preferences-hero {
   position: relative;
