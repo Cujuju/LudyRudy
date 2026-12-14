@@ -30,6 +30,7 @@
   justify-self: end;
   display: grid;
   place-items: center;
+  min-height: var(--spacing-6);
   padding: 0 var(--spacing-2);
   color: var(--color-text-secondary);
   background: transparent;
@@ -140,7 +141,6 @@
 .storage-details .path { font-size: var(--text-body); }
 .storage-details .mount-actions { margin-top: auto; }
 .storage-details .button { white-space: normal; overflow-wrap: anywhere; padding-inline: var(--spacing-2); flex: 1 0 auto; }
-.storage-details .options-menu-trigger { min-height: var(--spacing-6); }
 .storage-details .storage-quota { display: grid; gap: var(--spacing-1); justify-items: start; }
 .storage-details .quota { width: 100%; font-size: var(--text-body); gap: var(--spacing-2); }
 .storage-details .quota-caption { font-size: inherit; }

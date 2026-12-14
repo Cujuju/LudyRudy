@@ -56,6 +56,12 @@ export async function verifyDashboard({ page, abort, click, contains, escape }: 
   await contains('Archive Bucket', '.drive-bay .inspector');
   await click('New mount');
   await contains('VFS cache mode', 'dialog[open]');
+  // The mount form overflows the demo window; its actions must stay inside the drawer.
+  if (!await page.eval<boolean>(`(() => {
+    const drawer = document.querySelector('dialog[open]').getBoundingClientRect();
+    const actions = document.querySelector('dialog[open] form > .form-actions').getBoundingClientRect();
+    return actions.top >= drawer.top && actions.bottom <= drawer.bottom;
+  })()`)) throw new Error('New mount drawer actions are outside the drawer.');
   const selectPlaceholderVisible = await page.eval<boolean>(`(() => {
     const placeholder = document.querySelector('dialog[open] .cujuju-select-flyout-placeholder');
     if (!placeholder) return false;
