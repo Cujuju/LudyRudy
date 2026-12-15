@@ -24,21 +24,26 @@ export function daemonSourceLabel(daemon: DaemonStatus): string {
   const version = daemon.version ? ` ${daemon.version}` : '';
   if (daemon.mode === 'attached') return `External rclone daemon${version}`;
   switch (daemon.binarySource) {
-    case 'bundled': return `Bundled rclone${version}`;
+    case 'managed': return `Managed rclone${version}`;
     case 'path': return `System rclone (PATH)${version}`;
     case 'override': return `Custom rclone${version}`;
     case 'missing': return 'rclone binary missing';
   }
 }
 
-function engineStep(daemon: DaemonStatus): OnboardingStep {
+function engineStep({ daemon, prereqs }: AppSnapshot): OnboardingStep {
   const step = { id: 'engine', title: 'rclone engine' } as const;
   if (daemon.state === 'running') {
     return { ...step, state: 'done', detail: `${daemonSourceLabel(daemon)} is running in the background.` };
   }
+  const update = prereqs.rcloneUpdate;
+  if (update?.state === 'checking' || update?.state === 'downloading') {
+    return { ...step, state: 'current', detail: 'Downloading and verifying rclone…' };
+  }
   return {
     ...step, state: 'attention',
-    detail: 'No rclone binary was found. Choose an rclone executable in Settings.',
+    detail: update?.state === 'error' ? 'Could not install rclone. Retry in Settings → Daemon & Security.'
+      : 'Install rclone or choose a custom binary in Settings → Daemon & Security.',
     action: { kind: 'open-settings', label: 'Open settings' },
   };
 }
@@ -107,6 +112,6 @@ export function deriveOnboarding(snapshot: AppSnapshot, mountProfileCount = 0): 
   return {
     show: true,
     canDismiss: hasRemotes,
-    steps: [engineStep(daemon), remoteStep(daemon, snapshot.remotes.length), useStep(snapshot, hasRemotes)],
+    steps: [engineStep(snapshot), remoteStep(daemon, snapshot.remotes.length), useStep(snapshot, hasRemotes)],
   };
 }

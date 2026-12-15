@@ -99,15 +99,6 @@ jobs:
       # Electron 45 downloads its binary on first require; tests that launch it in parallel would race the extraction.
       - name: Download Electron
         run: node -e "require('electron')"
-      - name: Fetch rclone binaries
-        shell: bash
-        env:
-          RCLONE_TARGETS: ${{ matrix.rcloneTargets }}
-        run: |
-          read -ra targets <<< "$RCLONE_TARGETS"
-          for target in "${targets[@]}"; do
-            pnpm rclone:fetch "$target"
-          done
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test

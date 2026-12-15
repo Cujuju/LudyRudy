@@ -49,11 +49,14 @@ export function App(props: { maximized: boolean; onInitialMaximized?: (value: bo
   const daemon = () => store.snapshot()?.daemon;
   const daemonError = () => !action.pending() && (action.message() || daemon()?.error);
   const build = () => store.build();
-  const busy = () => daemon()?.state === 'starting' || action.pending();
+  const rcloneUpdate = () => store.snapshot()?.prereqs.rcloneUpdate;
+  const installing = () => !store.snapshot()?.prereqs.rcloneInstalled &&
+    (rcloneUpdate()?.state === 'checking' || rcloneUpdate()?.state === 'downloading');
+  const busy = () => installing() || daemon()?.state === 'starting' || action.pending();
   const running = () => daemon()?.state === 'running';
   const attached = () => daemon()?.mode === 'attached';
   const restartLabel = () => attached() && !running() ? 'Reconnect' : 'Restart';
-  const status = () =>!running() && !attached() && store.snapshot()?.prereqs.rcloneInstalled === false ? 'not installed' : daemon()?.state;
+  const status = () => installing() ? 'installing' : !running() && !attached() && store.snapshot()?.prereqs.rcloneInstalled === false ? 'not installed' : daemon()?.state;
   const saved = readView('page', 'Dashboard', (v): v is Page | 'Mounts' | 'Remotes' => isPage(v) || v === 'Mounts' || v === 'Remotes');
   const [page, setPage] = createSignal<Page>(saved === 'Mounts' || saved === 'Remotes' ? 'Storage' : saved);
   let scroller!: HTMLElement;

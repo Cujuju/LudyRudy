@@ -122,6 +122,7 @@ export function registerIpc({ daemon, mounts, jobs, auth, remotes, current, refr
     if (patch.binaryPath !== undefined || patch.configPath !== undefined) await refresh();
     return settings;
   });
+  invoke('updateRclone', () => daemon.updateRclone());
   invoke('startDaemon', daemon.start);
   invoke('stopDaemon', daemon.stop);
   invoke('restartDaemon', daemon.restart);

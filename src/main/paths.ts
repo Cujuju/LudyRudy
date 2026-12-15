@@ -1,7 +1,9 @@
 import { app } from 'electron';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, readdirSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import type { DaemonStatus } from '@shared/types';
+import { binaryName, hostTarget } from './rcloneRelease';
+import { isNewerVersion, parseStableSemver } from './rcloneVersion';
 
 export function argument(name: string): string | undefined {
   const index = process.argv.findIndex((value) => value === name || value.startsWith(`${name}=`));
@@ -24,16 +26,30 @@ function executable(file: string): boolean {
   }
 }
 
+const rcloneDirectory = () => profileFile(join('rclone', hostTarget));
+export const managedBinary = (version: string) => join(rcloneDirectory(), version, binaryName());
+
+export function managedVersions(): string[] {
+  try {
+    return readdirSync(rcloneDirectory(), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith('v') && parseStableSemver(entry.name))
+      .map(({ name }) => name).filter((version) => executable(managedBinary(version)))
+      .sort((a, b) => isNewerVersion(a, b) ? 1 : -1);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[rclone]', error);
+    return [];
+  }
+}
+
 export function resolveRclone(override: string): { binaryPath: DaemonStatus['binaryPath']; binarySource: DaemonStatus['binarySource'] } {
-  const name = process.platform === 'win32' ? 'rclone.exe' : 'rclone';
+  const name = binaryName();
   if (override) {
     return isAbsolute(override) && executable(override)
       ? { binaryPath: override, binarySource: 'override' }
       : { binaryPath: null, binarySource: 'missing' };
   }
-  const bin = app.isPackaged ? 'bin' : join('bin', `${process.platform}-${process.arch}`);
-  const bundled = resource(join(bin, name));
-  if (executable(bundled)) return { binaryPath: bundled, binarySource: 'bundled' };
+  const [version] = managedVersions();
+  if (version) return { binaryPath: managedBinary(version), binarySource: 'managed' };
   const binaryPath = (process.env.PATH ?? '').split(delimiter).map((dir) => dir.replace(/^"|"$/g, ''))
     .filter(isAbsolute).map((dir) => join(dir, name)).find(executable);
   return binaryPath ? { binaryPath, binarySource: 'path' } : { binaryPath: null, binarySource: 'missing' };

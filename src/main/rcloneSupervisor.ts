@@ -2,12 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AppSnapshot } from '@shared/ipc';
-import { LOG_CAPACITY, type LogLine } from '@shared/types';
+import { LOG_CAPACITY, type LogLine, type RcloneUpdate } from '@shared/types';
 import { acquireConfigLease, type ConfigLease } from './configLock';
 import { argument, resolveRclone } from './paths';
 import { localVersion, mountBackend } from './prereqs';
 import { RcloneClient, validRemoteName } from './rcloneClient';
 import { configEncrypted, LOOPBACK, managedPaths } from './rcloneDaemonPaths';
+import { installRclone } from './rcloneInstaller';
 import { openIdentity } from './rcloneIdentity';
 import { launchManagedProcess, waitForExit, type ManagedProcess } from './rcloneManagedProcess';
 import { errorMessage, observeDaemonData } from './rcloneObservation';
@@ -183,8 +184,8 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
   async function start(): Promise<void> {
     if (rc || managed) return;
     const endpoint = configuredEndpoint();
-    const config = getSettings().daemon;
-    const binary = resolveRclone(config.binaryPath);
+    let config = getSettings().daemon;
+    let binary = resolveRclone(config.binaryPath);
     snapshot = {
       ...snapshot,
       prereqs: { ...snapshot.prereqs, rcloneInstalled: !!binary.binaryPath, rclonePath: binary.binaryPath, mountBackend: mountBackend() },
@@ -205,6 +206,13 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
         status({ endpoint: client.endpoint });
         await connect(client);
         return;
+      }
+      if (!binary.binaryPath && !config.binaryPath) {
+        await updateRclone();
+        config = getSettings().daemon;
+        if (configuredEndpoint() !== undefined || config.binaryPath) throw new Error('Daemon settings changed. Restart rclone to apply them.');
+        binary = resolveRclone(config.binaryPath);
+        status(binary);
       }
       if (!binary.binaryPath) {
         throw new Error(config.binaryPath ? 'The custom rclone executable is unavailable.' : 'The rclone executable could not be found.');
@@ -281,6 +289,33 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
     }
   }
 
+  let pendingInstall: Promise<void> | undefined;
+  function setUpdate(rcloneUpdate: RcloneUpdate) {
+    snapshot = { ...snapshot, prereqs: { ...snapshot.prereqs, rcloneUpdate } };
+    hooks.change?.();
+  }
+
+  function updateRclone() {
+    return pendingInstall ??= runInstall().finally(() => { pendingInstall = undefined; });
+  }
+
+  async function runInstall() {
+    try {
+      const result = await installRclone(setUpdate);
+      const local = resolveRclone(getSettings().daemon.binaryPath);
+      if (result.state === 'installed' && local.binarySource === 'managed') {
+        snapshot = { ...snapshot, prereqs: {
+          ...snapshot.prereqs, rcloneInstalled: true, rclonePath: local.binaryPath, rcloneVersion: result.version,
+        } };
+        if (!rc && !managed) snapshot = { ...snapshot, daemon: { ...snapshot.daemon, ...local } };
+      }
+      setUpdate(result);
+    } catch (error) {
+      setUpdate({ state: 'error', message: errorMessage(error) });
+      throw error;
+    }
+  }
+
   return {
     current: () => snapshot,
     logInfo(message: string): void {
@@ -296,7 +331,8 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
       const path = managedPaths(config).configPath;
       const encrypted = configuredEndpoint() === undefined ? await configEncrypted(path) : null;
       const next = getSettings().daemon;
-      if (next.binaryPath !== config.binaryPath || next.configPath !== config.configPath || next.endpoint !== config.endpoint) return;
+      if (next.binaryPath !== config.binaryPath || next.configPath !== config.configPath || next.endpoint !== config.endpoint
+        || resolveRclone(next.binaryPath).binaryPath !== local.binaryPath) return;
       snapshot = { ...snapshot, prereqs: {
         ...snapshot.prereqs, rcloneInstalled: !!local.binaryPath, rclonePath: local.binaryPath, rcloneVersion: version, mountBackend: backend,
       } };
@@ -304,6 +340,7 @@ export function openDaemon(hooks: Hooks = {}, startup: { timeoutMs?: number } = 
         snapshot = { ...snapshot, daemon: { ...snapshot.daemon, ...local, configPath: encrypted === null ? null : path, configEncrypted: encrypted } };
       }
     },
+    updateRclone,
     isCurrentClient: (client: RcloneClient) => rc === client,
     managedProcess: () => managed !== undefined,
     client: requireClient,

@@ -106,6 +106,45 @@ function ConfigEncryption(props: { store: AppStore }) {
   );
 }
 
+function RcloneUpdates(props: { store: AppStore }) {
+  const action = useAction();
+  const daemon = () => props.store.snapshot()?.daemon;
+  const config = () => props.store.settings().daemon;
+  const prereqs = () => props.store.snapshot()?.prereqs;
+  const update = () => prereqs()?.rcloneUpdate;
+  const external = () => daemon()?.mode === 'attached' || config().endpoint;
+  const busy = () => update()?.state === 'checking' || update()?.state === 'downloading';
+  const help = () => {
+    if (external()) return 'Update rclone on the host running the external daemon.';
+    if (config().binaryPath) return 'Clear the custom binary path to use the copy managed by LudyRudy.';
+    const result = update();
+    if (result?.state === 'checking') return 'Checking for the latest stable release…';
+    if (result?.state === 'downloading') return 'Downloading and verifying rclone…';
+    if (result?.state === 'error') return result.message;
+    if (!result && action.error()) return action.message();
+    if (daemon()?.state === 'running' && daemon()?.binaryPath !== prereqs()?.rclonePath) {
+      return 'Restart rclone when your transfers finish to use the configured version.';
+    }
+    if (result?.state === 'current') return `rclone ${result.version} is up to date.`;
+    if (result?.state === 'installed') return `Installed rclone ${result.version}.`;
+    return 'Download the latest stable release for the next daemon start.';
+  };
+  return (
+    <div class="setting-row update-row">
+      <div class="setting-row-copy">
+        <strong>rclone updates</strong>
+        <p role="status" class="secondary setting-row-help">{help()}</p>
+      </div>
+      <Show when={!external() && !config().binaryPath}>
+        <button type="button" class="button" disabled={busy() || action.pending()}
+          onClick={() => void action.run(window.api.updateRclone)}>
+          {daemon()?.binarySource === 'managed' || update()?.state === 'installed' || update()?.state === 'current' ? 'Update rclone' : 'Install rclone'}
+        </button>
+      </Show>
+    </div>
+  );
+}
+
 export function DaemonSettings(props: { store: AppStore }) {
   const config = () => props.store.settings().daemon;
   const snapshot = () => props.store.snapshot();
@@ -123,7 +162,8 @@ export function DaemonSettings(props: { store: AppStore }) {
             <div class="setting-row"><div><strong>Running rclone binary</strong><p class="path secondary selectable">{daemon()?.binaryPath}</p></div>
               <div class="actions"><span class="chip">{daemon()?.binarySource}</span><Show when={daemon()?.version}><span class="chip">{daemon()?.version}</span></Show></div></div>
           </Show>
-          <LocationSetting label="Custom binary path" value={config().binaryPath} placeholder="Use the bundled or installed binary"
+          <RcloneUpdates store={props.store} />
+          <LocationSetting label="Custom binary path" value={config().binaryPath} placeholder="Use managed rclone or system PATH"
             chooseLabel="Choose binary" choose={window.api.pickRcloneBinary} save={(binaryPath) => change({ binaryPath })} />
           <Toggle label="Auto-start daemon" checked={config().autoStart} disabled={action.pending()} onChange={(autoStart) => void action.run(() => change({ autoStart }))} />
           <div class="setting-row"><span>Default VFS cache mode</span>

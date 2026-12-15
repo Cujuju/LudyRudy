@@ -27,6 +27,7 @@ export function SetupGuide(props: PageProps & { addRemote: () => void; addMount:
     switch (kind) {
       case 'open-settings':
         props.navigate('Settings');
+        props.store.setSettingsSection('Daemon & Security');
         break;
       case 'add-remote':
         props.addRemote();

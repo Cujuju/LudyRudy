@@ -8,7 +8,7 @@ const snapshot: AppSnapshot = {
   remoteRevision: 0,
   daemon: {
     state: 'running', endpoint: null, pid: null, version: 'v1.73.0', binaryPath: null,
-    binarySource: 'bundled', configPath: null, configEncrypted: null, attached: false, mode: 'managed', hostPlatform: 'win32', error: null,
+    binarySource: 'managed', configPath: null, configEncrypted: null, attached: false, mode: 'managed', hostPlatform: 'win32', error: null,
     configId: null, sessionId: null,
     mountTypes: ['cmount'],
   },
@@ -26,7 +26,7 @@ const remote: RemoteSummary = {
 
 describe('daemonSourceLabel', () => {
   it.each([
-    ['bundled', 'Bundled rclone v1.73.0'],
+    ['managed', 'Managed rclone v1.73.0'],
     ['path', 'System rclone (PATH) v1.73.0'],
     ['override', 'Custom rclone v1.73.0'],
     ['missing', 'rclone binary missing'],
@@ -49,7 +49,7 @@ describe('deriveOnboarding', () => {
       steps: [
         {
           id: 'engine', title: 'rclone engine', state: 'done',
-          detail: 'Bundled rclone v1.73.0 is running in the background.',
+          detail: 'Managed rclone v1.73.0 is running in the background.',
         },
         {
           id: 'remote', title: 'Connect a cloud remote', state: 'current',
@@ -93,6 +93,15 @@ describe('deriveOnboarding', () => {
     expect(deriveOnboarding({ ...snapshot, stale: { remotes: 'Failed to list remotes.' } })).toEqual({ show: false, canDismiss: false, steps: [] });
   });
 
+  it('shows progress during provisioning and a retry route after failure', () => {
+    const daemon = { ...snapshot.daemon, state: 'stopped', binarySource: 'missing' } as const;
+    const prereqs = { ...snapshot.prereqs, rcloneInstalled: false };
+    const step = (rcloneUpdate: AppSnapshot['prereqs']['rcloneUpdate']) =>
+      deriveOnboarding({ ...snapshot, daemon, prereqs: { ...prereqs, rcloneUpdate } }).steps[0];
+    expect(step({ state: 'downloading' })).toEqual(expect.objectContaining({ state: 'current' }));
+    expect(step({ state: 'error', message: 'Offline' })).toMatchObject({ state: 'attention', action: { kind: 'open-settings' } });
+  });
+
   it('does not hide the guide when only mounts are stale', () => {
     expect(deriveOnboarding({ ...snapshot, stale: { mounts: 'x' } }).show).toBe(true);
   });
@@ -102,7 +111,7 @@ describe('deriveOnboarding', () => {
     const model = deriveOnboarding({ ...snapshot, daemon });
     expect(model.show).toBe(true);
     expect(model.steps[0]).toMatchObject({
-      state: 'attention', detail: 'No rclone binary was found. Choose an rclone executable in Settings.',
+      state: 'attention', detail: 'Install rclone or choose a custom binary in Settings → Daemon & Security.',
       action: { kind: 'open-settings', label: 'Open settings' },
     });
     expect(model.steps[1]).toMatchObject({

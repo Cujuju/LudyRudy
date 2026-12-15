@@ -1,9 +1,11 @@
-import { directory, FakeChild, fixture, mocks } from './rcloneSupervisorTestFixture';
+import { directory, FakeChild, fixture, mocks, registerDaemonIpc } from './rcloneSupervisorTestFixture';
 import { describe, expect, it, vi } from 'vitest';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { normalizeSettings } from '@shared/settings';
 import { acquireConfigLease } from './configLock';
+import * as paths from './paths';
+import * as installer from './rcloneInstaller';
 import { RcloneClient } from './rcloneClient';
 import { openDaemon, type ManagedReady } from './rcloneSupervisor';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -31,6 +33,71 @@ describe('RcloneSupervisor', () => {
     expect(mocks.spawn).not.toHaveBeenCalled();
     expect(mocks.localVersion).not.toHaveBeenCalled();
     expect(fetch.mock.calls.some(([url]) => /quit|unmount/.test(String(url)))).toBe(false);
+  });
+
+  it('installs a missing binary on the first restart after clearing an external endpoint', async () => {
+    mocks.settings.mockReturnValue(normalizeSettings({ daemon: { endpoint: 'http://localhost:4321' } }));
+    const resolve = vi.spyOn(paths, 'resolveRclone').mockReturnValue({ binaryPath: null, binarySource: 'missing' });
+    const install = vi.spyOn(installer, 'installRclone').mockImplementationOnce(async () => {
+      resolve.mockReturnValue({ binaryPath: '/managed/rclone', binarySource: 'managed' });
+      return { state: 'installed', version: 'v1.76.0' };
+    });
+    const child = new FakeChild();
+    mocks.spawn.mockReturnValue(child);
+    fixture(() => child.close());
+    const daemon = openDaemon();
+    try {
+      await daemon.start();
+      expect(install).not.toHaveBeenCalled();
+      mocks.settings.mockReturnValue(normalizeSettings(undefined));
+      await daemon.restart();
+      expect(install).toHaveBeenCalledTimes(1);
+      expect(daemon.current().daemon).toMatchObject({ state: 'running', mode: 'managed', binaryPath: '/managed/rclone' });
+    } finally {
+      resolve.mockRestore();
+      install.mockRestore();
+      await daemon.stop();
+    }
+  });
+
+  it('publishes a successful install independently of config readability', async () => {
+    mocks.settings.mockReturnValue(normalizeSettings({ daemon: { configPath: directory } }));
+    const daemon = openDaemon();
+    const install = vi.spyOn(installer, 'installRclone').mockResolvedValueOnce({ state: 'installed', version: 'v1.76.1' });
+    try {
+      await daemon.updateRclone();
+      expect(daemon.current().prereqs).toMatchObject({ rcloneVersion: 'v1.76.1', rcloneUpdate: { state: 'installed' } });
+    } finally {
+      install.mockRestore();
+    }
+  });
+
+  it('shares one update through IPC without restarting a running daemon', async () => {
+    const child = new FakeChild();
+    mocks.spawn.mockReturnValue(child);
+    fixture(() => child.close());
+    const daemon = openDaemon();
+    const { invoke } = registerDaemonIpc(daemon);
+    await daemon.start();
+    const running = daemon.current().daemon;
+    const install = vi.spyOn(installer, 'installRclone').mockImplementationOnce(async (progress) => {
+      progress({ state: 'downloading' });
+      mocks.localVersion.mockResolvedValue('v1.76.1');
+      return { state: 'installed', version: 'v1.76.1' };
+    });
+    try {
+      const first = invoke('rclone:update');
+      expect(daemon.current().prereqs.rcloneUpdate?.state).toBe('downloading');
+      await Promise.all([first, invoke('rclone:update')]);
+      expect(install).toHaveBeenCalledTimes(1);
+      expect(daemon.current().prereqs).toMatchObject({ rcloneVersion: 'v1.76.1', rcloneUpdate: { state: 'installed' } });
+      expect(daemon.current().daemon).toEqual(running);
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    } finally {
+      install.mockRestore();
+      await daemon.stop();
+    }
   });
 
   it('clears an attached host platform when its connection fails and detects the next host', async () => {
@@ -74,7 +141,7 @@ describe('RcloneSupervisor', () => {
     expect(daemon.current().daemon).toMatchObject({ mode: 'managed', state: 'running', attached: false, pid: 12 });
     expect(ready).toHaveBeenCalledTimes(1);
     const [binary, args, { env }] = mocks.spawn.mock.lastCall!;
-    expect(binary).toBe('/bundled/rclone');
+    expect(binary).toBe('/managed/rclone');
     expect(args).toEqual([
       'rcd', '--rc-addr', '127.0.0.1:0', '--config', join(directory, 'rclone.conf'),
       '--cache-dir', join(directory, 'cache'), '--log-file=', '--log-systemd=false', '--syslog=false',

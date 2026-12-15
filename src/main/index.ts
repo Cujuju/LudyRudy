@@ -13,6 +13,7 @@ import { applyLoginSettings, LOGIN_MINIMIZED_ARG } from './loginItem';
 import { openMountManager, type Notify } from './mountManager';
 import { startNotices } from './notifier';
 import { profileFile } from './paths';
+import { needsRcloneInstall } from './rcloneInstaller';
 import { openAuth } from './rcloneAuth';
 import { createSnapshotPublisher, errorMessage, openDaemon, startPolling } from './rcloneSupervisor';
 import { openRemotes } from './remoteService';
@@ -32,7 +33,7 @@ else {
   app.on('activate', activation.activate);
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     setHourCycle(systemHourCycle());
     const send = (channel: string, payload: unknown) => {
       if (!isQuitting()) mainWindow()?.webContents.send(channel, payload);
@@ -143,8 +144,6 @@ else {
     updates.setAutoCheck(getSettings().updates.autoCheck);
     publish();
     settleDisconnectedJobs();
-    if (daemon.current().daemon.mode === 'attached' || getSettings().daemon.autoStart) void daemon.start().catch(report);
-    else void daemon.refreshLocal().then(publish).catch(report);
     const stopPolling = startPolling(daemon, pollJobs, publisher, report);
     app.on('before-quit', (event) => {
       if (isQuitting()) return;
@@ -164,6 +163,12 @@ else {
         setTimeout(() => app.quit(), 0);
       });
     });
+    if (needsRcloneInstall()) {
+      await daemon.updateRclone().catch(report);
+      if (isQuitting() || !daemon.current().prereqs.rcloneInstalled) return;
+    }
+    if (daemon.current().daemon.mode === 'attached' || getSettings().daemon.autoStart) void daemon.start().catch(report);
+    else void daemon.refreshLocal().then(publish).catch(report);
   }).catch((error: unknown) => {
     console.error('[startup]', error);
     app.exit(1);

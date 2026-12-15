@@ -16,7 +16,7 @@ const AUTOMATION_SWITCHES = [
   '--disable-renderer-backgrounding',
 ];
 
-async function removeProfile(profile: string): Promise<void> {
+export async function removeProfile(profile: string): Promise<void> {
   try {
     await rm(profile, { recursive: true, force: true, maxRetries: PROFILE_REMOVE_RETRIES });
   } catch (error) {
