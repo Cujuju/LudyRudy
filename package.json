@@ -29,21 +29,21 @@
     "node": "^24.0.0"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
-    "electron": "^45.0.0",
+    "@types/node": "^24.19.5",
+    "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "eslint-plugin-comment-budget": "github:Cujuju/eslint-plugin-comment-budget",
     "eslint-plugin-solid": "^0.20.1",
-    "lucide-solid": "^1.61.0",
-    "oxlint": "^1.89.0",
-    "oxlint-tsgolint": "^7.0.2005",
-    "rollup-plugin-license": "3.7.1",
-    "solid-js": "^1.9.17",
+    "lucide-solid": "^1.91.0",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "rollup-plugin-license": "3.7.2",
+    "solid-js": "^1.9.21",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5",
+    "vite": "^8.4.2",
     "vite-plugin-solid": "^2.11.14",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@cujuju/electron-notices": "link:../solidjs-toolkit/packages/electron-notices",
