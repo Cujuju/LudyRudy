@@ -24,7 +24,7 @@
     "demo": "pnpm build && node scripts/demo/main.mts",
     "smoke": "pnpm build && node scripts/demo/main.mts --smoke"
   },
-  "packageManager": "pnpm@12.15.0",
+  "packageManager": "pnpm@12.29.0",
   "engines": {
     "node": "^24.0.0"
   },
@@ -42,7 +42,7 @@
     "solid-js": "^1.9.21",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
-    "vite-plugin-solid": "^2.11.14",
+    "vite-plugin-solid": "^2.11.17",
     "vitest": "^5.1.2"
   },
   "dependencies": {

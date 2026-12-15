@@ -15,21 +15,22 @@ jobs:
       run:
         working-directory: ludyrudy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: ludyrudy
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: Cujuju/solidjs-toolkit
-          ref: bd189fd4589fd1c95c96515019bd3402da4ee05a
+          ref: 7a75e6b6fb4262dc2eee177c5a14a321f3f64b84
           path: solidjs-toolkit
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ludyrudy/package.json
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - name: Install pnpm
-        run: npm install --global pnpm@10.34.5
       - name: Record checked revisions and runtimes
         run: |
           git log -1 --format='ludyrudy %H'
