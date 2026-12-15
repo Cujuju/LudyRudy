@@ -121,7 +121,7 @@ function RcloneUpdates(props: { store: AppStore }) {
     if (result?.state === 'checking') return 'Checking for the latest stable release…';
     if (result?.state === 'downloading') return 'Downloading and verifying rclone…';
     if (result?.state === 'error') return result.message;
-    if (action.error()) return action.message();
+    if (!result && action.error()) return action.message();
     if (daemon()?.state === 'running' && daemon()?.binaryPath !== prereqs()?.rclonePath) {
       return 'Restart rclone when your transfers finish to use the configured version.';
     }
@@ -138,7 +138,7 @@ function RcloneUpdates(props: { store: AppStore }) {
       <Show when={!external() && !config().binaryPath}>
         <button type="button" class="button" disabled={busy() || action.pending()}
           onClick={() => void action.run(window.api.updateRclone)}>
-          {daemon()?.binarySource === 'managed' || (update()?.state === 'installed') ? 'Update rclone' : 'Install rclone'}
+          {daemon()?.binarySource === 'managed' || update()?.state === 'installed' || update()?.state === 'current' ? 'Update rclone' : 'Install rclone'}
         </button>
       </Show>
     </div>

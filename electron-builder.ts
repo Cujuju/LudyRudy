@@ -36,7 +36,6 @@ const config: Configuration = {
     ],
   },
   nsis: {
-    include: 'resources/installer.nsh',
     // No spaces: GitHub renames spaced uploads, and the update manifest names the file as built.
     artifactName: '${productName}-Setup-${version}.${ext}',
     oneClick: false,

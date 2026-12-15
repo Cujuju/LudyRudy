@@ -16,6 +16,8 @@ jobs:
         include:
           - { name: macos, os: macos-26 }
           - { name: windows-installer, os: windows-latest }
+          # Use a runner that permits Chromium's user namespace sandbox (see #192).
+          - { name: linux-first-launch, os: ubuntu-22.04 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -64,13 +66,24 @@ jobs:
       - name: Build Windows installer without rclone
         if: runner.os == 'Windows'
         run: pnpm package
-      - name: Verify setup installs rclone before first launch
+      - name: Verify Windows setup leaves rclone for first launch
         if: runner.os == 'Windows'
         timeout-minutes: 5
         run: |
           if (Get-ChildItem dist/win-unpacked -Recurse -Filter rclone.exe) { throw 'Bundled rclone.exe' }
           $setup = Get-Item dist/LudyRudy-Setup-*.exe
-          $result = Start-Process -FilePath $setup.FullName -ArgumentList '/S', '/currentuser' -Wait -PassThru
+          $destination = Join-Path $env:RUNNER_TEMP LudyRudy
+          $result = Start-Process -FilePath $setup.FullName -ArgumentList '/S', '/currentuser', "/D=$destination" -Wait -PassThru
           if ($result.ExitCode) { throw "Setup failed ($($result.ExitCode))" }
-          $binary = Get-Item "$env:APPDATA/LudyRudy/rclone/win32-x64/*/rclone.exe"
-          & $binary.FullName version
+          if (Test-Path "$env:APPDATA/LudyRudy/rclone") { throw 'Setup installed rclone' }
+          node scripts/demo/firstLaunch.mts "$destination/LudyRudy.exe"
+      - name: Verify macOS first launch
+        if: runner.os == 'macOS'
+        run: |
+          pnpm exec electron-builder --config electron-builder.ts --mac --arm64 --dir --publish never
+          node scripts/demo/firstLaunch.mts dist/mac-arm64/LudyRudy.app/Contents/MacOS/LudyRudy
+      - name: Verify Linux first launch
+        if: runner.os == 'Linux'
+        run: |
+          pnpm package:dir
+          xvfb-run --auto-servernum node scripts/demo/firstLaunch.mts dist/linux-unpacked/ludyrudy

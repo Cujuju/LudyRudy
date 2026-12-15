@@ -6,7 +6,7 @@ Use a sibling `solidjs-toolkit` checkout for linked packages. The [application c
 
 Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `env -u ELECTRON_RUN_AS_NODE pnpm smoke` before handoff. Smoke uses a disposable profile and a fake rclone daemon. Use `pnpm rclone:fetch` only for the pinned RC contract suite (`RCLONE_CONTRACT_REQUIRED=1 pnpm test:contract`).
 
-Packages exclude rclone. Windows setup runs `--install-rclone`. Portable builds and failed installs download on first managed launch. Settings → Daemon & Security updates the per-user copy for the next daemon start. Extraction uses system tar.exe on Windows and unzip on macOS/Linux.
+Packages exclude rclone. On macOS, Linux, and Windows, the first managed launch downloads and verifies rclone. Subsequent launches reuse the installed copy. Settings → Daemon & Security updates the per-user copy for the next daemon start. Extraction uses system tar.exe on Windows and unzip on macOS/Linux.
 
 For local development with a running rclone daemon, pass `--rclone-endpoint=<url>` after `pnpm dev --`. Set `LUDYRUDY_RCLONE_AUTH` for authenticated attachment using the Basic authentication credential format. Authenticated non-loopback endpoints require HTTPS. Use `pnpm demo` for the isolated fixtures.
 

@@ -14,6 +14,8 @@ export const binaryName = (target = hostTarget) => target.startsWith('win32-') ?
 const RELEASE_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 const EXTRACT_TIMEOUT_MS = 30_000;
+// Allow 600 ms of Node's linear backoff for temporary file locks.
+const CLEANUP_RETRIES = 3;
 const RELEASES = 'https://api.github.com/repos/rclone/rclone/releases';
 
 interface Release {
@@ -71,6 +73,7 @@ export async function downloadRclone(
     if (verify && await verify(staged) !== release.version) throw new Error('The downloaded rclone did not report the expected version.');
     await rename(staged, destination);
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true, maxRetries: CLEANUP_RETRIES })
+      .catch((error) => console.warn('[rclone] Could not remove installation files', error));
   }
 }
