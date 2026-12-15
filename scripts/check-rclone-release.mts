@@ -1,5 +1,8 @@
 import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { isNewerVersion, parseStableSemver } from '../src/main/rcloneVersion.ts';
+
+export { isNewerVersion, parseStableSemver };
 
 const GITHUB_API = 'https://api.github.com';
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -26,13 +29,6 @@ type CheckOptions = {
   log?: (message: string) => void;
 };
 
-export function parseStableSemver(tag: string): [number, number, number] | null {
-  const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(tag);
-  if (!match) return null;
-  const parts: [number, number, number] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  return parts.every(Number.isSafeInteger) ? parts : null;
-}
-
 export function readPinnedVersion(source: string): string {
   const version = /^[ \t]*const[ \t]+VERSION[ \t]*=[ \t]*'([^'\r\n]+)'[ \t]*;[ \t]*(?:\r?$)/m.exec(source)?.[1];
   if (!version) throw new ReleaseCheckError('Missing or malformed VERSION declaration in scripts/fetch-rclone.mjs.');
@@ -40,17 +36,6 @@ export function readPinnedVersion(source: string): string {
     throw new ReleaseCheckError('VERSION in scripts/fetch-rclone.mjs must be a stable X.Y.Z version.');
   }
   return version;
-}
-
-export function isNewerVersion(current: string, candidate: string): boolean {
-  const pinned = parseStableSemver(current);
-  const latest = parseStableSemver(candidate);
-  if (!pinned || !latest) return false;
-  const [major, minor, patch] = latest;
-  const [pinnedMajor, pinnedMinor, pinnedPatch] = pinned;
-  if (major !== pinnedMajor) return major > pinnedMajor;
-  if (minor !== pinnedMinor) return minor > pinnedMinor;
-  return patch > pinnedPatch;
 }
 
 export function hasOpenBumpPr(prs: ReadonlyArray<BumpPr>, version: string): boolean {

@@ -41,6 +41,7 @@ export interface DesktopApi {
   installUpdate(): Promise<void>;
   noticePreview(): Promise<void>;
   updateDaemon(patch: Partial<AppSettings['daemon']>): Promise<AppSettings>;
+  updateRclone(): Promise<void>;
   startDaemon(): Promise<void>;
   stopDaemon(): Promise<void>;
   restartDaemon(): Promise<void>;
@@ -118,6 +119,7 @@ export const INVOKE = {
   updateStatus: 'updates:status', checkForUpdates: 'updates:check', downloadUpdate: 'updates:download', installUpdate: 'updates:install',
   noticePreview: 'notice:preview',
   browse: 'remote:browse', cancelBrowse: 'remote:browse-cancel', quota: 'remote:quota',
+  updateRclone: 'rclone:update',
   updateDaemon: 'settings:daemon', startDaemon: 'daemon:start', stopDaemon: 'daemon:stop', restartDaemon: 'daemon:restart',
   bandwidthLimit: 'daemon:bandwidth', completedTransfers: 'daemon:transferred', resetStats: 'daemon:reset-stats',
   remoteEditor: 'remote:editor', remoteFeatures: 'remote:features', createRemote: 'remote:create', updateRemote: 'remote:update',

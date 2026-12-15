@@ -1,13 +1,7 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { Arch, type Configuration } from 'electron-builder';
+import type { Configuration } from 'electron-builder';
 import { appVersion } from './appVersion.ts';
 import { linuxAppImageName } from './scripts/releaseShared.mts';
 import { APP_ID, APP_NAME } from './src/shared/app.ts';
-
-const rcloneResources = (platform: string) => [
-  { from: `resources/bin/${platform}-\${arch}`, to: 'bin', filter: ['rclone', 'rclone.exe', 'COPYING'] },
-];
 
 const config: Configuration = {
   appId: APP_ID,
@@ -21,17 +15,8 @@ const config: Configuration = {
     { from: '../solidjs-toolkit/LICENSE', to: 'licenses/solidjs-toolkit.txt' },
     { from: 'src/renderer/src/assets/providers', to: 'licenses/providers', filter: ['README.md', 'LICENSE-dashboard-icons.txt'] },
   ],
-  beforePack(context) {
-    const platform = context.electronPlatformName;
-    const target = `${platform}-${Arch[context.arch]}`;
-    const dir = join(import.meta.dirname, 'resources/bin', target);
-    for (const file of [platform === 'win32' ? 'rclone.exe' : 'rclone', 'COPYING']) {
-      if (!existsSync(join(dir, file))) throw new Error(`Missing ${target}/${file}. Run pnpm rclone:fetch ${target}.`);
-    }
-  },
   mac: {
     artifactName: '${productName}-${version}-${arch}-mac.${ext}',
-    extraResources: rcloneResources('darwin'),
     target: [
       { target: 'dmg', arch: ['arm64', 'x64'] },
       { target: 'zip', arch: ['arm64', 'x64'] },
@@ -43,7 +28,6 @@ const config: Configuration = {
   },
   dmg: { artifactName: '${productName}-${version}-${arch}.${ext}' },
   win: {
-    extraResources: rcloneResources('win32'),
     target: [{ target: 'nsis', arch: 'x64' }],
     icon: 'resources/icon.ico',
     extraFiles: [
@@ -52,6 +36,7 @@ const config: Configuration = {
     ],
   },
   nsis: {
+    include: 'resources/installer.nsh',
     // No spaces: GitHub renames spaced uploads, and the update manifest names the file as built.
     artifactName: '${productName}-Setup-${version}.${ext}',
     oneClick: false,
@@ -61,7 +46,6 @@ const config: Configuration = {
     runAfterFinish: true,
   },
   linux: {
-    extraResources: rcloneResources('linux'),
     target: [{ target: 'AppImage', arch: 'x64' }],
     artifactName: linuxAppImageName('${version}'),
     icon: 'resources/icon-1024.png',

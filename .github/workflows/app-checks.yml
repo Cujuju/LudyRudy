@@ -9,8 +9,15 @@ permissions:
   contents: read
 
 jobs:
-  macos:
-    runs-on: macos-26
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos, os: macos-26 }
+          - { name: windows-installer, os: windows-latest }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: ludyrudy
@@ -42,9 +49,28 @@ jobs:
           pnpm --dir ../solidjs-toolkit install --frozen-lockfile
           pnpm install --frozen-lockfile
       - run: pnpm lint
+        if: runner.os == 'macOS'
       - run: pnpm typecheck
+        if: runner.os == 'macOS'
       - run: pnpm test
+        if: runner.os == 'macOS'
       - run: pnpm rclone:fetch
+        if: runner.os == 'macOS'
       - run: RCLONE_CONTRACT_REQUIRED=1 pnpm test:contract
+        if: runner.os == 'macOS'
         timeout-minutes: 5
       - run: env -u ELECTRON_RUN_AS_NODE pnpm smoke
+        if: runner.os == 'macOS'
+      - name: Build Windows installer without rclone
+        if: runner.os == 'Windows'
+        run: pnpm package
+      - name: Verify setup installs rclone before first launch
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: |
+          if (Get-ChildItem dist/win-unpacked -Recurse -Filter rclone.exe) { throw 'Bundled rclone.exe' }
+          $setup = Get-Item dist/LudyRudy-Setup-*.exe
+          $result = Start-Process -FilePath $setup.FullName -ArgumentList '/S', '/currentuser' -Wait -PassThru
+          if ($result.ExitCode) { throw "Setup failed ($($result.ExitCode))" }
+          $binary = Get-Item "$env:APPDATA/LudyRudy/rclone/win32-x64/*/rclone.exe"
+          & $binary.FullName version

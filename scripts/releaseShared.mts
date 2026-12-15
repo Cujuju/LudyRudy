@@ -8,9 +8,9 @@ export const ROOT = path.resolve(import.meta.dirname, '..');
 export const RELEASE_ARCHS = { win32: ['x64'], darwin: ['arm64', 'x64'], linux: ['x64'] };
 export type ReleasePlatform = keyof typeof RELEASE_ARCHS;
 export const BUILD_MATRIX = [
-  { os: 'windows-latest', platform: 'win32', rcloneTargets: 'win32-x64' },
-  { os: 'macos-latest', platform: 'darwin', rcloneTargets: 'darwin-arm64 darwin-x64' },
-  { os: 'ubuntu-latest', platform: 'linux', rcloneTargets: 'linux-x64' },
+  { os: 'windows-latest', platform: 'win32' },
+  { os: 'macos-latest', platform: 'darwin' },
+  { os: 'ubuntu-latest', platform: 'linux' },
 ] as const;
 
 export const git = (args: string[], cwd = ROOT): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();

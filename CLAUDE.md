@@ -4,7 +4,9 @@ Electron + SolidJS desktop manager for rclone. The renderer accesses the main pr
 
 Use a sibling `solidjs-toolkit` checkout for linked packages. The [application checks workflow](.github/workflows/app-checks.yml) pins a compatible revision and the CI toolchain. Run `pnpm install --frozen-lockfile` in both checkouts. Typecheck, tests, and the app build resolve the toolkit source via `cujuju-source`, so the toolkit checkout needs no build step.
 
-Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `env -u ELECTRON_RUN_AS_NODE pnpm smoke` before handoff. Smoke uses a disposable profile and a fake rclone daemon. Fetch the target's rclone release with `pnpm rclone:fetch [target|all]` before packaging. The fetch script uses `unzip` on macOS/Linux and the system `tar.exe` on Windows.
+Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `env -u ELECTRON_RUN_AS_NODE pnpm smoke` before handoff. Smoke uses a disposable profile and a fake rclone daemon. Use `pnpm rclone:fetch` only for the pinned RC contract suite (`RCLONE_CONTRACT_REQUIRED=1 pnpm test:contract`).
+
+Packages exclude rclone. Windows setup runs `--install-rclone`. Portable builds and failed installs download on first managed launch. Settings → Daemon & Security updates the per-user copy for the next daemon start. Extraction uses system tar.exe on Windows and unzip on macOS/Linux.
 
 For local development with a running rclone daemon, pass `--rclone-endpoint=<url>` after `pnpm dev --`. Set `LUDYRUDY_RCLONE_AUTH` for authenticated attachment using the Basic authentication credential format. Authenticated non-loopback endpoints require HTTPS. Use `pnpm demo` for the isolated fixtures.
 

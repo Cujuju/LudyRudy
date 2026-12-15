@@ -513,6 +513,7 @@ export async function verifySettings({ page, abort, click, contains, key }: Smok
   await sidebarIcons('glass', 0);
   await click('Daemon & Security');
   await contains('rclone.conf encryption');
+  await contains('Update rclone on the host running the external daemon.');
   await click('Notifications');
   await contains('Daemon error alerts');
   await click('Send test notice');

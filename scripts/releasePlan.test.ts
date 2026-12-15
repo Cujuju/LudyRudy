@@ -47,7 +47,7 @@ it('resumes only missing platforms while main matches the prerelease source', as
   vi.mocked(git).mockReturnValue('released');
   const output = await outputs();
   expect(output.sha).toBe('released');
-  expect(JSON.parse(output.matrix!).include).toEqual([{ os: 'ubuntu-latest', platform: 'linux', rcloneTargets: 'linux-x64', published: false }]);
+  expect(JSON.parse(output.matrix!).include).toEqual([{ os: 'ubuntu-latest', platform: 'linux', published: false }]);
   expect(ensureNightlyRelease).toHaveBeenCalledExactlyOnceWith(details);
 });
 
@@ -56,9 +56,9 @@ it('supersedes a partial prerelease with advanced main for every platform withou
   const output = await outputs();
   expect(output).toMatchObject({ run: 'true', sha: mainDetails.sha, tag: mainDetails.tag });
   expect(JSON.parse(output.matrix!).include).toEqual([
-    { os: 'windows-latest', platform: 'win32', rcloneTargets: 'win32-x64', published: false },
-    { os: 'macos-latest', platform: 'darwin', rcloneTargets: 'darwin-arm64 darwin-x64', published: false },
-    { os: 'ubuntu-latest', platform: 'linux', rcloneTargets: 'linux-x64', published: false },
+    { os: 'windows-latest', platform: 'win32', published: false },
+    { os: 'macos-latest', platform: 'darwin', published: false },
+    { os: 'ubuntu-latest', platform: 'linux', published: false },
   ]);
   expect(ensureNightlyRelease).toHaveBeenCalledExactlyOnceWith(mainDetails);
   expect(vi.mocked(gh).mock.calls.every(([args]) => args[0] === 'release' && ['list', 'view'].includes(args[1]!))).toBe(true);
@@ -86,7 +86,7 @@ it('builds stable installers from the selected tag instead of main without creat
   const output = await outputs();
   expect(releaseDetails).toHaveBeenCalledWith('v0.1.0');
   expect(output).toMatchObject({ sha: 'released', tag: 'v0.1.0', mode: 'installers' });
-  expect(JSON.parse(output.matrix!).include).toEqual([{ os: 'macos-latest', platform: 'darwin', rcloneTargets: 'darwin-arm64 darwin-x64' }]);
+  expect(JSON.parse(output.matrix!).include).toEqual([{ os: 'macos-latest', platform: 'darwin' }]);
   expect(ensureNightlyRelease).not.toHaveBeenCalled();
 });
 

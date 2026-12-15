@@ -19,7 +19,7 @@ export interface DaemonStatus {
   pid: number | null;
   version: string | null;
   binaryPath: string | null;
-  binarySource: 'override' | 'bundled' | 'path' | 'missing';
+  binarySource: 'override' | 'managed' | 'path' | 'missing';
   configPath: string | null;
   configId: string | null;
   sessionId: string | null;
@@ -31,7 +31,13 @@ export interface DaemonStatus {
   error: string | null;
 }
 
+export type RcloneUpdate =
+  | { state: 'checking' | 'downloading' }
+  | { state: 'installed' | 'current'; version: string }
+  | { state: 'error'; message: string };
+
 export interface PrereqStatus {
+  rcloneUpdate?: RcloneUpdate;
   platform: string;
   rcloneInstalled: boolean;
   rcloneVersion: string | null;

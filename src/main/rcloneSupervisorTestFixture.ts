@@ -40,7 +40,7 @@ vi.mock('node:fs', async (importOriginal) => {
 });
 vi.mock('./paths', () => ({
   argument: mocks.argument, profileFile: mocks.profileFile,
-  resolveRclone: () => ({ binaryPath: '/bundled/rclone', binarySource: 'bundled' }),
+  resolveRclone: () => ({ binaryPath: '/managed/rclone', binarySource: 'managed' }),
 }));
 vi.mock('./prereqs', () => ({
   mountBackend: () => ({ available: true, name: 'FUSE', details: '', installUrl: '' }),

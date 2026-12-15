@@ -19,7 +19,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   const { execFile } = await importOriginal<typeof import('node:child_process')>();
   return {
     execFile: (file: string, args: string[], options: import('node:child_process').ExecFileOptions, done: (error: Error | null) => void) =>
-      (file === '/bundled/rclone' ? mocks.execFile : execFile)(file, args, options, done),
+      (file === '/managed/rclone' ? mocks.execFile : execFile)(file, args, options, done),
   };
 });
 vi.mock('electron', () => ({
@@ -32,7 +32,7 @@ vi.mock('electron', () => ({
 }));
 vi.mock('./paths', () => ({
   argument: () => undefined,
-  resolveRclone: () => ({ binaryPath: '/bundled/rclone' }),
+  resolveRclone: () => ({ binaryPath: '/managed/rclone' }),
   profileFile: (name: string) => join(mocks.configPath(), '..', name),
 }));
 vi.mock('./rcloneSupervisor', () => ({
