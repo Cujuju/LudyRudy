@@ -30,7 +30,7 @@
       "rules": { "no-empty": "error" }
     },
     {
-      // Solid correctness: eslint-plugin-solid runs inside oxlint; ESLint is only its runtime library.
+      // Solid correctness: eslint-plugin-solid runs inside oxlint without ESLint installed.
       "files": ["src/renderer/**/*.{ts,tsx}"],
       "jsPlugins": ["eslint-plugin-solid"],
       "rules": {
