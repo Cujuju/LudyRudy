@@ -31,7 +31,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Cujuju/solidjs-toolkit
-          ref: 7a75e6b6fb4262dc2eee177c5a14a321f3f64b84
           path: solidjs-toolkit
           persist-credentials: false
       - uses: pnpm/action-setup@v6
