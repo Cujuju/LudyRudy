@@ -22,7 +22,8 @@
     "package:dir": "pnpm build && electron-builder --config electron-builder.ts --dir --publish never",
     "release": "node scripts/release.mts",
     "demo": "pnpm build && node scripts/demo/main.mts",
-    "smoke": "pnpm build && node scripts/demo/main.mts --smoke"
+    "smoke": "pnpm build && node scripts/demo/main.mts --smoke",
+    "screenshots": "pnpm build && node scripts/demo/main.mts --screenshots"
   },
   "packageManager": "pnpm@12.29.0",
   "engines": {

@@ -2,11 +2,11 @@ import { launchDemo } from './launch.mts';
 import { captureScreenshots } from './screenshots.mts';
 import { smoke } from './smoke.mts';
 
-const [arg, theme] = process.argv.slice(2);
+const [arg] = process.argv.slice(2);
 if (arg === '--smoke') {
   console.log(`smoke: ok, opened ${(await smoke()).join(', ')}`);
 } else if (arg === '--screenshots') {
-  for (const path of await captureScreenshots(theme)) console.log(`screenshot: ${path}`);
+  for (const path of await captureScreenshots()) console.log(`screenshot: ${path}`);
 } else {
   const app = await launchDemo({ theme: arg });
   console.log(`demo: fake rclone at ${app.daemon.endpoint}`);
