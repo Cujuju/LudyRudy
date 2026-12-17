@@ -20,6 +20,9 @@ export interface OnboardingModel {
   steps: OnboardingStep[];
 }
 
+/** An attached daemon brings its own rclone; this computer needs one only to run the managed daemon. */
+export const needsLocalRclone = (daemon: DaemonStatus | undefined) => daemon?.mode !== 'attached';
+
 export function daemonSourceLabel(daemon: DaemonStatus): string {
   const version = daemon.version ? ` ${daemon.version}` : '';
   if (daemon.mode === 'attached') return `External rclone daemon${version}`;

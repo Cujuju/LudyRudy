@@ -6,6 +6,7 @@ import { SYSTEM_THEME } from '@shared/themes';
 import { TitleBar } from './components/TitleBar';
 import { StatusDot } from './components/ui';
 import { useAction } from './lib/actions';
+import { needsLocalRclone } from './lib/onboarding';
 import { Sidebar, type Page } from './components/Sidebar';
 import { applyTheme } from './lib/format';
 import { readView, writeView } from './lib/persisted';
@@ -56,7 +57,7 @@ export function App(props: { maximized: boolean; onInitialMaximized?: (value: bo
   const running = () => daemon()?.state === 'running';
   const attached = () => daemon()?.mode === 'attached';
   const restartLabel = () => attached() && !running() ? 'Reconnect' : 'Restart';
-  const status = () => installing() ? 'installing' : !running() && !attached() && store.snapshot()?.prereqs.rcloneInstalled === false ? 'not installed' : daemon()?.state;
+  const status = () => installing() ? 'installing' : !running() && needsLocalRclone(daemon()) && store.snapshot()?.prereqs.rcloneInstalled === false ? 'not installed' : daemon()?.state;
   const saved = readView('page', 'Dashboard', (v): v is Page | 'Mounts' | 'Remotes' => isPage(v) || v === 'Mounts' || v === 'Remotes');
   const [page, setPage] = createSignal<Page>(saved === 'Mounts' || saved === 'Remotes' ? 'Storage' : saved);
   let scroller!: HTMLElement;
