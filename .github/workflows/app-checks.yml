@@ -38,7 +38,7 @@ jobs:
           package_json_file: ludyrudy/package.json
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version-file: ludyrudy/package.json
       - name: Record checked revisions and runtimes
         run: |
           git log -1 --format='ludyrudy %H'

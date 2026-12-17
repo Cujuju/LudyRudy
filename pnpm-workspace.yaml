@@ -11,3 +11,6 @@ onlyBuiltDependencies:
 
 ignoredBuiltDependencies:
   - electron-winstaller
+
+minimumReleaseAgeExclude:
+  - electron@45.8.1
