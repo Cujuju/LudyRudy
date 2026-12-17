@@ -21,15 +21,16 @@
     "package": "pnpm build && electron-builder --config electron-builder.ts --publish never",
     "package:dir": "pnpm build && electron-builder --config electron-builder.ts --dir --publish never",
     "release": "node scripts/release.mts",
-    "demo": "pnpm build && node scripts/demo/main.mts",
-    "smoke": "pnpm build && node scripts/demo/main.mts --smoke",
-    "screenshots": "pnpm build && node scripts/demo/main.mts --screenshots"
+    "demo": "pnpm build && node --conditions=cujuju-source scripts/demo/main.mts",
+    "smoke": "pnpm build && node --conditions=cujuju-source scripts/demo/main.mts --smoke",
+    "screenshots": "pnpm build && node --conditions=cujuju-source scripts/demo/main.mts --screenshots"
   },
   "packageManager": "pnpm@12.29.0",
   "engines": {
     "node": "^24.0.0"
   },
   "devDependencies": {
+    "@cujuju/electron-demo-screenshots": "link:../solidjs-toolkit/packages/electron-demo-screenshots",
     "@types/node": "^24.19.5",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",

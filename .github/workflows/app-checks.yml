@@ -75,14 +75,14 @@ jobs:
           $result = Start-Process -FilePath $setup.FullName -ArgumentList '/S', '/currentuser', "/D=$destination" -Wait -PassThru
           if ($result.ExitCode) { throw "Setup failed ($($result.ExitCode))" }
           if (Test-Path "$env:APPDATA/LudyRudy/rclone") { throw 'Setup installed rclone' }
-          node scripts/demo/firstLaunch.mts "$destination/LudyRudy.exe"
+          node --conditions=cujuju-source scripts/demo/firstLaunch.mts "$destination/LudyRudy.exe"
       - name: Verify macOS first launch
         if: runner.os == 'macOS'
         run: |
           pnpm exec electron-builder --config electron-builder.ts --mac --arm64 --dir --publish never
-          node scripts/demo/firstLaunch.mts dist/mac-arm64/LudyRudy.app/Contents/MacOS/LudyRudy
+          node --conditions=cujuju-source scripts/demo/firstLaunch.mts dist/mac-arm64/LudyRudy.app/Contents/MacOS/LudyRudy
       - name: Verify Linux first launch
         if: runner.os == 'Linux'
         run: |
           pnpm package:dir
-          xvfb-run --auto-servernum node scripts/demo/firstLaunch.mts dist/linux-unpacked/ludyrudy
+          xvfb-run --auto-servernum node --conditions=cujuju-source scripts/demo/firstLaunch.mts dist/linux-unpacked/ludyrudy

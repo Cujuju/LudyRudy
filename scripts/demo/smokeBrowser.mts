@@ -1,5 +1,5 @@
 import { MAX_VIRTUAL_HEIGHT_PX } from '../../src/renderer/src/lib/virtualRange.ts';
-import { until } from './cdp.mts';
+import { until } from '@cujuju/electron-demo-screenshots';
 import type { launchDemo } from './launch.mts';
 import { openPage } from './pages.mts';
 import { CDP_SHIFT_MODIFIER, type SmokeDriver } from './smokeDriver.mts';

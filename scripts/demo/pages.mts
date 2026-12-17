@@ -1,4 +1,4 @@
-import { type Cdp, until } from './cdp.mts';
+import { type Cdp, until } from '@cujuju/electron-demo-screenshots';
 
 export const PAGES = ['Dashboard', 'Storage', 'Browser', 'Transfers', 'Logs', 'Settings'] as const;
 
