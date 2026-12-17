@@ -5,6 +5,7 @@ import { mountTypeAvailable, NFS_MOUNT } from '@shared/mountCapabilities';
 import type { PageProps } from '../store';
 import { useAction } from '../lib/actions';
 import { formatSpeed } from '../lib/format';
+import { needsLocalRclone } from '../lib/onboarding';
 import { daemonHostLabel } from '../lib/platform';
 import { Confirm, Empty, Feedback, OptionsMenu, SectionHeader } from './ui';
 import { providerName, storageProvider } from '../lib/remotes';
@@ -34,7 +35,8 @@ export function Prerequisites(props: PageProps & { mountingOnly?: boolean }) {
   const backend = () => prereqs()?.mountBackend;
   const daemon = () => props.store.snapshot()?.daemon;
   const builtInNfs = () => daemon()?.mode === 'managed' && mountTypeAvailable(daemon(), false, NFS_MOUNT);
-  const binaryMissing = () => !props.mountingOnly && prereqs()?.rcloneInstalled === false;
+  const checksRclone = () => !props.mountingOnly && needsLocalRclone(daemon());
+  const binaryMissing = () => checksRclone() && prereqs()?.rcloneInstalled === false;
   const backendMissing = () => backend()?.available === false && !builtInNfs();
   return (
     <Show when={prereqs() && (binaryMissing() || prereqs()?.platform !== 'win32' || !backend()?.available)}>
@@ -42,7 +44,7 @@ export function Prerequisites(props: PageProps & { mountingOnly?: boolean }) {
         <div>
           <strong>{binaryMissing() || backendMissing() ? 'Local setup' : 'Local prerequisites ready'}</strong>
           <p class="secondary">{[
-            !props.mountingOnly && (binaryMissing() ? 'rclone binary missing' : 'rclone installed'),
+            checksRclone() && (binaryMissing() ? 'rclone binary missing' : 'rclone installed'),
             backend()?.available ? prereqs()?.platform !== 'win32' && `${backend()?.name} detected`
               : builtInNfs() ? 'Built-in NFS is available in the mount profile' : `${backend()?.name} missing`,
           ].filter(Boolean).join('. ')}.</p>

@@ -164,6 +164,8 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
   };
   const authActive = () => auth()?.state === 'starting' || auth()?.state === 'awaiting';
   const authComplete = () => auth()?.state === 'completed';
+  // Same check as main's startAuth: sign-in runs this computer's rclone, even with an attached daemon.
+  const localRclone = () => !!props.store.snapshot()?.daemon.binaryPath;
   // Edits leave a saved client ID blank, so fall back to the saved summary until one is typed.
   const sharedDriveClient = () => kind() === 'drive' && !String(values().client_id ?? '').trim()
     && (!props.remote || props.remote.usesSharedClient);
@@ -304,7 +306,10 @@ export function RemoteDrawer(props: { store: AppStore; remote?: RemoteSummary; c
               <Show when={authComplete()}><p class="positive-text" role="status">Authorized</p></Show>
               <Show when={auth()?.error}>{(error) => <p class="danger-text" role="alert">{error()}</p>}</Show>
               <Show when={authActive() || authComplete()} fallback={
-                <button class="button" type="button" disabled={authAction.pending() || !!nameProblem()} onClick={() => void authorize()}>{props.remote ? 'Reconnect account' : 'Authorize'}</button>
+                <>
+                  <Show when={!localRclone()}><p class="secondary">Signing in runs rclone on this computer, and none was found. Install rclone on this computer, or set Custom binary path in Settings → Daemon & Security, then restart rclone.</p></Show>
+                  <button class="button" type="button" disabled={authAction.pending() || !!nameProblem() || !localRclone()} onClick={() => void authorize()}>{props.remote ? 'Reconnect account' : 'Authorize'}</button>
+                </>
               }>
                 <button class="button" type="button" disabled={authAction.pending()} onClick={() => void authAction.run(() => untrack(() => window.api.cancelAuth(auth()!.id)))}>Cancel authorization</button>
               </Show>
