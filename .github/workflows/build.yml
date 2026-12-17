@@ -96,7 +96,7 @@ jobs:
         working-directory: solidjs-toolkit
         run: pnpm -r run build
       - run: pnpm install --frozen-lockfile
-      # Electron 45 downloads its binary on first require; tests that launch it in parallel would race the extraction.
+      # Electron downloads its binary on first require. Download once before tests can race the extraction.
       - name: Download Electron
         run: node -e "require('electron')"
       - run: pnpm lint

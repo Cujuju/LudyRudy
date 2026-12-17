@@ -67,7 +67,7 @@ LudyRudy runs its own rclone daemon by default. To use one that's already runnin
 
 ## Development
 
-Needs Node 24, pnpm, and a [`solidjs-toolkit`](https://github.com/Cujuju/solidjs-toolkit) checkout next to this one.
+Use Node.js 26 LTS and pnpm at the versions specified in [package.json](package.json). Check out [`solidjs-toolkit`](https://github.com/Cujuju/solidjs-toolkit) next to this repository.
 
 ```sh
 pnpm install --frozen-lockfile   # in both checkouts
