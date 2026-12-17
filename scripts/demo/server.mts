@@ -67,7 +67,8 @@ function parseBandwidth(rate: unknown): RcResponse<'core/bwlimit'> {
   };
 }
 
-export async function startDemoRclone() {
+/** Port 0 lets the OS pick a free port. */
+export async function startDemoRclone(port = 0) {
   const auth = `demo:${randomUUID()}`;
   const executeId = randomUUID();
   const authorization = `Basic ${Buffer.from(auth).toString('base64')}`;
@@ -178,7 +179,7 @@ export async function startDemoRclone() {
     } catch (error) {
       reply(error instanceof DemoOperationError ? error.status : 400, { error: (error as Error).message });
     }
-  }).listen(0, '127.0.0.1');
+  }).listen(port, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Demo server did not bind a port.');

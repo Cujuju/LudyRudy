@@ -6,7 +6,7 @@ import { DEMO_JOBS, DEMO_MOUNTS, DEMO_WINDOW } from './fixtures.mts';
 import { startDemoRclone } from './server.mts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
-const DEFAULT_THEME = 'tonal';
+export const DARK_THEME = 'tonal';
 // Chromium helpers release profile files shortly after Electron exits. Node's default 100 ms linear backoff totals 3.6 seconds for eight retries.
 const PROFILE_REMOVE_RETRIES = 8;
 // Chromium stops rendering occluded windows, which stalls scroll events and animation frames under automation.
@@ -24,11 +24,11 @@ export async function removeProfile(profile: string): Promise<void> {
   }
 }
 
-export async function launchDemo({ theme = DEFAULT_THEME, debuggingPort }: { theme?: string; debuggingPort?: number } = {}) {
+export async function launchDemo({ theme = DARK_THEME, debuggingPort, daemonPort }: { theme?: string; debuggingPort?: number; daemonPort?: number } = {}) {
   const profile = await mkdtemp(join(ROOT, 'out', 'demo-'));
   let daemon: Awaited<ReturnType<typeof startDemoRclone>> | undefined;
   try {
-    const server = await startDemoRclone();
+    const server = await startDemoRclone(daemonPort);
     daemon = server;
     const { endpoint, auth, configPath } = server;
     const configId = `attached:${JSON.stringify([new URL(endpoint).href, configPath])}`;
