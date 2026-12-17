@@ -1,4 +1,4 @@
-import { until, type Cdp } from './cdp.mts';
+import { until, type Cdp } from '@cujuju/electron-demo-screenshots';
 
 // Input.dispatchKeyEvent modifier bit for Shift.
 export const CDP_SHIFT_MODIFIER = 8;

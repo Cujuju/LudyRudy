@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AppSnapshot } from '../../src/shared/ipc';
 import { binaryName, hostTarget } from '../../src/main/rcloneRelease.ts';
-import { Cdp, freePort, until } from './cdp.mts';
+import { Cdp, freePort, until } from '@cujuju/electron-demo-screenshots';
 import { removeProfile } from './launch.mts';
 
 // Allow the release lookup, archive download, extraction and daemon startup to finish.

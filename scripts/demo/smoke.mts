@@ -1,4 +1,4 @@
-import { Cdp, freePort, until } from './cdp.mts';
+import { Cdp, freePort, until } from '@cujuju/electron-demo-screenshots';
 import { launchDemo } from './launch.mts';
 import { VAULT_MOUNT } from './fixtures.mts';
 import { openPage, PAGES } from './pages.mts';

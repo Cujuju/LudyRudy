@@ -207,6 +207,9 @@ importers:
         specifier: link:../solidjs-toolkit/packages/select-flyout
         version: link:../solidjs-toolkit/packages/select-flyout
     devDependencies:
+      '@cujuju/electron-demo-screenshots':
+        specifier: link:../solidjs-toolkit/packages/electron-demo-screenshots
+        version: link:../solidjs-toolkit/packages/electron-demo-screenshots
       '@types/node':
         specifier: ^24.19.5
         version: 24.19.5

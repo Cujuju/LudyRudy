@@ -1,5 +1,5 @@
 import { deepStrictEqual } from 'node:assert';
-import { until } from './cdp.mts';
+import { until } from '@cujuju/electron-demo-screenshots';
 import type { launchDemo } from './launch.mts';
 import { DEMO_UNBOUND_MOUNT } from './fixtures.mts';
 import { openPage, PAGES } from './pages.mts';

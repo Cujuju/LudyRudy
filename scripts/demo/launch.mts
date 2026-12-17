@@ -1,3 +1,4 @@
+import { AUTOMATION_SWITCHES } from '@cujuju/electron-demo-screenshots';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -9,12 +10,6 @@ const ROOT = resolve(import.meta.dirname, '../..');
 export const DARK_THEME = 'tonal';
 // Chromium helpers release profile files shortly after Electron exits. Node's default 100 ms linear backoff totals 3.6 seconds for eight retries.
 const PROFILE_REMOVE_RETRIES = 8;
-// Chromium stops rendering occluded windows, which stalls scroll events and animation frames under automation.
-const AUTOMATION_SWITCHES = [
-  '--disable-features=CalculateNativeWinOcclusion',
-  '--disable-backgrounding-occluded-windows',
-  '--disable-renderer-backgrounding',
-];
 
 export async function removeProfile(profile: string): Promise<void> {
   try {
