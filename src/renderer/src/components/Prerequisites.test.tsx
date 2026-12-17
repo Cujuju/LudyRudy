@@ -31,5 +31,6 @@ describe('Prerequisites', () => {
     const linux = await render(snapshot('attached', 'linux', false));
     expect(linux).toContain('Local prerequisites ready');
     expect(linux).not.toContain('rclone');
+    expect(await render(snapshot('attached', 'linux', true))).toBe(linux);
   });
 });
