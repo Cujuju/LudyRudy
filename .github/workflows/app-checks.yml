@@ -66,6 +66,8 @@ jobs:
         if: runner.os == 'macOS'
       - run: pnpm rclone:fetch
         if: runner.os == 'macOS'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: RCLONE_CONTRACT_REQUIRED=1 pnpm test:contract
         if: runner.os == 'macOS'
         timeout-minutes: 5

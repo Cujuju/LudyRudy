@@ -8,7 +8,7 @@ if (process.argv.length > 3 || (target !== 'all' && !Object.hasOwn(RCLONE_TARGET
   throw new Error(`Usage: pnpm rclone:fetch [${Object.keys(RCLONE_TARGETS).join('|')}|all]`);
 }
 
-const release = await rcloneRelease('v' + VERSION);
+const release = await rcloneRelease({ tag: 'v' + VERSION, githubToken: process.env.GITHUB_TOKEN });
 for (const key of target === 'all' ? Object.keys(RCLONE_TARGETS) : [target]) {
   const file = resolve(import.meta.dirname, '../resources/bin', key, binaryName(key));
   await downloadRclone(release, key, file);
