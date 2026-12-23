@@ -9,10 +9,10 @@
   "main": "out/main/index.js",
   "type": "module",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "install-electron && electron-vite dev",
     "dev:shortcut": "node scripts/dev-shortcut.mjs",
     "build": "electron-vite build",
-    "start": "electron-vite preview",
+    "start": "install-electron && electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run --exclude \"scripts/contract/**\"",
     "test:contract": "vitest run scripts/contract/rc-contract.test.ts",

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { managedBinary, resolveRclone } from './paths';
 import { installRclone, needsRcloneInstall } from './rcloneInstaller';
-import { binaryName, hostTarget, RCLONE_TARGETS } from './rcloneRelease';
+import { binaryName, downloadRclone, hostTarget, rcloneRelease, RCLONE_TARGETS } from './rcloneRelease';
 
 let directory: string;
 let daemon: { binaryPath?: string; endpoint?: string };
@@ -60,6 +60,22 @@ function release(version: string) {
     tag_name: version, prerelease: false, draft: false, assets: [{ name, digest: 'sha256:' + 'a'.repeat(64) }],
   }));
 }
+
+it('authenticates only the pinned GitHub lookup, never the archive or app lookup', async () => {
+  const githubToken = crypto.randomUUID();
+  vi.stubEnv('GITHUB_TOKEN', githubToken);
+  const tag = 'v1.10.0';
+  release(tag);
+  const pinned = await rcloneRelease({ tag, githubToken });
+  request.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await expect(downloadRclone(pinned, hostTarget, managedBinary(tag))).rejects.toThrow('HTTP 503');
+  release(tag);
+  await rcloneRelease();
+  const requests = request.mock.calls.map(([url, init]) => new Request(url, init));
+  expect(requests[0]?.url).toBe(`https://api.github.com/repos/rclone/rclone/releases/tags/${tag}`);
+  expect(requests[0]?.redirect).toBe('error');
+  expect(requests.map(req => req.headers.get('authorization'))).toEqual([`Bearer ${githubToken}`, null, null]);
+});
 
 it('reuses the installation offline at launch and refuses a downgrade on update', async () => {
   await executable(managedBinary('v1.10.0'));

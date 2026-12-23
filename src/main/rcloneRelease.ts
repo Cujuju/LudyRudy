@@ -25,14 +25,16 @@ interface Release {
   assets: { name: string; digest: string }[];
 }
 
-async function request(url: string, timeout: number) {
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(timeout) });
+async function request(url: string, timeout: number, headers?: Record<string, string>) {
+  const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(timeout) });
   if (!response.ok) throw new Error(`Could not download from ${new URL(url).hostname} (HTTP ${response.status}).`);
   return response;
 }
 
-export async function rcloneRelease(tag?: string) {
-  const response = await request(`${RELEASES}/${tag ? 'tags/' + tag : 'latest'}`, RELEASE_TIMEOUT_MS);
+export async function rcloneRelease(pinned?: { tag: string; githubToken?: string }) {
+  const tag = pinned?.tag;
+  const headers = pinned?.githubToken ? { Authorization: 'Bearer ' + pinned.githubToken } : undefined;
+  const response = await request(`${RELEASES}/${tag ? 'tags/' + tag : 'latest'}`, RELEASE_TIMEOUT_MS, headers);
   const release = await response.json() as Release;
   const version = release.tag_name;
   if (release.draft !== false || release.prerelease !== false || typeof version !== 'string'
