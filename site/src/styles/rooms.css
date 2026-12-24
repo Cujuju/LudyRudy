@@ -1,0 +1,64 @@
+.hero { position: relative; height: calc(100svh - var(--header-height)); min-height: 620px; max-height: 1100px; }
+.hero-copy { position: absolute; left: var(--gutter); bottom: clamp(32px, 6vh, 72px); width: 46vw; }
+.hero-copy p { max-width: 30em; margin-top: 24px; color: var(--quiet); font-size: 20px; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+
+.room { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); padding: var(--wall) var(--gutter) 0; }
+.room > * { grid-column: 1 / -1; grid-row: auto; }
+.placard { display: grid; gap: 28px; align-content: end; }
+.statement { max-width: 26em; margin-top: 20px; font-size: clamp(20px, 1.7vw, 25px); line-height: 1.4; }
+.features { color: var(--quiet); }
+.features li { padding-block: 5px; }
+.note { max-width: 34em; margin-top: 16px; color: var(--quiet); font-size: 16px; }
+
+.plate { display: grid; gap: 10px; width: 100%; max-width: 280px; text-align: left; }
+.plate img { border: 1px solid var(--color-border-strong); }
+.plate span { text-decoration: underline; text-decoration-color: var(--color-border-strong); text-underline-offset: .25em; }
+.plate:hover span { text-decoration-color: currentColor; }
+.viewing { max-width: min(1280px, 94vw); max-height: 96vh; padding: 0; border: 0; background: none; }
+.viewing img { width: auto; max-height: calc(96vh - 84px); }
+.viewing::backdrop { background: color-mix(in srgb, var(--color-surface-sunken) 92%, transparent); }
+.viewing .button { margin: 16px auto; color: var(--color-text); }
+.viewing[open] { display: grid; justify-items: center; }
+
+.cabinet {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(64px, 8vw, 120px) clamp(32px, 6vw, 104px);
+  padding: calc(var(--wall) * 1.2) var(--gutter) 0;
+}
+.study-art { display: block; width: min(100%, 260px); margin-bottom: 28px; stroke-width: .7; overflow: visible; }
+.study p { max-width: 30em; margin-top: 10px; color: var(--quiet); }
+
+.install { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 48px var(--gap); padding: calc(var(--wall) * 1.2) var(--gutter) var(--wall); }
+.install h2 { grid-column: 1 / -1; }
+.platforms { grid-column: span 8; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); }
+.platforms a, .platforms p, .first-run ol { display: inline-block; margin-top: 10px; }
+.platforms p, .first-run p { color: var(--quiet); }
+.platforms p a { margin: 0; }
+.first-run { grid-column: 9 / -1; }
+.first-run ol { padding-left: 1.2em; }
+.first-run li { padding: 3px 0 3px 6px; }
+.first-run p { margin-top: 12px; }
+
+@media (min-width: 901px) {
+  .room[data-hang="full"] .placard { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); align-content: start; }
+  .room[data-hang="full"] .placard > :first-child { grid-column: span 5; }
+  .room[data-hang="full"] .placard > :nth-child(2) { grid-column: 7 / span 6; }
+  .room[data-hang="full"] .placard:has(.plate) > :nth-child(2) { grid-column: 6 / span 4; }
+  .room[data-hang="full"] .placard > .plate { grid-column: span 3; align-self: start; }
+  .room[data-hang="left"] > .art { grid-column: 1 / span 8; }
+  .room[data-hang="left"] > .placard { grid-column: 9 / -1; grid-row: 1; }
+  .room[data-hang="right"] > .art { grid-column: 5 / -1; }
+  .room[data-hang="right"] > .placard { grid-column: 1 / span 4; grid-row: 1; }
+}
+@media (max-width: 900px) {
+  .hero { height: auto; max-height: none; }
+  .hero-copy { position: static; width: auto; padding: 12px var(--gutter) 0; }
+  .cabinet { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .platforms, .first-run { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .cabinet, .platforms { grid-template-columns: minmax(0, 1fr); }
+  .study-art { width: 200px; }
+}

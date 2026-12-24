@@ -80,6 +80,17 @@ pnpm smoke                        # build, open every page on fake data, quit
 
 `pnpm screenshots` captures the Dashboard, Storage, Browser, Transfers and Appearance settings from the demo in a dark and a light theme into `docs/images/`. `pnpm release promote` reruns it and merges a PR with any changed images, so they match each stable release. Run either on Windows so drive letters and window controls match the images, with port 5572 free.
 
+## Website
+
+`site/` holds the product site. It reads themes, provider names, icons and screenshots from the app, so those stay in step.
+
+```sh
+pnpm site:dev     # run with hot reload
+pnpm site:build   # static files in dist/site, for any host
+```
+
+To add a feature, append an entry to `site/src/exhibits/rooms.ts` (a large work) or `site/src/exhibits/studies.ts` (a small one) and give it a component from `site/src/art/`. The layout and directory pick it up.
+
 ## License
 
 [MIT](LICENSE)
