@@ -74,7 +74,7 @@ pnpm install --frozen-lockfile   # in both checkouts
 pnpm dev                          # run with hot reload
 pnpm lint && pnpm typecheck && pnpm test
 pnpm smoke                        # build, open every page on fake data, quit
-pnpm package                      # build an installer for this system in dist/
+pnpm package                      # package the app for this system in dist/
 ```
 
 `pnpm demo` opens the built app on made-up remotes, mounts and jobs served by a fake rclone daemon (`scripts/demo/`), with a throwaway profile. Nothing from your own rclone setup loads.
