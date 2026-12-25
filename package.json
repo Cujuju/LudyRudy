@@ -23,6 +23,8 @@
     "release": "node scripts/release.mts",
     "demo": "pnpm build && node --conditions=cujuju-source scripts/demo/main.mts",
     "smoke": "pnpm build && node --conditions=cujuju-source scripts/demo/main.mts --smoke",
+    "site:dev": "vite site",
+    "site:build": "vite build site",
     "screenshots": "pnpm build && node --conditions=cujuju-source scripts/demo/main.mts --screenshots"
   },
   "packageManager": "pnpm@12.29.0",

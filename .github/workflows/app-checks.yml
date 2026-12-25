@@ -64,6 +64,8 @@ jobs:
         if: runner.os == 'macOS'
       - run: pnpm test
         if: runner.os == 'macOS'
+      - run: pnpm site:build
+        if: runner.os == 'macOS'
       - run: pnpm rclone:fetch
         if: runner.os == 'macOS'
         env:

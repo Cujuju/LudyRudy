@@ -14,5 +14,5 @@
     "allowImportingTsExtensions": true,
     "paths": { "@shared/*": ["./src/shared/*"] }
   },
-  "include": ["appVersion.ts", "appVersion.test.ts", "electron-builder.ts", "electron.vite.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "scripts/**/*.mts", "scripts/**/*.test.ts"]
+  "include": ["appVersion.ts", "appVersion.test.ts", "electron-builder.ts", "electron.vite.config.ts", "site/vite.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "scripts/**/*.mts", "scripts/**/*.test.ts"]
 }
