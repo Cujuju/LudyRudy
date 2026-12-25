@@ -11,31 +11,33 @@ figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px;
 .anchor { position: absolute; top: 20%; display: grid; justify-items: center; gap: 10px; transform: translate(-50%, calc(-100% - 16px)); white-space: nowrap; }
 .anchor .provider-icon { --provider-icon-size: 30px; }
 
-.framed { max-width: 1180px; margin-inline: auto; border: 1px solid var(--color-border-strong); }
+.framed { max-width: min(1180px, var(--stage) * 1280 / 860); margin-inline: auto; border: 1px solid var(--color-border-strong); }
 
-.collection { display: flex; flex-wrap: wrap; gap: .1em .8em; font-size: clamp(26px, 3.3vw, 52px); font-weight: 200; line-height: 1.35; letter-spacing: -.015em; }
+.collection { display: flex; flex-wrap: wrap; gap: .1em .8em; font-size: clamp(26px, min(3.3vw, 5.6svh), 52px); font-weight: 200; line-height: 1.35; letter-spacing: -.015em; }
 .collection li { display: inline-flex; align-items: center; gap: .32em; }
 .collection .provider-icon { --provider-icon-size: .72em; }
 .collection li:last-child { color: var(--quiet); }
 
-.cipher-wall { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 24px; height: clamp(320px, 38vw, 560px); }
+.cipher-wall { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 24px; height: min(clamp(320px, 38vw, 560px), var(--above)); }
 .cipher ul { display: grid; grid-auto-rows: 1fr; align-items: center; font-size: clamp(16px, 1.6vw, 24px); }
 .cipher ul:last-child { width: 11.5em; }
 .cipher-threads { position: relative; }
 .cipher-threads .threads { position: absolute; }
 .cipher-threads > svg:last-child { position: absolute; inset: 0; margin: auto; padding: 14px; width: 64px; height: 64px; border: 1px solid var(--color-border-strong); border-radius: 50%; background: var(--color-background); }
 
-.branches-wall { position: relative; height: clamp(420px, 48vw, 720px); }
+.branches-wall { position: relative; height: min(clamp(420px, 48vw, 720px), var(--beside)); }
 .branches-wall button { position: absolute; min-height: 44px; padding: 0 18px; border: 1px solid var(--color-border-strong); border-radius: 999px; background: var(--color-background); transform: translate(-50%, -50%); }
 .branches-wall button[aria-pressed="true"] { background: var(--color-text); color: var(--color-background); }
 
-.room .current .threads { width: 100vw; height: clamp(340px, 42vw, 640px); margin-inline: calc(-1 * var(--gutter)); }
+.room .current .threads { width: 100vw; height: min(clamp(340px, 42vw, 640px), var(--above)); margin-inline: calc(-1 * var(--gutter)); }
 
-.correspondence .threads { height: clamp(260px, 32vw, 500px); }
+/* Ring names, plus the caption's second line. */
+.correspondence { --ends: 72px; }
+.correspondence .threads { height: min(clamp(260px, 32vw, 500px), var(--beside) - var(--ends)); }
 .ends { display: flex; justify-content: space-between; margin-top: 8px; padding-inline: 11%; font-size: 20px; }
 
 .homage { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(20px, 3vw, 48px); }
-.homage button { display: grid; gap: 12px; color: var(--quiet); text-align: left; }
+.homage button { display: grid; align-content: start; gap: 12px; color: var(--quiet); text-align: left; }
 .homage svg { display: block; width: 100%; outline: 1px solid var(--color-border-strong); }
 .homage button:hover, .homage button[aria-pressed="true"] { color: var(--color-text); }
 .homage button[aria-pressed="true"] svg { outline: 2px solid var(--color-text); outline-offset: 6px; }

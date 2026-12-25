@@ -11,8 +11,43 @@
   --gutter: clamp(20px, 5vw, 88px);
   --gap: clamp(24px, 3vw, 48px);
   --wall: clamp(96px, 13vw, 208px);
-  --header-height: 76px;
+  --header-height: clamp(60px, 9svh, 76px);
   --repaint: 600ms ease;
+
+  --body: 18px;
+  --statement: clamp(20px, 1.7vw, 25px);
+  --label-gap: 28px;
+  --feature-gap: 5px;
+  --plate: 280px;
+  --study: 260px;
+  --study-gap: clamp(64px, 8vw, 120px);
+
+  /* Space kept above and below a room when it fills the window. */
+  --breath: 24px;
+  --stage: calc(100svh - var(--header-height) - 2 * var(--breath));
+  /* Tallest art in a stacked room, beside its placard, and above it. */
+  --beside: 100svh;
+  --above: 100svh;
+}
+
+/* Rooms sit side by side from here, so each is sized to fit the window's height. */
+@media (min-width: 901px) {
+  :root {
+    --wall: clamp(64px, min(13vw, 13svh), 208px);
+    --body: clamp(16px, 2.4svh, 18px);
+    --statement: clamp(20px, min(1.7vw, 2.8svh), 25px);
+    --label-gap: clamp(16px, 3svh, 28px);
+    --feature-gap: clamp(3px, .6svh, 5px);
+    --plate: clamp(132px, 22svh, 280px);
+    --study: clamp(120px, 20svh, 260px);
+    --study-gap: clamp(40px, min(8vw, 8svh), 120px);
+
+    /* Controls under the art, and a stacked room's text, whose heading grows with the window. */
+    --caption: 64px;
+    --placard: calc(140px + 11svh);
+    --beside: calc(var(--stage) - var(--caption));
+    --above: max(220px, var(--beside) - var(--placard));
+  }
 }
 
 /* Light themes start from softer text; a smaller fade keeps it above 4.5:1. */
@@ -26,15 +61,15 @@ body {
   overflow-x: clip;
   background: var(--color-background);
   color: var(--color-text);
-  font: 400 18px/1.5 Jost, Futura, 'Century Gothic', sans-serif;
+  font: 400 var(--body)/1.5 Jost, Futura, 'Century Gothic', sans-serif;
   transition: background-color var(--repaint), color var(--repaint);
 }
 
 h1, h2, h3, p, ul, ol, figure { margin: 0; padding: 0; }
 ul { list-style: none; }
 h1, h2 { font-weight: 200; line-height: 1; letter-spacing: -.025em; text-wrap: balance; }
-h1 { font-size: clamp(52px, 7.4vw, 124px); }
-h2 { font-size: clamp(48px, 6.4vw, 104px); }
+h1 { font-size: clamp(52px, min(7.4vw, 14svh), 124px); }
+h2 { font-size: clamp(48px, min(6.4vw, 11svh), 104px); }
 h3 { font-size: 24px; font-weight: 400; line-height: 1.2; }
 p { text-wrap: pretty; }
 img { display: block; max-width: 100%; height: auto; }
