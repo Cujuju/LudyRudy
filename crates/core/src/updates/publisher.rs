@@ -34,9 +34,27 @@ fn round_trip_packaged_application() {
     let mut seeded = pack::Index::parse(&bytes).unwrap();
     let mut cache = tempfile::tempfile().unwrap();
     assert!(seeded.seed(&rebuilt, &mut cache).unwrap().is_empty());
-    let copy = tempfile::tempdir().unwrap();
-    seeded.rebuild(copy.path(), cache).unwrap();
+    let installed = tempfile::tempdir().unwrap();
+    let copy = tempfile::tempdir_in(installed.path()).unwrap();
+    let staged = seeded.rebuild(copy.path(), cache).unwrap();
     seeded.verify(copy.path()).unwrap();
+    #[cfg(unix)]
+    {
+        let target = installed.path().join(staged.file_name().unwrap());
+        if staged.is_dir() {
+            fs::create_dir(&target).unwrap();
+            fs::write(target.join("old"), b"previous bundle").unwrap();
+        } else {
+            fs::write(&target, b"previous image").unwrap();
+        }
+        assert!(replace(&staged, &target));
+        assert!(!copy.path().exists());
+        seeded.verify(installed.path()).unwrap();
+    }
+    #[cfg(windows)]
+    if let Some(output) = std::env::var_os("LUDYRUDY_TEST_INSTALLER") {
+        fs::copy(staged, output).unwrap();
+    }
     let exe = if cfg!(target_os = "macos") {
         rebuilt.join("Contents/MacOS/LudyRudy")
     } else {
@@ -51,4 +69,34 @@ fn round_trip_packaged_application() {
             .rebuild(broken.path(), fs::File::open(pack).unwrap())
             .is_err()
     );
+}
+
+#[cfg(unix)]
+fn replace(staged: &std::path::Path, target: &std::path::Path) -> bool {
+    let mut previous = std::process::Command::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .spawn()
+        .unwrap();
+    assert!(previous.wait().unwrap().success());
+    install::swap_command(staged, target, false, previous.id())
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_swap_restores_the_previous_install_when_the_staged_file_disappears() {
+    let installed = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(installed.path()).unwrap();
+    let target = installed.path().join("LudyRudy's test image");
+    let staged = dir.path().join("new image");
+    fs::write(&target, b"previous").unwrap();
+    assert!(!replace(&staged, &target));
+    assert_eq!(fs::read(&target).unwrap(), b"previous");
+    fs::write(&staged, b"updated").unwrap();
+    assert!(replace(&staged, &target));
+    assert_eq!(fs::read(&target).unwrap(), b"updated");
+    assert!(!dir.path().exists());
 }

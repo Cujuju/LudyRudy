@@ -52,6 +52,8 @@ The opt-in integration checks use temporary directories. Set `RCLONE_CONTRACT_BI
 cargo +1.100 test -p ludyrudy-core --locked -- --ignored
 ```
 
+The package test replaces a temporary app bundle or AppImage on Unix. On Windows the native CI action uses the reconstructed installer to update a disposable per-user installation. It checks the executable, a replaced license and the seed for the next update. The local Rust test does not run NSIS.
+
 On a Windows desktop with a GPU, this test opens all three notification styles over a hidden main window and checks the native bounds, visibility, and foreground window.
 
 ```powershell

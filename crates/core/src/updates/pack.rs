@@ -10,6 +10,11 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const INVALID: &str = "Malformed or incompatible update index.";
+const ACCESS_BITS: u32 = 0o777;
+#[cfg(unix)]
+const PERMISSION_BITS: u32 = 0o7777;
+#[cfg(target_os = "linux")]
+const APPIMAGE_MODE: u32 = 0o755;
 const MAX_CHUNK: usize = 256 * 1024;
 const MAX_INDEX: usize = 32 * 1024 * 1024;
 const MAX_PACK: u64 = 1024 * 1024 * 1024;
@@ -37,6 +42,21 @@ struct Entry {
     mode: u32,
     #[serde(flatten)]
     body: Body,
+}
+
+#[cfg(unix)]
+impl Entry {
+    fn installed_mode(&self) -> u32 {
+        // Linux publishes a single AppImage. Its download may have lost the execute bits.
+        #[cfg(target_os = "linux")]
+        {
+            APPIMAGE_MODE
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.mode
+        }
+    }
 }
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -113,7 +133,8 @@ impl Index {
         let mut seen = HashSet::new();
         let mut total = 0u64;
         for e in &self.entries {
-            if !seen.insert(&e.path)
+            if e.mode > ACCESS_BITS
+                || !seen.insert(&e.path)
                 || e.path.contains(['\\', ':', '\0'])
                 || e.path
                     .split('/')
@@ -185,12 +206,8 @@ impl Index {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(path, fs::Permissions::from_mode(entry.mode & 0o777))
+                fs::set_permissions(path, fs::Permissions::from_mode(entry.installed_mode()))
                     .map_err(io_error)?;
-            }
-            #[cfg(windows)]
-            if entry.mode > 0o777 {
-                return Err(INVALID.into());
             }
         }
         Ok(dir.join(&self.entries[0].path))
@@ -200,6 +217,13 @@ impl Index {
         for entry in &self.entries {
             let path = dir.join(&entry.path);
             let meta = fs::symlink_metadata(&path).map_err(io_error)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & PERMISSION_BITS != entry.installed_mode() {
+                    return Err("The staged update permissions changed.".into());
+                }
+            }
             match &entry.body {
                 Body::Dir if meta.is_dir() => {}
                 Body::File { sha512, size, .. } if meta.is_file() && meta.len() == *size => {

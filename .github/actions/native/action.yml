@@ -34,6 +34,7 @@ runs:
       shell: bash
       env:
         CARGO_PROFILE_DEV_DEBUG: '0'
+        LUDYRUDY_TEST_INSTALLER: ${{ runner.temp }}/reconstructed-setup.exe
       run: cargo +1.100.1 test --locked -p ludyrudy-core --lib round_trip_packaged_application -- --ignored
     - name: Smoke test the packaged Linux desktop
       if: runner.os == 'Linux'
@@ -62,3 +63,15 @@ runs:
         if ((Get-FileHash $seed).Hash -ne (Get-FileHash $installer.FullName).Hash) { throw 'Missing or incorrect update seed' }
         $bundled = Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object Name -In 'app.asar','chrome_elf.dll','rclone.exe'
         if ($bundled) { throw "Unexpected installer content $bundled" }
+        $update = Join-Path $env:RUNNER_TEMP 'reconstructed-setup.exe'
+        if ((Get-FileHash $update).Hash -ne (Get-FileHash $installer.FullName).Hash) { throw 'Rebuilt installer mismatch' }
+        # A no-op installer must fail this check. Only change the disposable runner installation.
+        $notice = Join-Path $dir 'licenses/LudyRudy.txt'
+        $noticeHash = (Get-FileHash $notice).Hash
+        Set-Content -LiteralPath $notice -Value 'Previous installation'
+        Set-Content -LiteralPath $seed -Value 'Previous installer'
+        $result = Start-Process -FilePath $update -ArgumentList '--updated','/S' -PassThru -Wait -WindowStyle Hidden
+        if ($result.ExitCode) { throw "NSIS update returned $($result.ExitCode)" }
+        if ((Get-FileHash $installed).Hash -ne (Get-FileHash $built).Hash) { throw 'Unexpected updated executable' }
+        if ((Get-FileHash $notice).Hash -ne $noticeHash) { throw 'Update did not restore the installed payload' }
+        if ((Get-FileHash $seed).Hash -ne (Get-FileHash $update).Hash) { throw 'Update did not refresh the installer seed' }

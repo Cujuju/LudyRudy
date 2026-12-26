@@ -117,9 +117,34 @@ fn index_rejects_non_contiguous_offsets_and_parent_paths() {
         };
     }
     index.validate().unwrap();
+    let original_mode = index.entries[0].mode;
+    index.entries[0].mode |= 0o4000;
+    assert!(index.validate().is_err());
+    index.entries[0].mode = original_mode;
     index.chunks[1].offset += 1;
     assert!(index.validate().is_err());
     index.chunks[1].offset -= 1;
     index.pack = "../update.exe".into();
     assert!(index.validate().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_rechecks_permissions_even_when_contents_are_unchanged() {
+    use std::os::unix::fs::PermissionsExt;
+    let index = test_index();
+    let dir = tempfile::tempdir().unwrap();
+    let mut pack = tempfile::tempfile().unwrap();
+    pack.write_all(b"reusenext").unwrap();
+    let file = index.rebuild(dir.path(), pack).unwrap();
+    index.verify(dir.path()).unwrap();
+    let mode = file.metadata().unwrap().permissions().mode() & PERMISSION_BITS;
+    #[cfg(target_os = "linux")]
+    assert_eq!(mode, 0o755);
+    #[cfg(target_os = "macos")]
+    assert_eq!(mode, index.entries[0].mode);
+    for changed in [mode ^ 0o100, mode | 0o4000] {
+        fs::set_permissions(&file, fs::Permissions::from_mode(changed)).unwrap();
+        assert!(index.verify(dir.path()).is_err());
+    }
 }

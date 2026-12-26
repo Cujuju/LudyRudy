@@ -77,12 +77,6 @@ impl Update {
         let version = self.version.clone();
         tokio::task::spawn_blocking(move || {
             let file = index.rebuild(dir.path(), pack)?;
-            #[cfg(target_os = "linux")]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))
-                    .map_err(io_error)?;
-            }
             #[cfg(target_os = "macos")]
             {
                 let plist =
@@ -114,7 +108,13 @@ impl Staged {
         #[cfg(windows)]
         install_windows(&self.file, relaunch)?;
         #[cfg(unix)]
-        swap(&self.file, &self.target, relaunch)?;
+        launch(&mut swap_command(
+            &self.file,
+            &self.target,
+            relaunch,
+            std::process::id(),
+        ))
+        .map_err(io_error)?;
         // The detached installer still needs the verified payload after the application exits.
         let _ = self.dir.keep();
         Ok(())
@@ -148,7 +148,7 @@ fn install_windows(file: &Path, relaunch: bool) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn swap(file: &Path, target: &Path, relaunch: bool) -> Result<()> {
+pub(super) fn swap_command(file: &Path, target: &Path, relaunch: bool, pid: u32) -> Command {
     // Positional arguments keep paths out of the shell program. Stage on the same filesystem.
     const SWAP: &str = r#"
 set -eu
@@ -162,14 +162,13 @@ if [ "$4" = yes ]; then
   if [ "$5" = darwin ]; then exec /usr/bin/open "$3"; else exec "$3"; fi
 fi
 "#;
-    launch(
-        Command::new("/bin/sh")
-            .args(["-c", SWAP, "ludyrudy-update"])
-            .arg(std::process::id().to_string())
-            .arg(file)
-            .arg(target)
-            .arg(if relaunch { "yes" } else { "no" })
-            .arg(PLATFORM),
-    )
-    .map_err(io_error)
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", SWAP, "ludyrudy-update"])
+        .arg(pid.to_string())
+        .arg(file)
+        .arg(target)
+        .arg(if relaunch { "yes" } else { "no" })
+        .arg(PLATFORM);
+    command
 }
