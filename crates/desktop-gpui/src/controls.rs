@@ -1,6 +1,10 @@
 mod field;
+mod typography;
 use super::*;
 pub(crate) use field::Selection;
+pub(crate) use typography::{
+    display_text, section_heading, settings_heading, sidebar_group, title,
+};
 pub(crate) fn row() -> Div {
     div().flex().items_center().gap(px(8.))
 }

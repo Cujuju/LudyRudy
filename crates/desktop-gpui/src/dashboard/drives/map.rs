@@ -1,4 +1,5 @@
 use super::*;
+const COMPACT_BAY_WIDTH: f32 = 750.;
 fn connector(index: usize, len: usize, t: Theme) -> Div {
     let first = index == 0;
     let last = index + 1 == len;
@@ -190,10 +191,15 @@ impl Desktop {
             row()
                 .h(px(38.))
                 .child(
-                    bold("Active drive bay")
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(px(25.))
-                        .mr_auto(),
+                    display_text(
+                        "drive-bay-heading",
+                        "Active drive bay",
+                        self.page_width() <= COMPACT_BAY_WIDTH,
+                    )
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .font_weight(FontWeight(650.))
+                    .mr_auto(),
                 )
                 .child(
                     self.command("bay-refresh", "", "refresh", json!([]), cx)

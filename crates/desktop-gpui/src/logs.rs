@@ -1,5 +1,5 @@
 use super::*;
-use crate::storage::controls::{bold, text};
+use crate::storage::controls::text;
 
 fn clock(ts: &Value) -> String {
     chrono::DateTime::parse_from_rfc3339(string(ts))
@@ -42,7 +42,7 @@ impl Desktop {
             .join("\n");
         let paused = self.paused.is_some();
         let heading = row()
-            .child(bold("Logs").text_size(px(25.)))
+            .child(title("Logs"))
             .child(
                 self.muted(if paused { "Paused" } else { "Live" })
                     .text_color(if paused { t.amber } else { t.green })

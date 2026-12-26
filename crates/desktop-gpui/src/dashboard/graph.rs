@@ -186,7 +186,11 @@ impl Desktop {
             .text_size(px(11.))
             .line_height(px(16.5))
             .ml_auto();
-        let rate = bold(speed(&stats["speed"])).font_weight(FontWeight::BOLD);
+        let rate = display_text(
+            "current-speed",
+            speed(&stats["speed"]),
+            self.page == "Dashboard",
+        );
         if self.page == "Dashboard" {
             card.px_4()
                 .py_2()
@@ -197,7 +201,7 @@ impl Desktop {
                             "· Cap {}",
                             stats["bwLimit"].as_str().unwrap_or("off")
                         ))))
-                        .child(rate.ml_auto().text_size(px(15.)).line_height(px(22.5))),
+                        .child(rate.ml_auto()),
                 )
                 .child(self.speed_chart())
                 .child(row().child(total).child(period))
@@ -211,12 +215,7 @@ impl Desktop {
                         .h(px(86.))
                         .items_stretch()
                         .gap_5()
-                        .child(
-                            col()
-                                .justify_around()
-                                .child(label)
-                                .child(rate.text_size(px(25.)).line_height(px(37.5))),
-                        )
+                        .child(col().justify_around().child(label).child(rate))
                         .child(self.speed_chart()),
                 )
                 .child(row().gap_5().child(total).child(period.ml_0()))

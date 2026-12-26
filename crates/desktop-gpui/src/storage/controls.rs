@@ -1,13 +1,6 @@
 use super::*;
 
 pub(crate) const INSPECTOR_WIDTH: f32 = 290.;
-pub(crate) fn title(label: &'static str) -> Div {
-    div()
-        .text_size(px(25.))
-        .line_height(px(30.))
-        .font_weight(FontWeight::BOLD)
-        .child(label)
-}
 pub(crate) fn bold(label: impl Into<SharedString>) -> Div {
     div().font_weight(FontWeight::SEMIBOLD).child(label.into())
 }

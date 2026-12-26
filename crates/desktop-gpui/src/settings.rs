@@ -196,38 +196,22 @@ impl Desktop {
                     .border_color(t.border)
                     .pr_3()
             })
-            .child(
-                bold("Settings")
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(25.))
-                    .line_height(px(30.))
-                    .m_2()
-                    .when(narrow, |d| d.w_full()),
-            );
+            .child(title("Settings").m_2().when(narrow, |d| d.w_full()));
         let mut content = col()
             .id(self.section)
             .flex_1()
             .min_w_0()
             .h_full()
             .overflow_y_scroll()
-            .child(
-                bold(self.section)
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(22.))
-                    .line_height(px(33.))
-                    .my_1()
-                    .flex_none(),
-            );
+            .child(settings_heading(self.section).my_1().flex_none());
         for (label, name, group, caption) in SECTIONS {
             let active = self.section == label;
             if !group.is_empty() && !narrow {
                 nav = nav.child(
-                    self.muted(group)
+                    sidebar_group(group)
                         .mt_6()
                         .mx_2()
                         .mb_1()
-                        .text_size(px(10.))
-                        .line_height(px(15.))
                         .text_color(t.muted),
                 );
             }

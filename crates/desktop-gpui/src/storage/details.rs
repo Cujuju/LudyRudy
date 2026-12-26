@@ -61,11 +61,9 @@ impl Desktop {
         let path = route.map_or("", Route::path).to_owned();
         let kind = string(&root.remote["type"]);
         let encrypted = node.remote["isCrypt"] == true;
-        let mut head = row().justify_between().child(
-            bold("STORAGE DETAILS")
-                .text_size(px(11.))
-                .text_color(t.secondary),
-        );
+        let mut head = row()
+            .justify_between()
+            .child(section_heading("STORAGE DETAILS", t.secondary));
         let mut controls = row().child(
             self.command(
                 "test-remote",

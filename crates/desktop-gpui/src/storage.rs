@@ -110,7 +110,7 @@ impl Desktop {
                     .text_color(t.secondary)
                     .text_size(px(12.))
                     .line_height(px(18.))
-                    .child(bold("REMOTES").text_size(px(11.)))
+                    .child(section_heading("REMOTES", t.secondary))
                     .child(self.muted(format!(
                         "{} provider{} · {} vault{}",
                         count - vaults,
@@ -146,12 +146,7 @@ impl Desktop {
                 col()
                     .gap_2()
                     .flex_none()
-                    .child(
-                        bold("OTHER MOUNTS")
-                            .text_size(px(11.))
-                            .line_height(px(16.5))
-                            .text_color(t.secondary),
-                    )
+                    .child(section_heading("OTHER MOUNTS", t.secondary))
                     .children(tree.other.iter().map(|route| self.other_route(route, cx))),
             );
         }

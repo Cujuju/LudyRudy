@@ -257,12 +257,7 @@ impl Desktop {
                     .child(icon(glyph, 16., t.accent_text()))
                     .child(scheme),
             )
-            .child(
-                bold(t.label)
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(25.))
-                    .line_height(px(37.5)),
-            );
+            .child(display_text("theme-name", t.label, false));
         let choices = || {
             row()
                 .border_b_1()

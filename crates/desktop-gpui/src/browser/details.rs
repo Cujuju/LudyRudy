@@ -112,16 +112,14 @@ impl Desktop {
         let mut pane = self
             .sidebar_details("file-inspector")
             .debug_selector(|| "file-inspector".into())
-            .child(
-                self.muted(if entry.folder {
+            .child(section_heading(
+                if entry.folder {
                     "FOLDER DETAILS"
                 } else {
                     "FILE DETAILS"
-                })
-                .text_size(px(11.))
-                .line_height(px(17.))
-                .font_weight(FontWeight::SEMIBOLD),
-            )
+                },
+                t.secondary,
+            ))
             .child(
                 self.card()
                     .relative()

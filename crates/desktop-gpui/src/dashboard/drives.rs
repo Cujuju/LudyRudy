@@ -1,4 +1,5 @@
 mod map;
+mod summary;
 use super::*;
 fn daemon_host(d: &Value) -> String {
     if d["mode"] == "managed" {
@@ -141,7 +142,6 @@ impl Desktop {
             json!([id])
         };
         let encrypted = r.r["isCrypt"] == true;
-        let (count, speed) = r.activity(&self.data);
         self.card()
             .id("mount-details")
             .overflow_y_scroll()
@@ -150,42 +150,8 @@ impl Desktop {
             .w(px(290.))
             .p_3()
             .gap_1()
-            .child(
-                self.muted("MOUNT DETAILS")
-                    .font_weight(FontWeight::SEMIBOLD),
-            )
-            .child(
-                row()
-                    .child(drive(r.color(t), 24., t))
-                    .child(bold(r.name.clone()))
-                    .child(
-                        self.muted(if r.active() { "mounted" } else { "Saved" })
-                            .ml_auto()
-                            .text_color(r.color(t))
-                            .bg(r.color(t).opacity(0.12))
-                            .border_1()
-                            .border_color(r.color(t).opacity(0.38))
-                            .rounded_sm()
-                            .px_2(),
-                    ),
-            )
-            .child(
-                row()
-                    .justify_between()
-                    .child(
-                        row()
-                            .gap_1()
-                            .px_2()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(r.color(t).opacity(0.4))
-                            .text_size(px(11.))
-                            .child(icon("activity", 12., r.color(t)))
-                            .child(format!("{count} active"))
-                            .when(count > 0, |d| d.child(format!("{}/s", bytes(speed)))),
-                    )
-                    .child(self.muted(format!("VFS cache  {}", string(&r.p["vfsCacheMode"])))),
-            )
+            .child(section_heading("MOUNT DETAILS", t.secondary))
+            .child(self.mount_summary(r, cx))
             .child(
                 row()
                     .justify_between()
