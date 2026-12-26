@@ -60,13 +60,14 @@ impl Entry {
                 .to_owned(),
         }
     }
-    pub fn preview(&self, t: Theme, layout: Preview) -> AnyElement {
+    pub fn preview(&self, t: Theme, layout: Preview, scale: f32) -> AnyElement {
         if self.folder {
-            let width = match layout {
+            let width: f32 = match layout {
                 Preview::Inspector => 118.,
                 Preview::Grid => 68.,
                 Preview::Shelf => 52.,
             };
+            let height = (width * 46. / 56.).round();
             let glyph = match self.name.as_str() {
                 "audio" | "music" => "audio-lines",
                 "exports" => "arrow-up-right",
@@ -75,30 +76,35 @@ impl Entry {
                 "documents" => "file-text",
                 _ => "folder",
             };
-            let folder = art(format!(
-                r##"<svg xmlns="http://www.w3.org/2000/svg" width="118" height="97" viewBox="0 0 56 46">
+            let folder = art(
+                format!(
+                    r##"<svg xmlns="http://www.w3.org/2000/svg" width="118" height="97" viewBox="0 0 56 46">
                 <defs><linearGradient id="folder" x2="0" y2="1"><stop stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient></defs>
                 <path fill="{}" d="M3 38V9Q3 3 9 3H20L26 9H47Q53 9 53 15V38Z"/>
                 <rect x="8" y="12" width="40" height="23" rx="3" fill="{}"/>
                 <path fill="url(#folder)" d="M1 21Q1 16 6 16H50Q55 16 55 21L53 37Q52 42 47 42H9Q4 42 3 37Z"/>
                 </svg>"##,
-                hex(t.accent_text()),
-                hex(t.accent),
-                hex(t.accent),
-                hex(t.text)
-            ));
+                    hex(t.accent_text()),
+                    hex(t.accent),
+                    hex(t.accent),
+                    hex(t.text)
+                ),
+                width,
+                height,
+                scale,
+            );
             return div()
                 .relative()
                 .flex_none()
                 .w(px(width))
-                .h(px(width * 46. / 56.))
+                .h(px(height))
                 .child(folder.size_full())
                 .child(
                     div()
                         .absolute()
                         .top(relative(21. / 46.))
                         .left(relative(20. / 56.))
-                        .child(icon(glyph, width * 16. / 56., t.on_accent)),
+                        .child(icon(glyph, (width * 16. / 56.).round(), t.on_accent)),
                 )
                 .into_any_element();
         }
@@ -109,7 +115,7 @@ impl Entry {
                 <path d="M24 36h24M24 46h45M24 56h37" stroke="{}" stroke-width="4" stroke-linecap="round"/>
                 <rect x="2" y="69" width="58" height="26" rx="5" fill="{}"/>
                 <path stroke="{}" fill="none" stroke-width="2.5" d="M16 88V76h7v6h-7M28 76h4q7 6 0 12h-4ZM41 88V76h8m-8 6h7"/></svg>"##,
-                hex(t.text),hex(t.secondary),hex(t.muted),hex(t.red_light),hex(t.background))).w(px(94.)).h(px(116.)).into_any_element();
+                hex(t.text),hex(t.secondary),hex(t.muted),hex(t.red_light),hex(t.background)), 94., 116., scale).w(px(94.)).h(px(116.)).into_any_element();
         }
         self.art(
             t,

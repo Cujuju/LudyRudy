@@ -19,7 +19,7 @@ impl Desktop {
             .gap_y_1()
             .text_size(px(12.))
             .line_height(px(18.))
-            .child(drive(route.color(t), 24., t))
+            .child(drive(route.color(t), 24., t, self.scale))
             .child(
                 bold(route.name.clone())
                     .font_weight(FontWeight(650.))

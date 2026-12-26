@@ -1,5 +1,5 @@
 use super::*;
-use crate::storage::controls::size;
+use crate::storage::controls::{INSPECTOR_WIDTH, size};
 use chrono::Utc;
 
 const HISTORY_SECONDS: i64 = 60;
@@ -91,12 +91,16 @@ impl Desktop {
                     return;
                 }
                 let at = |x, y| bounds.origin + point(width * x, height * y);
-                // Match the 600 by 100 reference viewBox and non-scaling speed stroke.
-                let mut grid = PathBuilder::stroke(height / 100.)
+                let scale = window.scale_factor();
+                // Snap horizontal dashed grid lines to exact device pixel centers at 1px stroke
+                // so they keep crisp contrast on both compact Dashboard and taller Transfers cards.
+                let mut grid = PathBuilder::stroke(px(1.))
                     .dash_array(&[width * (4. / 600.), width * (6. / 600.)]);
                 for y in [0.10, 0.52, 0.96] {
-                    grid.move_to(at(0., y));
-                    grid.line_to(at(1., y));
+                    let py =
+                        ((f32::from(bounds.origin.y + height * y) * scale).round() + 0.5) / scale;
+                    grid.move_to(point(bounds.origin.x, px(py)));
+                    grid.line_to(point(bounds.origin.x + width, px(py)));
                 }
                 if let Ok(path) = grid.build() {
                     window.paint_path(path, t.border_strong);
@@ -157,11 +161,24 @@ impl Desktop {
     pub(crate) fn graph(&self) -> AnyElement {
         let t = self.theme;
         let stats = &self.data["stats"];
-        let glow = art(format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="160"><defs><radialGradient id="glow" cx="100%" cy="100%" r="{GLOW_RADIUS}"><stop stop-color="{}" stop-opacity=".14"/><stop offset="1" stop-color="{}" stop-opacity="0"/></radialGradient></defs><rect width="600" height="160" fill="url(#glow)"/></svg>"##,
-            hex(t.accent),
-            hex(t.accent)
-        ));
+        let (glow_w, glow_h) = if self.page == "Dashboard" {
+            ((self.page_width() / 2.).round().max(320.), 136.)
+        } else {
+            (
+                (self.page_width() - INSPECTOR_WIDTH).round().max(320.),
+                152.,
+            )
+        };
+        let glow = art(
+            format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="{glow_w}" height="{glow_h}"><defs><radialGradient id="glow" cx="100%" cy="100%" r="{GLOW_RADIUS}"><stop stop-color="{}" stop-opacity=".14"/><stop offset="1" stop-color="{}" stop-opacity="0"/></radialGradient></defs><rect width="100%" height="100%" fill="url(#glow)"/></svg>"##,
+                hex(t.accent),
+                hex(t.accent)
+            ),
+            glow_w,
+            glow_h,
+            self.scale,
+        );
         let card = self
             .card()
             .relative()

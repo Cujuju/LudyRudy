@@ -172,7 +172,7 @@ impl Desktop {
                     )
                     .when(host_visible, |d| d.child(connector(index, routes.len(), t)))
                     .child(
-                        node().child(drive(r.color(t), 40., t)).child(
+                        node().child(drive(r.color(t), 40., t, self.scale)).child(
                             col()
                                 .when(compact, |d| d.w_full())
                                 .min_w_0()
@@ -309,7 +309,7 @@ impl Desktop {
                             .w(relative(0.18))
                             .gap_0()
                             .items_center()
-                            .child(host(t))
+                            .child(host(t, self.scale))
                             .child(bold(name).font_weight(FontWeight::BOLD))
                             .child(self.muted(format!("{mounted} mounted")).text_size(px(11.))),
                     )

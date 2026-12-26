@@ -32,7 +32,12 @@ impl Desktop {
             .border_1()
             .border_color(t.border)
             .bg(t.sunken)
-            .child(drive(if mounted { t.green } else { t.secondary }, 32., t))
+            .child(drive(
+                if mounted { t.green } else { t.secondary },
+                32.,
+                t,
+                self.scale,
+            ))
             .child(bold(route.name().to_owned()).font_weight(FontWeight::BOLD))
             .child(
                 self.muted(spec)

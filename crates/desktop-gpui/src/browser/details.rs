@@ -107,12 +107,17 @@ impl Desktop {
         let glow = hex(if pdf { t.red } else { t.accent });
         let opacity = if pdf { 0.16 } else { 0.14 };
         let center = if pdf { "50%" } else { "100%" };
-        let gradient = art(format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="264" height="178"><defs>
+        let gradient = art(
+            format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="264" height="178"><defs>
           <radialGradient id="glow" cy="{center}" r="70.71%"><stop stop-color="{glow}" stop-opacity="{opacity}"/>
           <stop offset="1" stop-color="{glow}" stop-opacity="0"/></radialGradient></defs>
           <rect width="264" height="178" fill="url(#glow)"/></svg>"##
-        ));
+            ),
+            264.,
+            178.,
+            self.scale,
+        );
         let mut pane = self
             .sidebar_details("file-inspector")
             .debug_selector(|| "file-inspector".into())
@@ -142,7 +147,7 @@ impl Desktop {
                                 .size_full()
                                 .object_fit(gpui::ObjectFit::Fill),
                         )
-                        .child(entry.preview(t, listing::Preview::Inspector)),
+                        .child(entry.preview(t, listing::Preview::Inspector, self.scale)),
                 )
             })
             .child(

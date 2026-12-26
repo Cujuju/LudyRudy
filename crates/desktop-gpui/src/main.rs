@@ -81,6 +81,7 @@ struct Desktop {
     cleared: Option<String>,
     system_light: bool,
     width: f32,
+    scale: f32,
 }
 
 impl Desktop {
@@ -128,6 +129,7 @@ impl Desktop {
             cleared: None,
             system_light: false,
             width: 0.,
+            scale: window.scale_factor(),
         }
     }
 

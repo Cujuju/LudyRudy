@@ -128,7 +128,12 @@ impl Desktop {
                     ))
                 })
                 .when(!light, |d| {
-                    d.child(art(RELAY_NIGHT.into()).absolute().inset_0().size_full())
+                    d.child(
+                        art(RELAY_NIGHT.into(), TILE_SIZE, TILE_SIZE, self.scale)
+                            .absolute()
+                            .inset_0()
+                            .size_full(),
+                    )
                 })
                 .shadow({
                     let ring: Hsla = rgb(if light { 0x2f62f0 } else { 0x8ff8ff }).into();
@@ -152,16 +157,20 @@ impl Desktop {
                     effects
                 })
                 .child(
-                    img(key.clone())
-                        .size(px(20.))
+                    asset_img(&key, 20., 20., self.scale, true)
                         .group_hover(PAGES[i], |d| d.opacity(0.)),
                 )
                 .child(
-                    art(relay_hover(assets::glyph(&key), light))
-                        .absolute()
-                        .size(px(20.))
-                        .opacity(0.)
-                        .group_hover(PAGES[i], |d| d.opacity(1.)),
+                    art(
+                        relay_hover(assets::glyph(&key), light),
+                        20.,
+                        20.,
+                        self.scale,
+                    )
+                    .absolute()
+                    .size(px(20.))
+                    .opacity(0.)
+                    .group_hover(PAGES[i], |d| d.opacity(1.)),
                 )
             }
             "neon-ink" => base
@@ -234,11 +243,16 @@ impl Desktop {
                 };
                 // CSS circle radius reaches the farthest corner from (30%, 28%).
                 let radius = 0.7_f32.hypot(0.72);
-                let glass = art(format!(
-                    r##"<svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" viewBox="0 0 26 26"><defs>
+                let glass = art(
+                    format!(
+                        r##"<svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" viewBox="0 0 26 26"><defs>
                 <radialGradient id="g" cx=".3" cy=".28" r="{radius}"><stop stop-color="#{from:06x}" stop-opacity="{strength}"/><stop offset=".62" stop-color="#{to:06x}" stop-opacity=".2"/><stop offset=".8" stop-color="#{to:06x}" stop-opacity="0"/></radialGradient></defs>
                 <rect width="26" height="26" rx="6" fill="url(#g)"/></svg>"##
-                ));
+                    ),
+                    TILE_SIZE,
+                    TILE_SIZE,
+                    self.scale,
+                );
                 base.bg(white().opacity(alpha))
                     .shadow(effects(false))
                     .group_hover(PAGES[i], |d| d.shadow(effects(true)))

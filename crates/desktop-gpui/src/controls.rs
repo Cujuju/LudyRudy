@@ -44,19 +44,30 @@ pub(crate) fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .flex_none()
         .text_color(color)
 }
-pub(crate) fn provider(name: &str, size: f32) -> Img {
-    img(format!("{name}.svg")).size(px(size)).flex_none()
+pub(crate) fn asset_img(path: &str, width: f32, height: f32, scale: f32, contain: bool) -> Img {
+    let source = match assets::rasterize_asset(path, width, height, scale, contain) {
+        Some(image) => gpui::ImageSource::Render(image),
+        None => gpui::ImageSource::from(path.to_owned()),
+    };
+    img(source).w(px(width)).h(px(height))
 }
-pub(crate) fn art(data: String) -> Img {
-    img(Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Svg,
-        data.into_bytes(),
-    )))
+pub(crate) fn provider(name: &str, size: f32, scale: f32) -> Img {
+    asset_img(&format!("{name}.svg"), size, size, scale, true).flex_none()
+}
+pub(crate) fn art(data: String, width: f32, height: f32, scale: f32) -> Img {
+    let source = match assets::rasterize_bytes(data.as_bytes(), width, height, scale, false) {
+        Some(image) => gpui::ImageSource::Render(image),
+        None => gpui::ImageSource::Image(Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Svg,
+            data.into_bytes(),
+        ))),
+    };
+    img(source)
 }
 pub(crate) fn hex(color: Hsla) -> String {
     format!("#{:06x}", u32::from(gpui::Rgba::from(color)) >> 8)
 }
-pub(crate) fn drive(color: Hsla, size: f32, t: Theme) -> AnyElement {
+pub(crate) fn drive(color: Hsla, size: f32, t: Theme, scale: f32) -> AnyElement {
     let led = hex(if color == t.secondary {
         t.secondary
     } else {
@@ -68,14 +79,15 @@ pub(crate) fn drive(color: Hsla, size: f32, t: Theme) -> AnyElement {
     let face = hex(t.border_strong);
     let bg = hex(t.background);
     let text = hex(t.text);
+    let height = (size * 70. / 80.).round();
     art(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="70" viewBox="0 0 80 70">
     <defs><linearGradient id="top" x2="0" y2="1"><stop stop-color="{color}"/><stop offset="1" stop-color="{input}"/></linearGradient>
     <linearGradient id="face" x2="0" y2="1"><stop stop-color="{face}"/><stop offset="1" stop-color="{bg}"/></linearGradient></defs>
     <path d="M4 43 14 14Q16 8 23 8H57Q64 8 66 14L76 43Z" fill="url(#top)" stroke="{edge}"/>
     <rect x="4" y="36" width="72" height="24" rx="8" fill="url(#face)" stroke="{edge}" stroke-width="2"/>
     <path d="M16 48H41" stroke="{bg}" stroke-width="4" stroke-linecap="round"/>
-    <circle cx="62" cy="48" r="3" fill="{led}"/><path d="M32 23h16" stroke="{text}" opacity=".6" stroke-width="2.5" stroke-linecap="round"/></svg>"##))
-    .w(px(size)).h(px(size*70./80.)).flex_none().into_any_element()
+    <circle cx="62" cy="48" r="3" fill="{led}"/><path d="M32 23h16" stroke="{text}" opacity=".6" stroke-width="2.5" stroke-linecap="round"/></svg>"##), size, height, scale)
+    .w(px(size)).h(px(height)).flex_none().into_any_element()
 }
 
 impl Desktop {

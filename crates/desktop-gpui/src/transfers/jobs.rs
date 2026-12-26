@@ -86,16 +86,23 @@ impl Desktop {
             .child(col().gap_1().child(header).child(row().child(status)));
         let path = |key: &str| {
             col()
+                .min_w_0()
                 .gap_0()
                 .child(
                     self.muted(sentence(key))
                         .text_size(px(11.))
                         .line_height(px(16.5)),
                 )
-                .child(bold(text(&job[key])).font_family(MONO))
+                .child(
+                    bold(text(&job[key]))
+                        .min_w_0()
+                        .whitespace_normal()
+                        .font_family(MONO),
+                )
         };
         card = card.child(
             col()
+                .min_w_0()
                 .px_3()
                 .py_2()
                 .gap_1()

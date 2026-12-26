@@ -44,7 +44,7 @@ impl Desktop {
                 | "yandex"
                 | "zoho"
         ) {
-            return provider(name, side).into_any_element();
+            return provider(name, side, self.scale).into_any_element();
         }
         icon(
             match kind {

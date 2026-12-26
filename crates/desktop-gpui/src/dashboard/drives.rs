@@ -37,7 +37,7 @@ fn matches_mount(spec: &str, remote: &str, path: &str) -> bool {
                 .strip_prefix(path)
                 .is_some_and(|tail| tail.starts_with('/')))
 }
-fn host(t: Theme) -> Img {
+fn host(t: Theme, scale: f32) -> Img {
     art(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="88" viewBox="0 0 120 88">
     <defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="{}"/><stop offset=".5" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient></defs>
     <rect x="11" y="5" width="98" height="67" rx="6" fill="{}" stroke="{}" stroke-width="2"/>
@@ -45,7 +45,7 @@ fn host(t: Theme) -> Img {
     <path d="M15 57Q37 20 60 39T105 32V54Q79 70 56 52T15 65Z" fill="{}" opacity=".32"/>
     <path d="M15 45Q31 74 60 48T105 38V52Q92 74 65 57T15 62Z" fill="{}" opacity=".38"/>
     <path d="M2 72H118Q117 79 108 79H12Q3 79 2 72" fill="{}"/></svg>"##,
-        hex(t.accent_light),hex(t.input),hex(t.background),hex(t.background),hex(t.secondary),hex(t.accent_light),hex(t.green),hex(t.secondary)))
+        hex(t.accent_light),hex(t.input),hex(t.background),hex(t.background),hex(t.secondary),hex(t.accent_light),hex(t.green),hex(t.secondary)), 115., 84., scale)
         .w(px(115.)).h(px(84.))
 }
 struct Route<'a> {

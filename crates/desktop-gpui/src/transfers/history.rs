@@ -167,23 +167,35 @@ impl Desktop {
                                         .when(failed, |s| s.text_color(self.theme.red_light)),
                                 ),
                         )
-                        .child(row().child(key("From")).child(location(&item["source"])))
                         .child(
-                            row()
-                                .child(key("To"))
-                                .child(self.route_link(
-                                    i,
-                                    destination,
-                                    folder.to_owned(),
-                                    false,
-                                    cx,
-                                ))
-                                .when_some(
-                                    destination["currentMount"]
-                                        .as_str()
-                                        .filter(|p| !p.is_empty()),
-                                    |d, point| d.child(format!("· Current mount {point}")),
-                                ),
+                            row().items_start().child(key("From")).child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .child(location(&item["source"])),
+                            ),
+                        )
+                        .child(
+                            row().items_start().child(key("To")).child(
+                                row()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex_wrap()
+                                    .child(self.route_link(
+                                        i,
+                                        destination,
+                                        folder.to_owned(),
+                                        false,
+                                        cx,
+                                    ))
+                                    .when_some(
+                                        destination["currentMount"]
+                                            .as_str()
+                                            .filter(|p| !p.is_empty()),
+                                        |d, point| d.child(format!("· Current mount {point}")),
+                                    ),
+                            ),
                         )
                         .child(div().text_color(self.theme.secondary).child(format!(
                             "{} of {} · {} · {}",

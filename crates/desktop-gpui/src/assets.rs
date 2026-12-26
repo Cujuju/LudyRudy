@@ -1,11 +1,132 @@
-use gpui::{AssetSource, Result, SharedString};
-use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
+use gpui::{AssetSource, DevicePixels, RenderImage, Result, SharedString, SvgRenderer, SvgSize};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::{Arc, LazyLock, Mutex},
+};
 pub struct Assets;
 static ICONS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("icons.json")).expect("embedded Lucide and Relay icons")
 });
+static SVG_RENDERER: LazyLock<SvgRenderer> = LazyLock::new(|| SvgRenderer::new(Arc::new(Assets)));
+const MAX_RASTER_CACHE: usize = 512;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct RasterKey {
+    hash_a: u64,
+    hash_b: u64,
+    len: usize,
+    width: u32,
+    height: u32,
+}
+
+static RASTER_CACHE: LazyLock<Mutex<HashMap<RasterKey, Arc<RenderImage>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 pub(crate) fn glyph(name: &str) -> &'static str {
     &ICONS[name]
+}
+
+fn content_hashes(bytes: &[u8]) -> (u64, u64) {
+    let mut a = DefaultHasher::new();
+    bytes.hash(&mut a);
+    let mut b = DefaultHasher::new();
+    0x9e37_79b9_7f4a_7c15_u64.hash(&mut b);
+    bytes.hash(&mut b);
+    (a.finish(), b.finish())
+}
+
+fn physical_px(logical: f32, scale: f32) -> u32 {
+    (logical * scale).round().max(1.) as u32
+}
+
+fn parse_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    for quote in ['"', '\''] {
+        let needle = format!("{name}={quote}");
+        if let Some(rest) = tag.split_once(&needle).map(|(_, r)| r)
+            && let Some((value, _)) = rest.split_once(quote)
+        {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn svg_aspect(bytes: &[u8]) -> Option<(f32, f32)> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let start = text.find("<svg")?;
+    let end = text[start..].find('>')?;
+    let tag = &text[start..start + end];
+    if let Some(vb) = parse_attr(tag, "viewBox") {
+        let mut nums = vb
+            .split(|c: char| c.is_ascii_whitespace() || c == ',')
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse::<f32>().ok());
+        let (_, _, w, h) = (nums.next()?, nums.next()?, nums.next()?, nums.next()?);
+        if w > 0. && h > 0. {
+            return Some((w, h));
+        }
+    }
+    let parse_dim = |s: &str| s.trim().trim_end_matches("px").parse::<f32>().ok();
+    let w = parse_dim(parse_attr(tag, "width")?)?;
+    let h = parse_dim(parse_attr(tag, "height")?)?;
+    (w > 0. && h > 0.).then_some((w, h))
+}
+
+pub(crate) fn rasterize_bytes(
+    bytes: &[u8],
+    width: f32,
+    height: f32,
+    scale: f32,
+    contain: bool,
+) -> Option<Arc<RenderImage>> {
+    let pw = physical_px(width, scale);
+    let ph = physical_px(height, scale);
+    let (rw, rh) = if contain && let Some((vw, vh)) = svg_aspect(bytes) {
+        let s = (pw as f32 / vw).min(ph as f32 / vh);
+        (
+            (vw * s).round().max(1.) as u32,
+            (vh * s).round().max(1.) as u32,
+        )
+    } else {
+        (pw, ph)
+    };
+    let (hash_a, hash_b) = content_hashes(bytes);
+    let key = RasterKey {
+        hash_a,
+        hash_b,
+        len: bytes.len(),
+        width: rw,
+        height: rh,
+    };
+    if let Some(hit) = RASTER_CACHE.lock().unwrap().get(&key).cloned() {
+        return Some(hit);
+    }
+    let parsed = SVG_RENDERER.parse_svg(bytes).ok()?;
+    let image = SVG_RENDERER
+        .render_parsed(
+            &parsed,
+            SvgSize::ExactSize(gpui::size(DevicePixels(rw as i32), DevicePixels(rh as i32))),
+        )
+        .ok()?;
+    let mut cache = RASTER_CACHE.lock().unwrap();
+    if cache.len() >= MAX_RASTER_CACHE {
+        cache.clear();
+    }
+    cache.insert(key, image.clone());
+    Some(image)
+}
+
+pub(crate) fn rasterize_asset(
+    path: &str,
+    width: f32,
+    height: f32,
+    scale: f32,
+    contain: bool,
+) -> Option<Arc<RenderImage>> {
+    let bytes = Assets.load(path).ok()??;
+    rasterize_bytes(&bytes, width, height, scale, contain)
 }
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
@@ -110,5 +231,49 @@ impl AssetSource for Assets {
             .cloned()
             .map(Into::into)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rasterize_asset_uses_exact_physical_pixels_and_preserves_aspect() {
+        let s3_1x = rasterize_asset("s3.svg", 16., 16., 1., true).unwrap();
+        assert_eq!(
+            s3_1x.size(0),
+            gpui::size(DevicePixels(16), DevicePixels(16))
+        );
+
+        let s3_15x = rasterize_asset("s3.svg", 16., 16., 1.5, true).unwrap();
+        assert_eq!(
+            s3_15x.size(0),
+            gpui::size(DevicePixels(24), DevicePixels(24))
+        );
+
+        let b2_2x = rasterize_asset("b2.svg", 20., 20., 2., true).unwrap();
+        assert_eq!(
+            b2_2x.size(0),
+            gpui::size(DevicePixels(40), DevicePixels(40))
+        );
+
+        // drive.svg has viewBox 0 0 256 238; contain preserves its aspect ratio.
+        let drive_1x = rasterize_asset("drive.svg", 20., 20., 1., true).unwrap();
+        assert_eq!(
+            drive_1x.size(0),
+            gpui::size(DevicePixels(20), DevicePixels(19))
+        );
+
+        // filescom.svg is taller than wide (301.04 x 311.71).
+        let filescom_1x = rasterize_asset("filescom.svg", 20., 20., 1., true).unwrap();
+        assert_eq!(
+            filescom_1x.size(0),
+            gpui::size(DevicePixels(19), DevicePixels(20))
+        );
+
+        // Repeated calls reuse the cached RenderImage (same GPU ImageId).
+        let s3_cached = rasterize_asset("s3.svg", 16., 16., 1., true).unwrap();
+        assert!(Arc::ptr_eq(&s3_1x, &s3_cached));
     }
 }

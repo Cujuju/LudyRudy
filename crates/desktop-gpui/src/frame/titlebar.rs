@@ -63,7 +63,7 @@ impl Desktop {
                             w.start_window_move()
                         }
                     })
-                    .child(img("relay.svg").size(px(24.)))
+                    .child(asset_img("relay.svg", 24., 24., self.scale, true))
                     .child(
                         svg()
                             .path("wordmark.svg")
