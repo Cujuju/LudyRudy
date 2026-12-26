@@ -1,0 +1,69 @@
+use super::*;
+
+#[gpui::test]
+fn dashboard_and_transfer_targets_survive_reconciliation(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    view.update(cx,|s,cx|{
+        s.data["daemon"]=json!({"state":"running","mode":"attached","sessionId":"s","configId":"main"});
+        s.data["remotes"]=json!([{"name":"first"},{"name":"drive"}]);
+        s.data["remoteRevision"]=json!(1);
+        for (from,path,query) in [
+            ("Dashboard","Projects/Archive",""),
+            ("Transfers","Projects","report.pdf"),
+            ("Transfers","Projects/Other",""),
+        ] {
+            s.navigate(from,cx);
+            s.browse_to("drive",path,query,cx);
+            let dir=json!({"remote":"drive","path":path});
+            assert_eq!(s.browser_state.dir,dir);
+            s.browser_state.remember_listing(json!([{"name":"report.pdf","path":"Projects/report.pdf"},{"name":"image.png","path":"Projects/image.png"}]));
+            s.browser_state.loaded=true;
+            s.browser_state.quota_remote="drive".into();
+            s.prepare_views(cx);
+            assert_eq!(s.page,"Browser");
+            assert_eq!(s.browser_state.trail.last(),Some(&dir));
+            assert_eq!(s.browser_state.listing.query,query);
+            assert_eq!(s.browser_state.listing.visible.len(),if query.is_empty(){2}else{1});
+            s.edit_panel("mkdir",json!({"path":""}));
+            s.dismiss();
+            s.prepare_views(cx);
+            assert_eq!(s.value("filter"),query);
+            assert_eq!(s.browser_state.dir,dir);
+        }
+        s.data["remoteRevision"]=json!(2);
+        s.sync_browser_session();
+        assert_eq!(s.browser_state.dir,json!({"remote":"drive","path":"Projects/Other"}));
+        assert!(s.browser_state.listing.visible.is_empty());
+        s.data["daemon"]["configId"]=json!("other");
+        s.sync_browser_session();
+        assert!(s.browser_state.dir.is_null());
+        s.navigate("Dashboard",cx);
+    });
+}
+
+#[gpui::test]
+fn saved_mount_and_job_open_while_offline(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    view.update(cx,|s,cx|{
+        s.data["daemon"]=json!({"state":"stopped","mode":"managed"});
+        s.data["remotes"]=json!([]);
+        s.data["mounts"]=json!([]);
+        s.data["runs"]=json!([]);
+        let mount=json!({"id":"archive","name":"Archive","remote":"bucket","mountPoint":"X:\\","vfsCacheMode":"full","mountType":"cmount"});
+        let job=json!({"id":"copy","name":"Copy","source":"bucket:in","destination":"bucket:out","mode":"copy","excludes":["*.tmp"]});
+        s.data["settings"]["mounts"]=json!([mount]);
+        s.data["settings"]["jobs"]=json!([job]);
+        s.navigate("Storage",cx);
+        s.open_mount("",mount,cx);
+        assert_eq!(s.value("remote"),"bucket");
+        assert_eq!(s.value("mountType"),"cmount");
+        assert_eq!(s.value("id"),"archive");
+        assert!(s.overlay(cx).is_some());
+        s.navigate("Transfers",cx);
+        s.open_job(job);
+        assert_eq!(s.value("id"),"copy");
+        assert_eq!(s.value("source"),"bucket:in");
+        assert_eq!(s.value("excludes"),"*.tmp");
+        assert!(s.overlay(cx).is_some());
+    });
+}

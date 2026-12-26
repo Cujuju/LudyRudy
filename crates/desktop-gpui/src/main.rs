@@ -1,0 +1,310 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod assets;
+mod browser;
+mod controls;
+mod dashboard;
+mod dispatch;
+mod frame;
+mod logs;
+mod notice;
+mod onboarding;
+mod platform;
+mod settings;
+mod storage;
+mod theme;
+mod tokio_bridge;
+mod transfers;
+mod window_state;
+
+use controls::*;
+use gpui::{
+    AnyElement, App, Bounds, Context, Div, FocusHandle, FontWeight, Hsla, Img, MouseButton, Role,
+    SharedString, Stateful, Svg, Task, Window, WindowBounds, WindowOptions, div, img, prelude::*,
+    px, relative, rgb, svg,
+};
+use ludyrudy_core::{engine::Engine, profile};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
+use theme::Theme;
+use tokio::sync::Mutex;
+
+const PAGES: [&str; 6] = [
+    "Dashboard",
+    "Storage",
+    "Browser",
+    "Transfers",
+    "Logs",
+    "Settings",
+];
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+struct Desktop {
+    engine: Arc<Mutex<Engine>>,
+    data: Value,
+    page: &'static str,
+    section: &'static str,
+    theme: Theme,
+    fields: HashMap<String, String>,
+    panel: Option<&'static str>,
+    view: Value,
+    pending: HashSet<&'static str>,
+    results: HashMap<&'static str, Value>,
+    error: Option<String>,
+    browser_state: browser::BrowserState,
+    tasks: HashMap<&'static str, Task<()>>,
+    focus: FocusHandle,
+    drawer_focus: FocusHandle,
+    drawer_end: FocusHandle,
+    previous_focus: Option<FocusHandle>,
+    input: controls::Selection,
+    field_handles: std::cell::RefCell<HashMap<String, FocusHandle>>,
+    active_field: Option<String>,
+    speeds: VecDeque<(std::time::Instant, f64)>,
+    tray: Option<platform::Tray>,
+    quitting: bool,
+    demo: bool,
+    paused: Option<Value>,
+    cleared: Option<String>,
+    system_light: bool,
+    width: f32,
+}
+
+impl Desktop {
+    fn with_state(
+        engine: Arc<Mutex<Engine>>,
+        data: Value,
+        tray: Option<platform::Tray>,
+        demo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Self {
+            engine,
+            data,
+            quitting: false,
+            page: PAGES[0],
+            section: "General",
+            theme: Theme::resolve("system", false),
+            fields: HashMap::new(),
+            panel: None,
+            view: json!({}),
+            pending: HashSet::new(),
+            results: HashMap::new(),
+            error: None,
+            browser_state: Default::default(),
+            tasks: HashMap::new(),
+            focus,
+            drawer_focus: cx.focus_handle().tab_stop(false),
+            drawer_end: cx.focus_handle().tab_stop(false),
+            previous_focus: None,
+            input: Default::default(),
+            field_handles: Default::default(),
+            active_field: None,
+            speeds: VecDeque::new(),
+            tray,
+            demo,
+            paused: None,
+            cleared: None,
+            system_light: false,
+            width: 0.,
+        }
+    }
+
+    #[cfg(test)]
+    fn fixture(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut engine = Engine::new(true).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let state = runtime.block_on(async {
+            engine.start().await.unwrap();
+            engine.snapshot().await.unwrap()
+        });
+        Self::with_state(Arc::new(Mutex::new(engine)), state, None, true, window, cx)
+    }
+
+    fn new(
+        engine: Arc<Mutex<Engine>>,
+        settings: Value,
+        demo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut tray = platform::Tray::new(cx);
+        let data = json!({"settings":settings,"daemon":{"state":"starting"}});
+        if let Some(tray) = &mut tray {
+            tray.sync(&data);
+        }
+        let mut app = Self::with_state(engine, data, tray, demo, window, cx);
+        if !demo {
+            Self::observe_position(window, cx);
+        }
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |w, cx| {
+            weak.update(cx, |s, cx| s.close(w, cx)).ok();
+            false
+        });
+        app.invoke("initialize", json!([]), cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL_INTERVAL).await;
+                if this
+                    .update(cx, |s, cx| {
+                        if s.pending.is_empty() {
+                            s.invoke("poll", json!([]), cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        app
+    }
+
+    fn dismiss(&mut self) {
+        self.panel = None;
+        self.fields.clear();
+        self.input = Default::default();
+        self.view["record"] = Value::Null;
+        self.view["dropdown"] = Value::Null;
+        for key in ["remoteEditor", "generateSecret", "startAuth"] {
+            self.results.remove(key);
+        }
+    }
+
+    fn navigate(&mut self, page: &'static str, cx: &mut Context<Self>) {
+        self.dismiss();
+        self.page = page;
+        self.error = None;
+        cx.notify();
+    }
+
+    fn close(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.persist_position(w);
+        if self.tray.is_some() && self.data["settings"]["general"]["closeToTray"] == true {
+            platform::hide(w, cx);
+        } else {
+            self.shutdown(false, cx);
+        }
+    }
+
+    fn shutdown(&mut self, restart: bool, cx: &mut Context<Self>) {
+        if self.quitting {
+            return;
+        }
+        self.quitting = true;
+        // GPUI gives quit observers only 200 ms. Let rclone finish unmounting before quitting.
+        let engine = self.engine.clone();
+        let stop = tokio_bridge::spawn(cx, async move { engine.lock().await.stop().await });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = stop.await {
+                let _ = this.update(cx, |s, cx| {
+                    s.error = Some(error.to_string());
+                    s.quitting = false;
+                    cx.notify();
+                });
+                return;
+            }
+            cx.update(|cx| {
+                if restart {
+                    cx.set_restart_arguments(std::env::args_os().skip(1).collect());
+                    cx.restart();
+                } else {
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            platform::startup_error(&error);
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let demo = std::env::args_os().any(|arg| arg == "--demo");
+    let _temporary = if demo {
+        let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        profile::init_dir(temp.path().to_owned())?;
+        Some(temp)
+    } else {
+        None
+    };
+    let Some(instance) = platform::Instance::acquire()? else {
+        return Ok(());
+    };
+    let engine = Engine::new(demo)?;
+    let settings = engine.settings().clone();
+    let start_minimized = settings["general"]["startMinimized"] == true
+        || std::env::args_os().any(|arg| arg == "--login-minimized");
+    let engine = Arc::new(Mutex::new(engine));
+    gpui_platform::application()
+        .with_assets(assets::Assets)
+        .run(move |cx| {
+            if let Err(error) = tokio_bridge::init(cx) {
+                platform::startup_error(&error.to_string());
+                cx.quit();
+                return;
+            }
+            let shutdown = engine.clone();
+            cx.on_app_quit(move |cx| {
+                let engine = shutdown.clone();
+                let stop = tokio_bridge::spawn(cx, async move { engine.lock().await.stop().await });
+                async move {
+                    let _ = stop.await;
+                }
+            })
+            .detach();
+            let options = WindowOptions {
+                show: !start_minimized || cfg!(target_os = "linux"),
+                focus: !start_minimized,
+                window_bounds: Some(window_state::load(demo, cx)),
+                window_min_size: Some(gpui::size(
+                    px(window_state::MIN_WIDTH),
+                    px(window_state::MIN_HEIGHT),
+                )),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("LudyRudy".into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(gpui::point(px(18.), px(9.))),
+                }),
+                ..Default::default()
+            };
+            let opening = cx.open_window(options, move |w, cx| {
+                cx.new(|cx| Desktop::new(engine, settings, demo, w, cx))
+            });
+            cx.spawn(async move |cx| {
+                let handle = match opening.await {
+                    Ok(h) => h,
+                    Err(e) => {
+                        platform::startup_error(&format!("Could not open LudyRudy: {e}"));
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
+                };
+                platform::listen(instance, handle, start_minimized, cx).await;
+            })
+            .detach();
+        });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

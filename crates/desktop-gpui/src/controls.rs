@@ -1,0 +1,196 @@
+mod field;
+use super::*;
+pub(crate) use field::Selection;
+pub(crate) fn row() -> Div {
+    div().flex().items_center().gap(px(8.))
+}
+pub(crate) fn col() -> Div {
+    div().flex().flex_col().gap(px(12.))
+}
+pub(crate) fn string(v: &Value) -> &str {
+    v.as_str().unwrap_or_default()
+}
+pub(crate) fn list(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+pub(crate) fn bytes(mut n: f64) -> String {
+    if !n.is_finite() || n < 0. {
+        return "—".into();
+    }
+    let units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    let mut i = 0;
+    while n >= 1024. && i + 1 < units.len() {
+        n /= 1024.;
+        i += 1;
+    }
+    let n = format!("{n:.1}");
+    format!("{} {}", n.trim_end_matches(".0"), units[i])
+}
+pub(crate) fn icon(name: &str, size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(name.to_owned())
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+pub(crate) fn provider(name: &str, size: f32) -> Img {
+    img(format!("{name}.svg")).size(px(size)).flex_none()
+}
+pub(crate) fn art(data: String) -> Img {
+    img(Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Svg,
+        data.into_bytes(),
+    )))
+}
+pub(crate) fn hex(color: Hsla) -> String {
+    format!("#{:06x}", u32::from(gpui::Rgba::from(color)) >> 8)
+}
+pub(crate) fn drive(color: Hsla, size: f32) -> AnyElement {
+    let color = hex(color);
+    art(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="70" viewBox="0 0 80 70">
+    <defs><linearGradient id="top" x2="0" y2="1"><stop stop-color="{color}"/><stop offset="1" stop-color="#1e2334"/></linearGradient>
+    <linearGradient id="face" x2="0" y2="1"><stop stop-color="#3b4256"/><stop offset="1" stop-color="#0d0d0d"/></linearGradient></defs>
+    <path d="M4 43 14 14Q16 8 23 8H57Q64 8 66 14L76 43Z" fill="url(#top)" stroke="#8f97ab"/>
+    <rect x="4" y="36" width="72" height="24" rx="8" fill="url(#face)" stroke="#8f97ab" stroke-width="2"/>
+    <path d="M16 48H41" stroke="#0d0d0d" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="62" cy="48" r="3" fill="{color}"/><path d="M32 23h16" stroke="white" opacity=".6" stroke-width="2.5" stroke-linecap="round"/></svg>"##))
+    .w(px(size)).h(px(size*70./80.)).flex_none().into_any_element()
+}
+
+impl Desktop {
+    pub(crate) fn dismiss_top(&mut self) {
+        if self.view["record"]["picker"].is_object() {
+            self.close_picker()
+        } else {
+            self.dismiss()
+        }
+    }
+    pub(crate) fn card(&self) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(self.theme.border)
+            .bg(self.theme.surface)
+    }
+    pub(crate) fn button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        primary: bool,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let t = self.theme;
+        let label = label.into();
+        row()
+            .id(id.into())
+            .focusable()
+            .tab_stop(true)
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .justify_center()
+            .flex_none()
+            .h(px(32.))
+            .px(px(10.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(if primary { t.accent } else { t.border_strong })
+            .bg(if primary { t.accent } else { t.input })
+            .text_color(if primary { t.on_accent } else { t.text })
+            .hover(move |s| s.bg(if primary { t.accent_light } else { t.hover }))
+            .focus_visible(move |s| s.border_2().border_color(t.accent_light))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                action(s, cx);
+                cx.notify()
+            }))
+            .when(!label.is_empty(), |b| b.child(label))
+    }
+
+    pub(crate) fn drawer(
+        &self,
+        title: &str,
+        body: AnyElement,
+        footer: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = self.theme;
+        let busy = self.panel.is_some_and(|p| self.pending.contains(p));
+        div()
+            .id("scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .justify_end()
+            .p_3()
+            .bg(t.sunken.opacity(0.78))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if !busy {
+                    s.dismiss_top();
+                    cx.notify()
+                }
+            }))
+            .child(
+                self.card()
+                    .id("drawer")
+                    .track_focus(&self.drawer_focus)
+                    .tab_group()
+                    .tab_stop(false)
+                    .role(Role::Dialog)
+                    .aria_label(title.to_owned())
+                    .w(px(530.))
+                    .bg(t.raised)
+                    .border_color(t.border_strong)
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        row()
+                            .p_4()
+                            .justify_between()
+                            .border_b_1()
+                            .border_color(t.border)
+                            .child(
+                                div()
+                                    .text_size(px(19.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(title.to_owned()),
+                            )
+                            .child(self.button("close-drawer", "×", false, cx, move |s, _| {
+                                if !busy {
+                                    s.dismiss_top()
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("drawer-body")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px_5()
+                            .py_4()
+                            .child(body),
+                    )
+                    .when_some(self.error.clone(), |d, e| {
+                        d.child(div().px_5().text_color(t.red_light).child(e))
+                    })
+                    .child(
+                        div()
+                            .border_t_1()
+                            .border_color(t.border)
+                            .p_4()
+                            .child(footer),
+                    )
+                    .child(
+                        div()
+                            .id("drawer-end")
+                            .track_focus(&self.drawer_end)
+                            .tab_stop(false),
+                    ),
+            )
+            .into_any_element()
+    }
+}
