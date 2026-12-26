@@ -73,7 +73,7 @@ struct Desktop {
     input: controls::Selection,
     field_handles: std::cell::RefCell<HashMap<String, FocusHandle>>,
     active_field: Option<String>,
-    speeds: VecDeque<(std::time::Instant, f64)>,
+    speeds: VecDeque<(i64, f64)>,
     tray: Option<platform::Tray>,
     quitting: bool,
     demo: bool,

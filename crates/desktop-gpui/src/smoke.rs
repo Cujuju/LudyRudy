@@ -71,12 +71,20 @@ async fn capture(
             })
             .map_err(|e| e.to_string())?;
         let start = std::time::Instant::now();
-        while !handle
-            .update(cx, |app, _, _| {
-                !app.pending.contains("updateGeneral") && app.theme.id == id
-            })
-            .map_err(|e| e.to_string())?
-        {
+        let window: gpui::AnyWindowHandle = handle.into();
+        loop {
+            // Hidden windows don't automatically paint the newly selected theme.
+            window
+                .update(cx, |_, w, cx| w.draw(cx).clear(cx))
+                .map_err(|e| e.to_string())?;
+            if handle
+                .update(cx, |app, _, _| {
+                    !app.pending.contains("updateGeneral") && app.theme.id == id
+                })
+                .map_err(|e| e.to_string())?
+            {
+                break;
+            }
             if start.elapsed() > STARTUP_LIMIT {
                 return Err(format!("Failed to select {id}"));
             }
@@ -96,7 +104,6 @@ async fn capture(
                     app.navigate(page, cx);
                 })
                 .map_err(|e| e.to_string())?;
-            let window: gpui::AnyWindowHandle = handle.into();
             // A draw queues SVG rasterization. Allow the assets and inventory to settle before readback.
             window
                 .update(cx, |_, w, cx| w.draw(cx).clear(cx))

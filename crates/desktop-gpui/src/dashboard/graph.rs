@@ -1,8 +1,30 @@
 use super::*;
 use crate::storage::controls::size;
-use std::time::Instant;
+use chrono::Utc;
 
-const HISTORY: Duration = Duration::from_secs(60);
+const HISTORY_SECONDS: i64 = 60;
+const CHART_CLOCK: &str = "chart-clock";
+// CSS radial-gradient(ellipse at bottom right, ..., transparent 80%) uses the farthest corner.
+const GLOW_RADIUS: f32 = 0.8 * std::f32::consts::SQRT_2;
+
+fn record(history: &mut VecDeque<(i64, f64)>, previous: &Value, next: &Value, now: i64) {
+    if next["daemon"]["sessionId"] != previous["daemon"]["sessionId"]
+        || next["stats"]["bytes"].as_u64().unwrap_or_default()
+            < previous["stats"]["bytes"].as_u64().unwrap_or_default()
+    {
+        history.clear();
+    }
+    if next["daemon"]["state"] != "running" || !next["stale"]["stats"].is_null() {
+        history.clear();
+        return;
+    }
+    let Some(speed) = next["stats"]["speed"].as_f64() else {
+        history.clear();
+        return;
+    };
+    history.retain(|(at, _)| (now - HISTORY_SECONDS..now).contains(at));
+    history.push_back((now, speed));
+}
 
 pub(super) fn speed(value: &Value) -> String {
     let label = size(value);
@@ -13,10 +35,12 @@ pub(super) fn speed(value: &Value) -> String {
     }
 }
 
-fn samples(history: &VecDeque<(Instant, f64)>, end: Instant) -> Vec<(f32, f32)> {
+fn samples(history: &VecDeque<(i64, f64)>, end: i64) -> Vec<(f32, f32)> {
     let visible = history.iter().filter_map(|(at, rate)| {
-        let elapsed = end.checked_duration_since(*at)?;
-        (elapsed <= HISTORY).then_some((1. - elapsed.as_secs_f32() / HISTORY.as_secs_f32(), *rate))
+        let elapsed = end - at;
+        (0..=HISTORY_SECONDS)
+            .contains(&elapsed)
+            .then_some((1. - elapsed as f32 / HISTORY_SECONDS as f32, *rate))
     });
     let peak = visible.clone().fold(1f64, |peak, (_, rate)| peak.max(rate));
     visible
@@ -25,47 +49,93 @@ fn samples(history: &VecDeque<(Instant, f64)>, end: Instant) -> Vec<(f32, f32)> 
 }
 
 impl Desktop {
+    pub(crate) fn record_speed(&mut self, next: &Value) {
+        record(&mut self.speeds, &self.data, next, Utc::now().timestamp());
+    }
+
+    pub(crate) fn sync_chart_clock(&mut self, cx: &mut Context<Self>) {
+        let now = Utc::now();
+        if !matches!(self.page, "Dashboard" | "Transfers")
+            || !self
+                .speeds
+                .iter()
+                .any(|(at, rate)| *rate > 0. && *at >= now.timestamp() - HISTORY_SECONDS)
+        {
+            self.tasks.remove(CHART_CLOCK);
+            return;
+        }
+        self.tasks.entry(CHART_CLOCK).or_insert_with(|| {
+            let delay =
+                Duration::from_secs(1) - Duration::from_nanos(now.timestamp_subsec_nanos().into());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |s, cx| {
+                    s.tasks.remove(CHART_CLOCK);
+                    cx.notify();
+                });
+            })
+        });
+    }
+
     fn speed_chart(&self) -> Div {
         let t = self.theme;
-        let now = Instant::now();
-        let end = self
-            .speeds
-            .back()
-            .map(|(at, _)| *at + Duration::from_secs(now.saturating_duration_since(*at).as_secs()))
-            .unwrap_or(now);
-        let plot = samples(&self.speeds, end);
-        let accent = hex(t.accent_light);
-        let mut line = String::new();
-        if let [first, .., last] = plot.as_slice() {
-            let points = plot
-                .iter()
-                .map(|(x, y)| format!("{:.1},{:.1}", 600. * x, 100. * y))
-                .collect::<Vec<_>>()
-                .join(" ");
-            line = format!(
-                r##"<defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="{accent}" stop-opacity=".42"/><stop offset="1" stop-color="{accent}" stop-opacity="0"/></linearGradient></defs>
-              <polygon points="{:.1},100 {points} {:.1},100" fill="url(#fill)"/>
-              <polyline points="{points}" stroke="{accent}" stroke-width="2" fill="none"/>"##,
-                first.0 * 600.,
-                last.0 * 600.
-            );
-        }
-        let svg = art(format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="100" viewBox="0 0 600 100" preserveAspectRatio="none"><path d="M0 10H600 M0 52H600 M0 96H600" stroke="{}" stroke-dasharray="4 6"/>{line}</svg>"#,
-            hex(t.border_strong)
-        ));
+        let plot = samples(&self.speeds, Utc::now().timestamp());
+        let last = plot.last().copied();
+        let chart = gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                use gpui::{PathBuilder, linear_color_stop, linear_gradient, point};
+                let width = bounds.size.width;
+                let height = bounds.size.height;
+                if width <= px(0.) || height <= px(0.) {
+                    return;
+                }
+                let at = |x, y| bounds.origin + point(width * x, height * y);
+                // Match the 600 by 100 reference viewBox and non-scaling speed stroke.
+                let mut grid = PathBuilder::stroke(height / 100.)
+                    .dash_array(&[width * (4. / 600.), width * (6. / 600.)]);
+                for y in [0.10, 0.52, 0.96] {
+                    grid.move_to(at(0., y));
+                    grid.line_to(at(1., y));
+                }
+                if let Ok(path) = grid.build() {
+                    window.paint_path(path, t.border_strong);
+                }
+                if let [first, .., last] = plot.as_slice() {
+                    let mut area = PathBuilder::fill();
+                    let mut line = PathBuilder::stroke(px(2.));
+                    area.move_to(at(first.0, 1.));
+                    area.line_to(at(first.0, first.1));
+                    line.move_to(at(first.0, first.1));
+                    for &(x, y) in &plot[1..] {
+                        area.line_to(at(x, y));
+                        line.line_to(at(x, y));
+                    }
+                    area.line_to(at(last.0, 1.));
+                    area.close();
+                    if let Ok(path) = area.build() {
+                        window.paint_path(
+                            path,
+                            linear_gradient(
+                                180.,
+                                linear_color_stop(t.accent_light.opacity(0.42), 0.),
+                                linear_color_stop(t.accent_light.opacity(0.), 1.),
+                            ),
+                        );
+                    }
+                    if let Ok(path) = line.build() {
+                        window.paint_path(path, t.accent_light);
+                    }
+                }
+            },
+        );
         div()
             .relative()
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .child(
-                svg.absolute()
-                    .inset_0()
-                    .size_full()
-                    .object_fit(gpui::ObjectFit::Fill),
-            )
-            .when_some(plot.last(), |d, &(x, y)| {
+            .child(chart.absolute().inset_0().size_full())
+            .when_some(last, |d, (x, y)| {
                 d.child(
                     div()
                         .absolute()
@@ -88,7 +158,7 @@ impl Desktop {
         let t = self.theme;
         let stats = &self.data["stats"];
         let glow = art(format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="160"><defs><radialGradient id="glow" cx="100%" cy="100%" r="80%"><stop stop-color="{}" stop-opacity=".14"/><stop offset="1" stop-color="{}" stop-opacity="0"/></radialGradient></defs><rect width="600" height="160" fill="url(#glow)"/></svg>"##,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="160"><defs><radialGradient id="glow" cx="100%" cy="100%" r="{GLOW_RADIUS}"><stop stop-color="{}" stop-opacity=".14"/><stop offset="1" stop-color="{}" stop-opacity="0"/></radialGradient></defs><rect width="600" height="160" fill="url(#glow)"/></svg>"##,
             hex(t.accent),
             hex(t.accent)
         ));
@@ -156,17 +226,68 @@ impl Desktop {
 }
 
 #[test]
+fn history_replaces_each_second_and_discards_invalid_runs() {
+    let mut history = VecDeque::new();
+    let stats =
+        json!({"daemon":{"state":"running","sessionId":"one"},"stats":{"bytes":42,"speed":8}});
+    let mut next = stats.clone();
+    next["stats"]["speed"] = json!(10);
+    record(&mut history, &Value::Null, &stats, 0);
+    record(&mut history, &stats, &next, 0);
+    assert_eq!(history, [(0, 10.)]);
+    record(&mut history, &next, &stats, HISTORY_SECONDS);
+    record(&mut history, &stats, &stats, HISTORY_SECONDS + 1);
+    assert_eq!(history, [(HISTORY_SECONDS, 8.), (HISTORY_SECONDS + 1, 8.)]);
+    for (key, field, value) in [
+        ("daemon", "sessionId", json!("two")),
+        ("stats", "bytes", json!(0)),
+        ("daemon", "state", json!("stopped")),
+        ("stale", "stats", json!("unavailable")),
+    ] {
+        let mut changed = stats.clone();
+        changed[key][field] = value;
+        record(&mut history, &stats, &stats, 100);
+        record(&mut history, &stats, &changed, 101);
+        if matches!(field, "sessionId" | "bytes") {
+            assert_eq!(history, [(101, 8.)]);
+        } else {
+            assert!(history.is_empty());
+        }
+    }
+}
+
+#[gpui::test]
+fn chart_clock_only_runs_for_visible_activity(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    app.update(cx, |s, cx| {
+        let now = Utc::now().timestamp();
+        for (page, at, rate, running) in [
+            ("Dashboard", now, 0., false),
+            ("Dashboard", now, 1., true),
+            ("Browser", now, 1., false),
+            ("Transfers", now, 1., true),
+            ("Transfers", now - HISTORY_SECONDS - 1, 1., false),
+        ] {
+            s.page = page;
+            s.speeds = VecDeque::from([(at, rate)]);
+            s.sync_chart_clock(cx);
+            assert_eq!(s.tasks.contains_key(CHART_CLOCK), running);
+        }
+    });
+}
+
+#[test]
 fn plot_expires_disconnected_samples_and_scales_visible_peak() {
-    let now = Instant::now();
+    let now = HISTORY_SECONDS + 1;
     let history = VecDeque::from([
-        (now - HISTORY - Duration::from_secs(1), 500.),
-        (now - HISTORY, 4.),
-        (now - Duration::from_secs(30), 8.),
+        (now - HISTORY_SECONDS - 1, 500.),
+        (now - HISTORY_SECONDS, 4.),
+        (now - 30, 8.),
     ]);
     let visible = samples(&history, now);
     assert_eq!(visible.len(), 2);
     assert_eq!(visible[0].0, 0.);
     assert_eq!(visible[1].0, 0.5);
     assert!((visible[1].1 - 0.08).abs() < f32::EPSILON);
-    assert!(samples(&history, now + HISTORY).is_empty());
+    assert!(samples(&history, now + HISTORY_SECONDS).is_empty());
 }

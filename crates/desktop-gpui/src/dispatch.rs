@@ -110,6 +110,7 @@ impl Desktop {
                         let changed = next != s.data;
                         let previous = (method == "updateUpdates")
                             .then(|| s.data["settings"]["updates"].clone());
+                        s.record_speed(&next);
                         s.data = next;
                         if let Some(previous) = previous {
                             s.update_preferences_changed(&previous, cx);
@@ -122,17 +123,6 @@ impl Desktop {
                         }
                         if let Some(tray) = &mut s.tray {
                             tray.sync(&s.data);
-                        }
-                        if matches!(method, "poll" | "initialize") {
-                            let now = std::time::Instant::now();
-                            s.speeds
-                                .retain(|(t, _)| now.duration_since(*t) <= Duration::from_secs(60));
-                            if let Some(speed) = s.data["stats"]["speed"].as_f64() {
-                                s.speeds.push_back((now, speed));
-                                if speed > 0. && matches!(s.page, "Dashboard" | "Transfers") {
-                                    cx.notify();
-                                }
-                            }
                         }
                     } else if !events.is_empty() {
                         s.deliver(events, cx);
