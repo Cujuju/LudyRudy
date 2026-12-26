@@ -12,6 +12,13 @@ pub(crate) const MONO: &str = if cfg!(windows) {
 pub(crate) use typography::{
     display_text, section_heading, settings_heading, sidebar_group, title,
 };
+// tokens.css values shared by controls.
+const DRAWER_WIDTH: f32 = 530.;
+const ICON_BUTTON_SIZE: f32 = 36.;
+// --color-nav-hover: surface-input at 45%.
+pub(crate) const NAV_HOVER_SHARE: f32 = 0.45;
+// --opacity-disabled.
+pub(crate) const DISABLED_OPACITY: f32 = 0.55;
 pub(crate) fn row() -> Div {
     div().flex().items_center().gap(px(8.))
 }
@@ -108,6 +115,32 @@ impl Desktop {
             .border_color(self.theme.border)
             .bg(self.theme.surface)
     }
+    // Shared focus, keyboard and accessibility behaviour. Callers add one hover style.
+    fn pressable(
+        &self,
+        id: impl Into<SharedString>,
+        label: SharedString,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let t = self.theme;
+        row()
+            .id(id.into())
+            .focusable()
+            .tab_stop(true)
+            .role(Role::Button)
+            .aria_label(label)
+            .justify_center()
+            .flex_none()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .border_1()
+            .focus_visible(move |s| s.shadow(t.focus_ring()))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                action(s, cx);
+                cx.notify()
+            }))
+    }
     pub(crate) fn button(
         &self,
         id: impl Into<SharedString>,
@@ -118,19 +151,9 @@ impl Desktop {
     ) -> Stateful<Div> {
         let t = self.theme;
         let label = label.into();
-        row()
-            .id(id.into())
-            .focusable()
-            .tab_stop(true)
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .justify_center()
-            .flex_none()
+        self.pressable(id, label.clone(), cx, action)
             .h(px(32.))
             .px_3()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .border_1()
             .border_color(if primary { t.accent } else { t.border_strong })
             .bg(if primary { t.accent } else { t.input })
             .text_color(if primary { t.on_accent } else { t.text })
@@ -142,11 +165,6 @@ impl Desktop {
                     t.hover
                 })
             })
-            .focus_visible(move |s| s.shadow(t.focus_ring()))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                action(s, cx);
-                cx.notify()
-            }))
             .when(!label.is_empty(), |b| b.child(label))
     }
 
@@ -167,6 +185,43 @@ impl Desktop {
         self.button(id, label, primary, cx, action)
             .flex_row_reverse()
             .child(icon(icon_name, 14., color))
+    }
+
+    // Electron `.icon-button`: transparent, secondary glyph, nav-hover fill on hover.
+    pub(crate) fn icon_only(
+        &self,
+        id: impl Into<SharedString>,
+        icon_name: &str,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let t = self.theme;
+        self.pressable(id, label.into(), cx, action)
+            .size(px(ICON_BUTTON_SIZE))
+            .border_color(gpui::transparent_black())
+            .bg(gpui::transparent_black())
+            .hover(move |s| s.bg(t.input.opacity(NAV_HOVER_SHARE)))
+            .child(icon(icon_name, 18., t.secondary))
+    }
+
+    // Electron `.banner`: amber notice, or red feedback for errors.
+    pub(crate) fn banner(&self, message: impl Into<SharedString>, error: bool) -> Div {
+        let t = self.theme;
+        let (tone, border, fill) = if error {
+            (t.red, 0.45, 0.16)
+        } else {
+            (t.amber, 0.38, 0.13)
+        };
+        div()
+            .rounded(px(4.))
+            .px_3()
+            .py_2()
+            .border_1()
+            .border_color(tone.opacity(border))
+            .bg(tone.opacity(fill))
+            .when(error, |d| d.text_color(t.red_light))
+            .child(message.into())
     }
 
     pub(crate) fn drawer(
@@ -201,13 +256,16 @@ impl Desktop {
                     .tab_stop(false)
                     .role(Role::Dialog)
                     .aria_label(title.to_owned())
-                    .w(px(530.))
+                    .w(px(DRAWER_WIDTH))
+                    .max_w(relative(1.))
                     .bg(t.raised)
                     .border_color(t.border_strong)
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         row()
-                            .p_4()
+                            .px_5()
+                            .py_4()
+                            .items_start()
                             .justify_between()
                             .border_b_1()
                             .border_color(t.border)
@@ -217,11 +275,20 @@ impl Desktop {
                                     .font_weight(FontWeight::BOLD)
                                     .child(title.to_owned()),
                             )
-                            .child(self.button("close-drawer", "×", false, cx, move |s, _| {
-                                if !busy {
-                                    s.dismiss_top()
-                                }
-                            })),
+                            .child(
+                                self.icon_only(
+                                    "close-drawer",
+                                    "x",
+                                    "Close drawer",
+                                    cx,
+                                    move |s, _| {
+                                        if !busy {
+                                            s.dismiss_top()
+                                        }
+                                    },
+                                )
+                                .when(busy, |b| b.opacity(DISABLED_OPACITY)),
+                            ),
                     )
                     .child(
                         div()
@@ -234,13 +301,15 @@ impl Desktop {
                             .child(body),
                     )
                     .when_some(self.error.clone(), |d, e| {
-                        d.child(div().px_5().text_color(t.red_light).child(e))
+                        d.child(div().px_5().pb_3().child(self.banner(e, true)))
                     })
                     .child(
                         div()
+                            .mx_5()
+                            .pt_3()
+                            .pb_4()
                             .border_t_1()
                             .border_color(t.border)
-                            .p_4()
                             .child(footer),
                     )
                     .child(
