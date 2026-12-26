@@ -184,6 +184,7 @@ impl Render for Desktop {
             self.active_field = active;
             self.input.end_composition();
         }
+        let old_theme = self.theme.id;
         self.system_light = matches!(
             window.appearance(),
             WindowAppearance::Light | WindowAppearance::VibrantLight
@@ -194,6 +195,9 @@ impl Render for Desktop {
         );
         let t = self.theme;
         self.prepare_views(cx);
+        if old_theme != self.theme.id {
+            self.deliver(Vec::new(), cx);
+        }
         let page = match self.page {
             "Storage" => self.storage(cx),
             "Browser" => self.browser(cx),
@@ -260,9 +264,6 @@ impl Render for Desktop {
             body = body.child(overlay);
         } else if let Some(previous) = self.previous_focus.take() {
             window.focus(&previous, cx);
-        }
-        if let Some(notice) = self.notice(cx) {
-            body = body.child(notice);
         }
         col()
             .id("app")

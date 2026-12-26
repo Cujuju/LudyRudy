@@ -130,7 +130,13 @@ impl Operations {
         }
         Ok(Value::Array(mounts))
     }
-    async fn mount(&self, id: &Value) -> Reply {
+    fn mount_failed(&mut self, id: &Value) {
+        if let Ok(profile) = self.saved("mounts", id) {
+            self.events
+                .push(Event::MountFailed(text(&profile["name"]).to_owned()));
+        }
+    }
+    async fn mount(&mut self, id: &Value) -> Reply {
         let p = self.saved("mounts", id)?;
         self.require_bound(&p)?;
         self.verify().await?;
@@ -183,6 +189,8 @@ impl Operations {
         }
         self.verify().await?;
         let reply = self.client.call("mount/mount", params).await?;
+        self.events
+            .push(Event::MountReady(text(&p["name"]).to_owned()));
         Ok(reply.get("mountPoint").cloned().unwrap_or(json!(path)))
     }
     pub(super) async fn auto_mount(&mut self) {
@@ -198,6 +206,7 @@ impl Operations {
                 continue;
             };
             if retry.started.elapsed() > WINDOW {
+                self.mount_failed(&json!(key));
                 continue;
             }
             self.refreshed = None;
@@ -211,6 +220,7 @@ impl Operations {
                         continue;
                     }
                 }
+                self.mount_failed(&json!(key));
                 self.stale["mounts"] = json!(crate::log::redact(&error));
             }
         }
@@ -242,7 +252,11 @@ impl Operations {
             "mountProfile" => {
                 self.retries.remove(string(&args[0])?);
                 self.refreshed = None;
-                self.mount(&args[0]).await
+                let result = self.mount(&args[0]).await;
+                if result.is_err() {
+                    self.mount_failed(&args[0]);
+                }
+                result
             }
             "unmount" | "revealMount" => {
                 let mounts = self.observe_mounts().await?;

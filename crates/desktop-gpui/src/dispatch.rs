@@ -42,7 +42,11 @@ impl Desktop {
             if read && method == "browse" {
                 let client = engine.client().ok_or("Connect to rclone first.")?;
                 drop(engine);
-                return Ok::<_, String>((operations::browse(&client, &args[0]).await, None));
+                return Ok::<_, String>((
+                    operations::browse(&client, &args[0]).await,
+                    None,
+                    vec![],
+                ));
             }
             let result = match method {
                 "initialize" if engine.auto_start() => engine.start().await.map(|_| Value::Null),
@@ -63,9 +67,9 @@ impl Desktop {
                 ) {
                 None
             } else {
-                Some(engine.snapshot().await?)
+                Some(engine.snapshot().await)
             };
-            Ok((result, snapshot))
+            Ok((result, snapshot, engine.take_events()))
         });
         let task = cx.spawn(async move |this, cx| {
             let result = work.await.map_err(|e| e.to_string()).and_then(|r| r);
@@ -74,10 +78,20 @@ impl Desktop {
                 if read && session != s.data["daemon"]["sessionId"] {
                     return;
                 }
-                let response = result.and_then(|(response, snapshot)| {
-                    if let Some(state) = snapshot {
-                        let changed = state != s.data;
-                        s.data = state;
+                let response = result.and_then(|(response, snapshot, events)| {
+                    let state = match snapshot.transpose() {
+                        Ok(state) => state,
+                        Err(error) => {
+                            s.deliver(events, cx);
+                            return Err(error);
+                        }
+                    };
+                    if let Some(next) = state {
+                        let changed = next != s.data;
+                        s.data = next;
+                        if changed || !events.is_empty() {
+                            s.deliver(events, cx);
+                        }
                         if changed {
                             cx.notify();
                         }
@@ -95,6 +109,8 @@ impl Desktop {
                                 }
                             }
                         }
+                    } else if !events.is_empty() {
+                        s.deliver(events, cx);
                     }
                     response
                 });
@@ -127,11 +143,6 @@ impl Desktop {
                     Err(error) => {
                         s.after_failed_invoke(method);
                         let message = ludyrudy_core::log::redact(&error);
-                        if matches!(method, "initialize" | "startDaemon" | "restartDaemon")
-                            && s.data["settings"]["notifications"]["daemonErrors"] == true
-                        {
-                            s.show_notice(&message, cx);
-                        }
                         s.error = Some(message)
                     }
                 }

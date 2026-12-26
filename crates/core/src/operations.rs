@@ -62,7 +62,18 @@ fn id() -> Value {
     json!(Uuid::new_v4().to_string())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Event {
+    MountReady(String),
+    MountFailed(String),
+    JobCompleted(String),
+    JobFailed(String),
+    DaemonExited,
+    ConnectionFailed(String),
+}
+
 pub struct Operations {
+    pub(crate) events: Vec<Event>,
     pub client: Client,
     pub status: Value,
     pub settings: Value,
@@ -87,6 +98,7 @@ impl Operations {
         let demo = client.is_demo();
         let jobs = jobs::Runs::load(demo);
         Self {
+            events: Vec::new(),
             client,
             status,
             settings,
@@ -149,7 +161,9 @@ impl Operations {
         }
         if self.jobs.active() {
             let verified = self.verify().await.is_ok();
-            self.jobs.poll(&self.client, &self.status, verified).await?;
+            self.jobs
+                .poll(&self.client, &self.status, verified, &mut self.events)
+                .await?;
         }
         let runs = self.jobs.views();
         Ok(

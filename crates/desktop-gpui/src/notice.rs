@@ -1,21 +1,51 @@
 use super::*;
-use crate::storage::controls::bold;
+mod popup;
+#[cfg(test)]
+mod tests;
+mod view;
+use ludyrudy_core::operations::Event;
+use std::time::Instant;
+
+pub fn register(cx: &App) {
+    if cfg!(debug_assertions) {
+        cx.set_app_identity("com.cujuju.ludyrudy.dev", "LudyRudy Dev");
+    } else {
+        cx.set_app_identity("com.cujuju.ludyrudy", "LudyRudy");
+    }
+}
 
 impl Desktop {
     pub(crate) fn notification_settings(&self, cx: &mut Context<Self>) -> Div {
         let cfg = &self.data["settings"]["notifications"];
-        let mut section = self.preferences("Notifications").child(self.options_row(
-            "notifications",
-            "delivery",
-            "Delivery",
-            &[
-                ("overlay", "In-app overlay"),
-                ("system", "System notification"),
-                ("both", "Both"),
-            ],
-            cx,
-        ));
-        if cfg["delivery"] != "system" {
+        let available = supported();
+        let mut section = self.preferences("Notifications");
+        if available {
+            section = section.child(self.options_row(
+                "notifications",
+                "delivery",
+                "Delivery",
+                &[
+                    ("overlay", "In-app overlay"),
+                    ("system", "System notification"),
+                    ("both", "Both"),
+                ],
+                cx,
+            ));
+        } else {
+            section = section
+                .child(
+                    row()
+                        .justify_between()
+                        .child("Delivery")
+                        .child("System notification"),
+                )
+                .child(
+                    div()
+                        .text_color(self.theme.secondary)
+                        .child("This desktop session supports system notifications."),
+                );
+        }
+        if available && cfg["delivery"] != "system" {
             section = section
                 .child(self.options_row(
                     "notifications",
@@ -48,87 +78,219 @@ impl Desktop {
             .child(self.setting("notifications", "daemonErrors", "Daemon error alerts", cx))
             .child(
                 self.button("notify", "Send test notice", false, cx, |s, cx| {
-                    s.show_notice("This is a test notification.", cx)
+                    s.notices.update(cx, |overlay, cx| {
+                        overlay.configure(&s.data["settings"]["notifications"], s.theme);
+                        overlay.push(
+                            "Preview",
+                            "Test notification",
+                            "Notifications are ready for drive and transfer updates.".into(),
+                            Tone::Info,
+                            cx,
+                        );
+                        overlay.refresh(cx);
+                    });
                 }),
             )
     }
-    pub(crate) fn show_notice(&mut self, message: &str, cx: &mut Context<Self>) {
-        let cfg = &self.data["settings"]["notifications"];
-        if cfg["delivery"] != "overlay" {
-            cx.show_system_notification(gpui::SystemNotification {
-                tag: "ludyrudy".into(),
-                title: "LudyRudy".into(),
-                body: message.to_owned().into(),
-                actions: vec![],
-            });
+    pub(crate) fn deliver(&self, events: Vec<Event>, cx: &mut Context<Self>) {
+        let settings = &self.data["settings"];
+        let cfg = &settings["notifications"];
+        let theme = Theme::resolve(string(&settings["general"]["theme"]), self.system_light);
+        self.notices.update(cx, |s, cx| {
+            if s.config == *cfg && s.theme.id == theme.id && events.is_empty() {
+                return;
+            }
+            s.configure(cfg, theme);
+            for event in events {
+                let (tag, title, body, tone) = match event {
+                    Event::MountReady(name) => ("MOUNT", "Mount ready", name, Tone::Ok),
+                    Event::MountFailed(name) => ("MOUNT", "Mount failed", name, Tone::Error),
+                    Event::JobCompleted(name) => ("JOB", "Job completed", name, Tone::Ok),
+                    Event::JobFailed(name) => ("JOB", "Job failed", name, Tone::Error),
+                    _ if cfg["daemonErrors"] != true => continue,
+                    Event::DaemonExited => (
+                        "DAEMON",
+                        "rclone stopped unexpectedly",
+                        "Restart the daemon to reconnect.".into(),
+                        Tone::Error,
+                    ),
+                    Event::ConnectionFailed(reason) => {
+                        ("DAEMON", "rclone connection failed", reason, Tone::Error)
+                    }
+                };
+                s.push(tag, title, body, tone, cx);
+            }
+            s.refresh(cx);
+        });
+    }
+}
+
+fn supported() -> bool {
+    !cfg!(target_os = "linux")
+        || (std::env::var_os("WAYLAND_DISPLAY").is_none()
+            && std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland"))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tone {
+    Info,
+    Ok,
+    Error,
+}
+
+struct Item {
+    id: usize,
+    tag: &'static str,
+    title: &'static str,
+    body: String,
+    tone: Tone,
+    time: String,
+    remaining: Option<Duration>,
+}
+
+impl Item {
+    fn system(&self, cx: &App) {
+        cx.show_system_notification(gpui::SystemNotification {
+            tag: format!("ludyrudy-{}", self.id).into(),
+            title: self.title.into(),
+            body: self.body.clone().into(),
+            actions: vec![],
+        });
+    }
+}
+
+const SETTLE: Duration = Duration::from_secs(4);
+
+pub(crate) struct Overlay {
+    main: gpui::AnyWindowHandle,
+    window: Option<(gpui::AnyWindowHandle, Bounds<gpui::Pixels>)>,
+    opening: bool,
+    theme: Theme,
+    config: Value,
+    items: VecDeque<Item>,
+    next: usize,
+    timer: Option<Task<()>>,
+    tick: Instant,
+    paused: bool,
+    settle: Option<Duration>,
+    top: bool,
+}
+
+fn activate(main: gpui::AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = main.update(cx, |_, w, cx| platform::activate(w, cx));
+    });
+}
+
+impl Overlay {
+    pub fn new(main: gpui::AnyWindowHandle, cx: &mut Context<Self>) -> Self {
+        cx.on_system_notification_response(move |_, cx| activate(main, cx));
+        let overlay = cx.weak_entity();
+        cx.observe_displays(move |_, cx| {
+            let _ = overlay.update(cx, |s, cx| s.refresh(cx));
+        })
+        .detach();
+        Self {
+            main,
+            window: None,
+            opening: false,
+            theme: Theme::resolve("dark", false),
+            config: Value::Null,
+            items: VecDeque::new(),
+            next: 0,
+            timer: None,
+            tick: cx.background_executor().now(),
+            paused: false,
+            settle: None,
+            top: false,
         }
-        if cfg["delivery"] == "system" {
+    }
+    fn configure(&mut self, cfg: &Value, theme: Theme) {
+        self.theme = theme;
+        self.config = cfg.clone();
+        if !supported() {
+            self.config["delivery"] = json!("system")
+        }
+        if self.config["delivery"] == "system" {
+            self.items.clear();
+        }
+        self.trim();
+    }
+    fn trim(&mut self) {
+        let max = self.config["maxKept"].as_u64().unwrap_or(8) as usize;
+        self.items.drain(..self.items.len().saturating_sub(max));
+    }
+    fn push(
+        &mut self,
+        tag: &'static str,
+        title: &'static str,
+        body: String,
+        tone: Tone,
+        cx: &mut Context<Self>,
+    ) {
+        self.advance(cx.background_executor().now());
+        self.next += 1;
+        let duration = self.config["durationMs"].as_u64().unwrap_or(6000);
+        let item = Item {
+            id: self.next,
+            tag,
+            title,
+            body,
+            tone,
+            time: chrono::Local::now().format("%H:%M:%S").to_string(),
+            remaining: (tone != Tone::Error && duration > 0)
+                .then(|| Duration::from_millis(duration)),
+        };
+        if self.config["delivery"] != "overlay" {
+            item.system(cx)
+        }
+        if self.config["delivery"] != "system" {
+            self.items.push_back(item);
+            self.trim();
+            self.settle = Some(SETTLE);
+        }
+    }
+    fn advance(&mut self, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.tick);
+        self.tick = now;
+        if self.paused {
             return;
         }
-        let delay = Duration::from_millis(cfg["durationMs"].as_u64().unwrap_or(6000));
-        self.view["notice"] = json!(message);
-        self.tasks.insert(
-            "notice",
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(delay).await;
-                let _ = this.update(cx, |s, cx| {
-                    s.view["notice"] = Value::Null;
-                    cx.notify()
-                });
-            }),
-        );
-        cx.notify();
+        self.items.retain_mut(|n| match &mut n.remaining {
+            None => true,
+            Some(time) => {
+                *time = time.saturating_sub(elapsed);
+                !time.is_zero()
+            }
+        });
+        self.settle = self
+            .settle
+            .and_then(|t| t.checked_sub(elapsed))
+            .filter(|d| !d.is_zero());
     }
-    pub(crate) fn notice(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let message = self.view["notice"].as_str()?;
-        let cfg = &self.data["settings"]["notifications"];
-        let position = string(&cfg["position"]);
-        let t = self.theme;
-        let width = 340.;
-        let mut card = self
-            .card()
-            .absolute()
-            .w(px(width))
-            .p_3()
-            .gap_1()
-            .shadow_lg()
-            .bg(t.raised)
-            .border_color(t.border_strong);
-        card = if position.starts_with("top") {
-            card.top_3()
-        } else {
-            card.bottom_3()
-        };
-        card = if position.ends_with("left") {
-            card.left_3()
-        } else if position.ends_with("center") {
-            card.left(px((self.width - width) / 2.))
-        } else {
-            card.right_3()
-        };
-        if cfg["style"] == "console" {
-            card = card.font_family("Consolas").bg(t.sunken);
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.advance(cx.background_executor().now());
+        if self.items.is_empty() {
+            self.paused = false;
+            self.settle = None;
         }
-        if cfg["style"] == "drip" && cfg["dripLip"] == true {
-            card = card.child(
-                div()
-                    .mx_auto()
-                    .w(px(40.))
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(t.accent_light),
-            );
-        }
-        Some(
-            card.child(
-                row()
-                    .child(img("relay.svg").size(px(20.)))
-                    .child(bold("LudyRudy").mr_auto())
-                    .child(self.button("close-notice", "×", false, cx, |s, _| {
-                        s.view["notice"] = Value::Null
-                    })),
-            )
-            .child(message.to_owned()),
-        )
+        let delay = self
+            .items
+            .iter()
+            .filter_map(|item| item.remaining)
+            .chain(self.settle.filter(|_| self.config["style"] == "drip"))
+            .min();
+        self.timer = delay.filter(|_| !self.paused).map(|delay| {
+            let timer = cx.background_executor().timer(delay);
+            cx.spawn(async move |this, cx| {
+                timer.await;
+                let _ = this.update(cx, |s, cx| s.refresh(cx));
+            })
+        });
+        cx.notify();
+        let overlay = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = overlay.update(cx, |s, cx| s.reposition(cx));
+        });
     }
 }

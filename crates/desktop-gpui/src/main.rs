@@ -43,6 +43,7 @@ const PAGES: [&str; 6] = [
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 struct Desktop {
+    notices: gpui::Entity<notice::Overlay>,
     engine: Arc<Mutex<Engine>>,
     data: Value,
     page: &'static str,
@@ -84,7 +85,10 @@ impl Desktop {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let main = window.window_handle();
+        let notices = cx.new(|cx| notice::Overlay::new(main, cx));
         Self {
+            notices,
             engine,
             data,
             quitting: false,
@@ -258,6 +262,7 @@ fn run() -> Result<(), String> {
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx| {
+            notice::register(cx);
             if let Err(error) = tokio_bridge::init(cx) {
                 platform::startup_error(&error.to_string());
                 cx.quit();

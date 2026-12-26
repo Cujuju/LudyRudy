@@ -104,7 +104,7 @@ pub fn hide(_w: &Window, _cx: &App) {
     _w.minimize_window();
 }
 
-fn activate(w: &Window, cx: &App) {
+pub(crate) fn activate(w: &Window, cx: &App) {
     #[cfg(windows)]
     show(w, true);
     cx.activate(true);

@@ -1,8 +1,10 @@
+use crate::operations::Event;
 use crate::{auth, daemon::Daemon, demo, installer, operations::Operations, profile, rc::Client};
 use serde_json::{Value, json};
 const LOG_LIMIT: usize = 200;
 
 pub struct Engine {
+    events: Vec<Event>,
     demo: Option<Client>,
     daemon: Option<Daemon>,
     active: Option<Operations>,
@@ -15,6 +17,12 @@ pub struct Engine {
 }
 
 impl Engine {
+    pub fn take_events(&mut self) -> Vec<Event> {
+        if let Some(active) = &mut self.active {
+            self.events.append(&mut active.events);
+        }
+        std::mem::take(&mut self.events)
+    }
     pub fn settings(&self) -> &Value {
         &self.settings
     }
@@ -29,6 +37,7 @@ impl Engine {
             }
         };
         Ok(Self {
+            events: Vec::new(),
             demo: demo.then(Client::demo),
             daemon: None,
             active: None,
@@ -83,6 +92,8 @@ impl Engine {
                 }
                 Err(e) => {
                     self.failure = Some(e.clone());
+                    self.events
+                        .push(Event::ConnectionFailed(crate::log::redact(&e)));
                     self.record("error", &e);
                     return Err(e);
                 }
@@ -102,7 +113,9 @@ impl Engine {
             d.stop().await;
             self.logs.extend(d.logs());
         }
-        self.active = None;
+        if let Some(mut active) = self.active.take() {
+            self.events.append(&mut active.events);
+        }
         self.failure = None;
         self.record("info", "Disconnected from rclone.");
     }
@@ -126,6 +139,7 @@ impl Engine {
         }
         if self.daemon.as_mut().is_some_and(Daemon::exited) {
             self.stop().await;
+            self.events.push(Event::DaemonExited);
             self.failure = Some("The managed rclone daemon exited.".into());
             self.record("error", "The managed rclone daemon exited.");
         }
@@ -304,6 +318,29 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn mount_events_are_drained_once_even_across_disconnect() {
+        let mut engine = Engine::new(true).unwrap();
+        engine.start().await.unwrap();
+        for disconnect in [false, true] {
+            assert!(
+                engine
+                    .invoke("mountProfile", json!(["unbound-mount"]))
+                    .await
+                    .is_err()
+            );
+            if disconnect {
+                engine.stop().await;
+            }
+            engine.snapshot().await.unwrap();
+            assert_eq!(
+                engine.take_events(),
+                [Event::MountFailed("Media Library".into())]
+            );
+            engine.snapshot().await.unwrap();
+            assert!(engine.take_events().is_empty());
+        }
+    }
     #[tokio::test]
     async fn demo_round_trip() {
         let mut engine = Engine::new(true).unwrap();

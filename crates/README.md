@@ -44,9 +44,16 @@ The opt-in integration checks use temporary directories. Set `RCLONE_CONTRACT_BI
 cargo +1.100 test -p ludyrudy-core --locked -- --ignored
 ```
 
+On a Windows desktop with a GPU, this test opens all three notification styles over a hidden main window and checks the native bounds, visibility, and foreground window.
+
+```powershell
+cargo +1.100 test -p ludyrudy-gpui --locked windows_popup_does_not_activate -- --ignored
+```
+
 ## Current limits
 
 - Pixel equality has not been established. Compare the demo at 1280 × 860 against [the reference captures](../docs/images), including typography, focus, icon effects, drawer contents, and light and dark themes.
-- Notices render in the application window. Separate desktop overlay behavior and advanced notice controls are incomplete. Native text composition has GPUI tests. Multiline pointer positioning and input methods on live platforms still need validation. Folder scroll positions are session-local.
+- Desktop notices use a separate GPUI popup, system delivery, or both. Tray cards use fixed heights. Long text, animation timing, click-through gaps, and mixed-DPI displays still need comparison with Electron. Wayland sessions use system delivery.
+- Native text composition has GPUI tests. Multiline pointer positioning and input methods on live platforms still need validation. Folder scroll positions are session-local.
 - The Updates pane links to releases. There is no signed GPUI application installer or automatic app update channel. This is separate from updating the managed rclone executable.
 - Windows launch-at-login registration applies to the native executable only. The macOS login item is not implemented. macOS and Linux builds and native integrations need platform validation.

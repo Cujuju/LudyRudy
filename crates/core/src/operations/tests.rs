@@ -19,6 +19,7 @@ async fn submissions_pin_session_and_stop() {
         ops.snapshot().await.unwrap()["jobRuns"][0]["state"],
         "stopped"
     );
+    assert!(ops.events.is_empty());
 }
 
 #[tokio::test]
@@ -53,6 +54,7 @@ async fn mounted_profile_conflicts_and_unmount_identity() {
             .await
             .is_err()
     );
+    assert_eq!(ops.events, [Event::MountFailed("Media Library".into())]);
     let mount = json!([before["mounts"][0]["id"]]);
     ops.invoke("unmount", mount.clone()).await.unwrap();
     assert!(ops.invoke("unmount", mount).await.is_err());
@@ -63,6 +65,16 @@ async fn mounted_profile_conflicts_and_unmount_identity() {
     assert_eq!(
         ops.snapshot().await.unwrap()["mounts"][0]["profileId"],
         "personal-vault"
+    );
+    ops.invoke("mountProfile", json!(["personal-vault"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        ops.events,
+        [
+            Event::MountFailed("Media Library".into()),
+            Event::MountReady("Personal Vault".into())
+        ]
     );
 }
 

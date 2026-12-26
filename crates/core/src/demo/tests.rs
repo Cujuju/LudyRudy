@@ -111,6 +111,10 @@ async fn sync_and_transfer_history() {
         engine.snapshot().await.unwrap()["runs"][0]["state"],
         "finished"
     );
+    engine.snapshot().await.unwrap();
+    assert!(
+        matches!(&engine.events[..], [crate::operations::Event::JobCompleted(name)] if name == engine.settings["jobs"][0]["name"].as_str().unwrap())
+    );
     let items = engine.invoke("browse", json!([dir])).await.unwrap();
     assert_eq!(items[0]["name"], "reports.zip");
     assert!(items[0]["encrypted"].is_string());

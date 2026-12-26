@@ -135,6 +135,7 @@ impl Runs {
         client: &Client,
         status: &Value,
         verified: bool,
+        events: &mut Vec<Event>,
     ) -> Reply<()> {
         let jobs = if verified {
             client.call("job/list", json!({})).await.ok()
@@ -179,6 +180,12 @@ impl Runs {
                 self.complete(i, "unknown", Some(RESTARTED));
             } else if reply["finished"] == true {
                 let (state, error) = conclusion(&reply, entry["stopRequested"] == true);
+                let name = || text(&entry["job"]["name"]).to_owned();
+                match state {
+                    "finished" => events.push(Event::JobCompleted(name())),
+                    "failed" => events.push(Event::JobFailed(name())),
+                    _ => {}
+                }
                 self.complete(i, state, error);
             } else {
                 self.active[i]["run"]["state"] = json!("running");
@@ -246,7 +253,9 @@ impl Operations {
                 return Err(RESTARTED.into());
             }
             if status["finished"] == true {
-                self.jobs.poll(&self.client, &self.status, true).await?;
+                self.jobs
+                    .poll(&self.client, &self.status, true, &mut self.events)
+                    .await?;
                 return Ok(Value::Null);
             }
             if status["finished"] != false {
