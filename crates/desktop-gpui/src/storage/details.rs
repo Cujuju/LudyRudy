@@ -176,6 +176,7 @@ impl Desktop {
                     },
                     40.,
                     t,
+                    self.scale,
                 ))
                 .child(
                     col()

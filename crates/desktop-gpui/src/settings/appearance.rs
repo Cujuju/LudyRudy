@@ -3,11 +3,16 @@ use super::*;
 const PREVIEW_BREAKPOINT: f32 = 620.;
 const MIN_CARD_WIDTH: f32 = 208.;
 
-fn panel_icon(t: Theme) -> Img {
-    art(format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="{}" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>"#,
-        hex(t.text)
-    ))
+fn panel_icon(t: Theme, scale: f32) -> Img {
+    art(
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="{}" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>"#,
+            hex(t.text)
+        ),
+        16.,
+        16.,
+        scale,
+    )
     .size(px(16.))
 }
 
@@ -270,7 +275,7 @@ impl Desktop {
         let mut grid = col()
             .flex_none()
             .child(
-                self.hero()
+                self.hero(183.)
                     .id("appearance-hero")
                     .debug_selector(|| "hero".into())
                     .justify_between()
@@ -296,7 +301,7 @@ impl Desktop {
             .child(
                 choices()
                     .flex_wrap()
-                    .child(panel_icon(t))
+                    .child(panel_icon(t, self.scale))
                     .child("Sidebar icons")
                     .child(self.icon_style(cx)),
             );

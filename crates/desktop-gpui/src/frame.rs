@@ -46,6 +46,7 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.width = window.viewport_size().width.into();
+        self.scale = window.scale_factor();
         let active = self
             .field_handles
             .borrow()

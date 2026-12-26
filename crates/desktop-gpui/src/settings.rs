@@ -128,8 +128,14 @@ impl Desktop {
                 .border_color(self.theme.border),
         )
     }
-    fn hero(&self) -> Div {
+    fn hero(&self, height: f32) -> Div {
         let t = self.theme;
+        let nav = if self.page_width() <= STACK_BREAKPOINT {
+            0.
+        } else {
+            NAV_WIDTH + CARD_GAP
+        };
+        let width = (self.page_width() - nav).round().max(200.);
         let mut shapes = String::new();
         for i in 0..39 {
             let opacity = 0.08 + (1. - ((i - 19) as f32).abs() / 20.) * 0.32;
@@ -143,14 +149,21 @@ impl Desktop {
                 60. + i as f32 * 4.3
             ));
         }
-        let svg = art(format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="404" viewBox="0 0 750 202" preserveAspectRatio="none">
-            <defs><radialGradient id="glow" cx=".5" cy="1" r=".8"><stop stop-color="{accent}" stop-opacity=".14"/><stop offset="1" stop-color="{accent}" stop-opacity="0"/></radialGradient>
+        // CSS radial-gradient(ellipse at bottom, ..., transparent 80%) uses farthest-corner:
+        // rx = 0.5 * sqrt(2) * 0.8 = 0.565685, ry = 1.0 * sqrt(2) * 0.8 = 1.131371.
+        let svg = art(
+            format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 750 202" preserveAspectRatio="none">
+            <defs><radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(0.5 1) scale(0.565685 1.131371)"><stop stop-color="{accent}" stop-opacity=".14"/><stop offset="1" stop-color="{accent}" stop-opacity="0"/></radialGradient>
             <linearGradient id="line" gradientUnits="userSpaceOnUse" x1="0" y1="35" x2="750" y2="167"><stop offset=".2" stop-color="{ink}" stop-opacity="0"/><stop offset=".8" stop-color="{ink}"/></linearGradient></defs>
             <rect width="750" height="202" fill="url(#glow)"/><g stroke="url(#line)" fill="none">{shapes}</g></svg>"##,
-            accent = hex(t.accent),
-            ink = hex(t.accent_text())
-        ));
+                accent = hex(t.accent),
+                ink = hex(t.accent_text())
+            ),
+            width,
+            height,
+            self.scale,
+        );
         row()
             .relative()
             .min_h(px(110.))
@@ -254,7 +267,7 @@ impl Desktop {
             );
             if active && !caption.is_empty() {
                 content = content.child(
-                    self.hero()
+                    self.hero(110.)
                         .child(icon(name, 32., t.accent_text()))
                         .child(bold(caption).text_size(px(15.))),
                 );
@@ -269,7 +282,7 @@ impl Desktop {
                     .pt_4()
                     .border_t_1()
                     .border_color(t.border)
-                    .child(img("relay.svg").size(px(32.)))
+                    .child(asset_img("relay.svg", 32., 32., self.scale, true))
                     .child(
                         col()
                             .gap_0()

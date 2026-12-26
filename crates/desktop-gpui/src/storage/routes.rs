@@ -1,13 +1,34 @@
 use super::*;
 
-fn backdrop(t: Theme) -> Img {
+const ROUTE_HEIGHT: f32 = 86.;
+const DOT_TILE: f32 = 16.;
+// CSS radial-gradient(ellipse at center, surface, sunken 78%) uses farthest-corner:
+// 0.78 * 0.5 * sqrt(2) = 0.551543.
+const WELL_RADIUS: f32 = 0.78 * 0.5 * std::f32::consts::SQRT_2;
+
+fn backdrop(t: Theme, width: f32, scale: f32) -> Img {
+    let w = width.round().max(320.);
+    let x = ((w - DOT_TILE) / 2.).rem_euclid(DOT_TILE);
+    let y = ((ROUTE_HEIGHT - DOT_TILE) / 2.).rem_euclid(DOT_TILE);
     let sunken = hex(t.sunken);
     let surface = hex(t.surface);
     let border = hex(t.border);
-    art(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="896" height="86">
-    <defs><radialGradient id="well" r="56%"><stop stop-color="{surface}"/><stop offset="1" stop-color="{sunken}"/></radialGradient>
-    <pattern id="dots" width="16" height="16" x="8" y="3" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1.1" fill="{border}" opacity="{}"/></pattern></defs>
-    <rect width="100%" height="100%" fill="url(#well)"/><rect width="100%" height="100%" fill="url(#dots)"/></svg>"##, t.border.a)).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Fill)
+    art(
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{ROUTE_HEIGHT}">
+    <defs><radialGradient id="well" r="{WELL_RADIUS}"><stop stop-color="{surface}"/><stop offset="1" stop-color="{sunken}"/></radialGradient>
+    <pattern id="dots" width="{DOT_TILE}" height="{DOT_TILE}" x="{x}" y="{y}" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1.1" fill="{border}" opacity="{}"/></pattern></defs>
+    <rect width="100%" height="100%" fill="url(#well)"/><rect width="100%" height="100%" fill="url(#dots)"/></svg>"##,
+            t.border.a
+        ),
+        w,
+        ROUTE_HEIGHT,
+        scale,
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+    .object_fit(gpui::ObjectFit::Fill)
 }
 impl Desktop {
     fn route_line(
@@ -72,6 +93,11 @@ impl Desktop {
                     .border_1()
                     .border_color(t.accent.opacity(0.52))
             });
+        let route_w = if self.stack_inspector() {
+            self.page_width()
+        } else {
+            self.page_width() - INSPECTOR_WIDTH - crate::frame::PAGE_MARGIN
+        };
         row()
             .id(SharedString::from(key.clone()))
             .relative()
@@ -82,11 +108,11 @@ impl Desktop {
             .tab_stop(true)
             .focus_visible(move |s| s.shadow(t.focus_ring()))
             .cursor_pointer()
-            .min_h(px(86.))
+            .min_h(px(ROUTE_HEIGHT))
             .gap_3()
             .px_4()
             .py_3()
-            .child(backdrop(t).rounded_b(px(9.)))
+            .child(backdrop(t, route_w, self.scale).rounded_b(px(9.)))
             .border_t_1()
             .border_color(t.border)
             .hover(move |s| s.border_color(t.accent_light))
@@ -102,6 +128,7 @@ impl Desktop {
                         },
                         40.,
                         t,
+                        self.scale,
                     ))
                     .child(
                         col()
@@ -181,7 +208,18 @@ impl Desktop {
                 chip = chip
                     .text_color(t.accent_text())
                     .gap_1()
-                    .child(art(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 4v7a4 4 0 0 0 4 4h12m-6-6 6 6-6 6" stroke="{}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>"#,hex(t.accent_text()))).size(px(14.)))
+                    .child(
+                        art(
+                            format!(
+                                r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 4v7a4 4 0 0 0 4 4h12m-6-6 6 6-6 6" stroke="{}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>"#,
+                                hex(t.accent_text())
+                            ),
+                            14.,
+                            14.,
+                            self.scale,
+                        )
+                        .size(px(14.)),
+                    )
                     .child(icon("lock-keyhole", 13., t.accent_light))
                     .child(bold(name.clone()).when(
                         selected && n.routes.iter().any(|r| r.key() == selected_key)

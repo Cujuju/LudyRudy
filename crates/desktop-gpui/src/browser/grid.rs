@@ -46,6 +46,7 @@ impl Desktop {
                 } else {
                     listing::Preview::Shelf
                 },
+                self.scale,
             ))
             .on_click(cx.listener(move |s, ev: &gpui::ClickEvent, _, cx| {
                 if item.folder && (!grid || ev.click_count() >= 2) {
