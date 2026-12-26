@@ -204,7 +204,7 @@ impl Desktop {
                     .child(col().flex_1().min_w_0().child(self.graph()))
                     .child(col().flex_1().min_w_0().child(activity)),
             )
-            .when_some(self.prerequisites(cx), |d, b| d.child(b))
+            .when_some(self.prerequisites(false, cx), |d, b| d.child(b))
             .child(
                 row()
                     .items_stretch()

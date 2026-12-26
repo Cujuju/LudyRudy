@@ -14,9 +14,9 @@ mod routes;
 mod vault;
 pub(crate) use capabilities::mount_type_available;
 pub(crate) use catalog::provider_name;
-pub(crate) use remote::CATALOG_FILTER;
 use controls::*;
 use groups::*;
+pub(crate) use remote::CATALOG_FILTER;
 
 impl Desktop {
     fn groups(&self) -> Groups<'_> {
@@ -151,31 +151,34 @@ impl Desktop {
                     .children(tree.other.iter().map(|route| self.other_route(route, cx))),
             );
         }
-        if !mounts.is_empty() {
-            pane = pane.child(
-                row()
-                    .mt_auto()
-                    .border_t_1()
-                    .border_color(t.border)
-                    .pt_2()
-                    .justify_end()
-                    .child(
-                        self.confirm_action(
-                            "unmount-all",
-                            "Unmount all",
-                            "Unmount every active drive?",
-                            "unmountAll",
-                            json!([]),
-                            cx,
-                        )
-                        .bg(t.sunken.opacity(0.))
-                        .border_0()
-                        .text_color(t.red)
-                        .px_1()
-                        .text_size(px(12.)),
-                    ),
-            );
-        }
+        let footer = row()
+            .flex_none()
+            .flex_wrap()
+            .mt_auto()
+            .border_t_1()
+            .border_color(t.border)
+            .pt_2()
+            .children(self.prerequisites(true, cx));
+        pane = pane.child(if mounts.is_empty() {
+            footer
+        } else {
+            footer.child(
+                self.confirm_action(
+                    "unmount-all",
+                    "Unmount all",
+                    "Unmount every active drive?",
+                    "unmountAll",
+                    json!([]),
+                    cx,
+                )
+                .bg(t.sunken.opacity(0.))
+                .border_0()
+                .text_color(t.red)
+                .px_1()
+                .ml_auto()
+                .text_size(px(12.)),
+            )
+        });
         if self.stack_inspector() {
             if let Some((group, node, route)) = selected {
                 pane = pane.child(self.storage_details(&group[0], node, route, cx));
