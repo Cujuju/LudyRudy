@@ -1,0 +1,198 @@
+//! Save each surface as a PNG and count the pixels that differ from its Electron capture.
+//! `LUDYRUDY_SURFACES` names a folder of extra Electron captures and adds the other surfaces and themes.
+use super::*;
+use std::path::Path;
+
+const WIDTH: f32 = 1280.;
+const HEIGHT: f32 = 860.;
+// The Electron reference expands Appearance to fit every preview row.
+const APPEARANCE_HEIGHT: f32 = 987.;
+const ASSET_SETTLE: Duration = Duration::from_secs(2);
+// The page SVGs are already cached when the later surfaces open.
+const SURFACE_SETTLE: Duration = Duration::from_millis(500);
+
+type Open = fn(&mut Desktop, &mut Context<Desktop>);
+const README: [(&str, &str); 5] = [
+    ("dashboard", "Dashboard"),
+    ("storage", "Storage"),
+    ("browser", "Browser"),
+    ("transfers", "Transfers"),
+    ("appearance", "Settings"),
+];
+const SURFACES: [(&str, &str, Open); 10] = [
+    ("logs", "Logs", |_, _| ()),
+    ("general", "Settings", |s, _| s.section = "General"),
+    ("daemon", "Settings", |s, _| s.section = "Daemon & Security"),
+    ("notifications", "Settings", |s, _| {
+        s.section = "Notifications"
+    }),
+    ("updates", "Settings", |s, _| s.section = "Updates"),
+    ("about", "Settings", |s, _| s.section = "About"),
+    ("remote-drawer", "Storage", |s, cx| {
+        s.open_remote(Value::Null, cx)
+    }),
+    ("vault-drawer", "Storage", |s, _| {
+        s.open_vault("gdrive", &Value::Null)
+    }),
+    ("mount-drawer", "Dashboard", |s, cx| {
+        s.open_mount("", Value::Null, cx)
+    }),
+    ("job-drawer", "Transfers", |s, _| s.open_job(Value::Null)),
+];
+const THEMED: [(&str, &str); 4] = [
+    ("dashboard", "Dashboard"),
+    ("storage", "Storage"),
+    ("transfers", "Transfers"),
+    ("logs", "Logs"),
+];
+
+struct Session<'a> {
+    handle: gpui::WindowHandle<Desktop>,
+    cx: &'a mut gpui::AsyncApp,
+    dir: &'a Path,
+}
+
+impl Session<'_> {
+    async fn theme(&mut self, id: &'static str) -> Result<(), String> {
+        let window: gpui::AnyWindowHandle = self.handle.into();
+        self.handle
+            .update(self.cx, |app, _, cx| {
+                app.invoke("updateGeneral", json!([{"theme":id}]), cx)
+            })
+            .map_err(|e| e.to_string())?;
+        let start = std::time::Instant::now();
+        loop {
+            // Hidden windows don't automatically paint the newly selected theme.
+            window
+                .update(self.cx, |_, w, cx| w.draw(cx).clear(cx))
+                .map_err(|e| e.to_string())?;
+            let ready = self
+                .handle
+                .update(self.cx, |app, _, _| {
+                    !app.pending.contains("updateGeneral") && app.theme.id == id
+                })
+                .map_err(|e| e.to_string())?;
+            if ready {
+                return Ok(());
+            }
+            if start.elapsed() > STARTUP_LIMIT {
+                return Err(format!("Failed to select {id}"));
+            }
+            self.cx.background_executor().timer(FRAME_WAIT).await;
+        }
+    }
+
+    async fn shot(
+        &mut self,
+        filename: &str,
+        page: &'static str,
+        height: f32,
+        settle: Duration,
+        reference: &Path,
+        open: Open,
+    ) -> Result<(), String> {
+        self.handle
+            .update(self.cx, |app, window, cx| {
+                window.resize(gpui::size(px(WIDTH), px(height)));
+                app.section = "Appearance";
+                app.navigate(page, cx);
+                open(app, cx);
+                cx.notify();
+            })
+            .map_err(|e| e.to_string())?;
+        // The first Browser draw starts the listing. Only a populated draw queues its SVGs.
+        draw_page(self.handle, page, self.cx).await?;
+        self.cx.background_executor().timer(settle).await;
+        let window: gpui::AnyWindowHandle = self.handle.into();
+        let image = window
+            .update(self.cx, |_, w, cx| {
+                w.draw(cx).clear(cx);
+                w.render_to_image()
+            })
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        image
+            .save(self.dir.join(filename))
+            .map_err(|e| e.to_string())?;
+        let reference = reference.join(filename);
+        if !reference.is_file() {
+            return Ok(());
+        }
+        let expected = image::open(reference)
+            .map_err(|e| e.to_string())?
+            .to_rgba8();
+        if image.dimensions() != expected.dimensions() {
+            return Err(format!(
+                "{filename} has dimensions {:?}, expected {:?}",
+                image.dimensions(),
+                expected.dimensions()
+            ));
+        }
+        let changed = expected
+            .pixels()
+            .zip(image.pixels())
+            .filter(|(a, b)| a != b)
+            .count();
+        println!(
+            "{filename}: {changed} of {} pixels differ",
+            image.width() * image.height()
+        );
+        Ok(())
+    }
+}
+
+pub(super) async fn run(
+    handle: gpui::WindowHandle<Desktop>,
+    cx: &mut gpui::AsyncApp,
+    dir: &Path,
+) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let surfaces = std::env::var_os("LUDYRUDY_SURFACES");
+    let readme = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/images");
+    let mut session = Session { handle, cx, dir };
+    for (scheme, id) in [("dark", "tonal"), ("light", "light")] {
+        session.theme(id).await?;
+        for (name, page) in README {
+            let height = if page == "Settings" {
+                APPEARANCE_HEIGHT
+            } else {
+                HEIGHT
+            };
+            let file = format!("{name}-{scheme}.png");
+            session
+                .shot(&file, page, height, ASSET_SETTLE, &readme, |_, _| ())
+                .await?;
+        }
+        let Some(reference) = &surfaces else { continue };
+        for (name, page, open) in SURFACES {
+            let file = format!("{name}-{scheme}.png");
+            let reference = Path::new(reference);
+            session
+                .shot(&file, page, HEIGHT, SURFACE_SETTLE, reference, open)
+                .await?;
+        }
+    }
+    let Some(reference) = &surfaces else {
+        return Ok(());
+    };
+    for theme in Theme::all() {
+        if matches!(theme.id, "tonal" | "light") {
+            continue;
+        }
+        session.theme(theme.id).await?;
+        // The Midnight theme's id would collide with the dark scheme's captures.
+        let name = if theme.id == "dark" {
+            "midnight"
+        } else {
+            theme.id
+        };
+        for (page_name, page) in THEMED {
+            let file = format!("{page_name}-{name}.png");
+            let reference = Path::new(reference);
+            session
+                .shot(&file, page, HEIGHT, SURFACE_SETTLE, reference, |_, _| ())
+                .await?;
+        }
+    }
+    Ok(())
+}
