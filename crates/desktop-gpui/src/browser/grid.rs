@@ -39,7 +39,14 @@ impl Desktop {
             ))
             .when(selected, |d| d.bg(t.accent.opacity(0.14)))
             .hover(move |s| s.border_color(t.accent_light).bg(t.accent.opacity(0.14)))
-            .child(entry.preview(t, false))
+            .child(entry.preview(
+                t,
+                if grid {
+                    listing::Preview::Grid
+                } else {
+                    listing::Preview::Shelf
+                },
+            ))
             .on_click(cx.listener(move |s, ev: &gpui::ClickEvent, _, cx| {
                 if item.folder && (!grid || ev.click_count() >= 2) {
                     s.enter_folder(&item);

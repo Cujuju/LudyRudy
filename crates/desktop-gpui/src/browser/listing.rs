@@ -60,13 +60,18 @@ impl Entry {
                 .to_owned(),
         }
     }
-    pub fn preview(&self, t: Theme, details: bool) -> AnyElement {
+    pub fn preview(&self, t: Theme, layout: Preview) -> AnyElement {
         if self.folder {
-            let width = if details { 118. } else { 52. };
+            let width = match layout {
+                Preview::Inspector => 118.,
+                Preview::Grid => 68.,
+                Preview::Shelf => 52.,
+            };
             let glyph = match self.name.as_str() {
-                "audio" | "music" => "file-music",
-                "footage" | "videos" => "file-video-camera",
-                "photos" | "pictures" | "stills" => "file-image",
+                "audio" | "music" => "audio-lines",
+                "exports" => "arrow-up-right",
+                "footage" | "videos" => "clapperboard",
+                "photos" | "pictures" | "stills" => "image",
                 "documents" => "file-text",
                 _ => "folder",
             };
@@ -77,7 +82,7 @@ impl Entry {
                 <rect x="8" y="12" width="40" height="23" rx="3" fill="{}"/>
                 <path fill="url(#folder)" d="M1 21Q1 16 6 16H50Q55 16 55 21L53 37Q52 42 47 42H9Q4 42 3 37Z"/>
                 </svg>"##,
-                hex(t.accent_light),
+                hex(t.accent_text()),
                 hex(t.accent),
                 hex(t.accent),
                 hex(t.text)
@@ -97,7 +102,7 @@ impl Entry {
                 )
                 .into_any_element();
         }
-        if details && self.kind == "PDF" {
+        if matches!(layout, Preview::Inspector) && self.kind == "PDF" {
             return art(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="94" height="116" viewBox="0 0 94 116">
                 <path d="M18 5h42l25 25v71q0 8-8 8H18q-8 0-8-8V13q0-8 8-8" fill="{}"/>
                 <path d="M60 5v18q0 7 7 7h18Z" fill="{}"/>
@@ -106,8 +111,15 @@ impl Entry {
                 <path stroke="{}" fill="none" stroke-width="2.5" d="M16 88V76h7v6h-7M28 76h4q7 6 0 12h-4ZM41 88V76h8m-8 6h7"/></svg>"##,
                 hex(t.text),hex(t.secondary),hex(t.muted),hex(t.red_light),hex(t.background))).w(px(94.)).h(px(116.)).into_any_element();
         }
-        self.art(t, if details { 70. } else { 48. })
-            .into_any_element()
+        self.art(
+            t,
+            if matches!(layout, Preview::Inspector) {
+                70.
+            } else {
+                68.
+            },
+        )
+        .into_any_element()
     }
     pub fn art(&self, t: Theme, side: f32) -> Svg {
         let (glyph, color) = match self.kind {
@@ -125,6 +137,12 @@ impl Entry {
         };
         icon(glyph, side, color)
     }
+}
+
+pub(super) enum Preview {
+    Shelf,
+    Grid,
+    Inspector,
 }
 
 fn classify(name: &str, mime: &str) -> &'static str {

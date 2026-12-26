@@ -38,6 +38,9 @@ pub(crate) struct BrowserState {
 }
 
 impl Desktop {
+    pub(crate) fn browser_ready(&self) -> bool {
+        self.browser_state.has_listing && !self.pending.contains("browse")
+    }
     pub(crate) fn browse_to(
         &mut self,
         remote: &str,
@@ -122,7 +125,7 @@ impl Desktop {
                 .px_0()
                 .border_0()
                 .bg(gpui::transparent_black())
-                .child(icon("refresh-cw", 15., self.theme.text)),
+                .child(icon("refresh-cw", 15., self.theme.secondary)),
             )
             .child(self.icon_button(
                 "new-folder",

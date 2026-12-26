@@ -26,6 +26,22 @@ pub struct Theme {
     pub red_light: Hsla,
 }
 impl Theme {
+    // Match Chromium's 8-bit premultiplied source-over for fills on the opaque page.
+    pub fn page_fill(self, tint: Hsla) -> Hsla {
+        let base = self.background.to_rgb();
+        let ink = tint.to_rgb();
+        let remaining = 255. - (ink.a * 255.).round();
+        let channel = |src: f32, dst: f32| {
+            ((src * ink.a * 255.).round() + (dst * remaining).round()).min(255.) / 255.
+        };
+        gpui::Rgba {
+            r: channel(ink.r, base.r),
+            g: channel(ink.g, base.g),
+            b: channel(ink.b, base.b),
+            a: 1.,
+        }
+        .into()
+    }
     pub fn accent_text(self) -> Hsla {
         self.text
             .to_rgb()

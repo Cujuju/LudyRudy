@@ -180,11 +180,11 @@ impl Desktop {
             .filter(|(i, _)| columns[*i])
         {
             let arrow = if i != l.sort {
-                ""
+                "arrow-up-down"
             } else if l.descending {
-                " ↓"
+                "arrow-down"
             } else {
-                " ↑"
+                "arrow-up"
             };
             header = header.child(
                 cell(key)
@@ -197,7 +197,23 @@ impl Desktop {
                     .focus_visible(|s| s.underline())
                     .when(i == l.sort, |d| d.text_color(t.text))
                     .hover(move |s| s.text_color(t.text))
-                    .child(format!("{label}{arrow}"))
+                    .group(key)
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().min_w_0().truncate().child(label))
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(i != l.sort, |d| {
+                                d.opacity(0.).group_hover(key, |s| s.opacity(1.))
+                            })
+                            .child(icon(
+                                arrow,
+                                13.,
+                                if i == l.sort { t.accent_light } else { t.text },
+                            )),
+                    )
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.browser_state.listing.choose_sort(i);
                         cx.notify();
@@ -205,6 +221,7 @@ impl Desktop {
             );
         }
         let rows = l.rows().clone();
+        let selected_fill = t.page_fill(t.accent.opacity(0.14));
         let selected = l.current().cloned();
         let entity = cx.weak_entity();
         let list = gpui::uniform_list("files", rows.len(), move |range, _, _| {
@@ -232,11 +249,11 @@ impl Desktop {
                                 .h_px()
                                 .bg(t.border),
                         )
-                        .hover(move |s| s.bg(t.hover))
+                        .hover(move |s| s.bg(t.input.opacity(0.45)))
                         .when(
                             selected.as_ref().is_some_and(|e| Rc::ptr_eq(e, entry)),
                             |s| {
-                                s.bg(t.accent.opacity(0.14))
+                                s.bg(selected_fill)
                                     .rounded_md()
                                     .border_1()
                                     .border_color(t.accent.opacity(0.52))
@@ -262,7 +279,7 @@ impl Desktop {
                                     .size(px(28.))
                                     .flex_none()
                                     .justify_center()
-                                    .bg(t.hover)
+                                    .bg(t.input.opacity(0.45))
                                     .rounded_md()
                                     .child(entry.art(t, 20.)),
                             )

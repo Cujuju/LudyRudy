@@ -155,6 +155,7 @@ impl Desktop {
                     .tab_stop(true)
                     .role(Role::Button)
                     .aria_label(summary)
+                    .aria_expanded(opened)
                     .focus_visible(|s| s.underline())
                     .cursor_pointer()
                     .gap_1()
@@ -182,10 +183,10 @@ impl Desktop {
             .py(px(2.))
             .px_3()
             .border_1()
-            .border_color(t.amber.opacity(0.35))
+            .border_color(t.amber.opacity(0.38))
             .rounded_md()
-            .bg(t.amber.opacity(0.08))
-            .child(icon("info", 15., t.amber))
+            .bg(t.page_fill(t.amber.opacity(0.13)))
+            .child(icon("circle-exclamation-point", 15., t.amber))
             .child(details)
             .child(
                 self.button("client-guide", "Create a client ID", false, cx, |_, cx| {

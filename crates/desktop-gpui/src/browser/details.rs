@@ -30,7 +30,10 @@ impl Desktop {
         if !data["id"].is_null() {
             reference["id"] = data["id"].clone();
         }
-        let mut actions = row();
+        let stacked = self.stack_inspector();
+        let mut actions = row()
+            .debug_selector(|| "file-actions".into())
+            .when(stacked, |d| d.flex_1());
         if entry.folder {
             let entry = entry.clone();
             actions = actions.child(
@@ -101,61 +104,77 @@ impl Desktop {
             .map(|r| string(&r["type"]))
             .unwrap_or("unknown");
         let pdf = entry.kind == "PDF";
-        let glow = hex(if pdf { t.red_light } else { t.accent });
+        let glow = hex(if pdf { t.red } else { t.accent });
+        let opacity = if pdf { 0.16 } else { 0.14 };
         let center = if pdf { "50%" } else { "100%" };
         let gradient = art(format!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="264" height="178"><defs>
-          <radialGradient id="glow" cy="{center}" r="72%"><stop stop-color="{glow}" stop-opacity=".14"/>
+          <radialGradient id="glow" cy="{center}" r="70.71%"><stop stop-color="{glow}" stop-opacity="{opacity}"/>
           <stop offset="1" stop-color="{glow}" stop-opacity="0"/></radialGradient></defs>
           <rect width="264" height="178" fill="url(#glow)"/></svg>"##
         ));
         let mut pane = self
             .sidebar_details("file-inspector")
             .debug_selector(|| "file-inspector".into())
-            .child(section_heading(
-                if entry.folder {
-                    "FOLDER DETAILS"
-                } else {
-                    "FILE DETAILS"
-                },
-                t.secondary,
-            ))
-            .child(
-                self.card()
-                    .relative()
-                    .overflow_hidden()
-                    .when(pdf, |d| d.bg(t.sunken))
-                    .h(px(178.))
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .child(gradient.absolute().inset_0().size_full())
-                    .child(entry.preview(t, true)),
-            )
+            .when(!stacked, |d| {
+                d.child(section_heading(
+                    if entry.folder {
+                        "FOLDER DETAILS"
+                    } else {
+                        "FILE DETAILS"
+                    },
+                    t.secondary,
+                ))
+                .child(
+                    self.card()
+                        .debug_selector(|| "file-preview".into())
+                        .relative()
+                        .overflow_hidden()
+                        .when(pdf, |d| d.bg(t.sunken))
+                        .h(px(178.))
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            gradient
+                                .absolute()
+                                .inset_0()
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Fill),
+                        )
+                        .child(entry.preview(t, listing::Preview::Inspector)),
+                )
+            })
             .child(
                 col()
-                    .gap_2()
+                    .when(stacked, |d| d.flex_row().items_start())
                     .child(
-                        bold(name)
-                            .text_size(px(19.))
-                            .line_height(px(28.))
-                            .font_weight(FontWeight::BOLD),
+                        col()
+                            .debug_selector(|| "file-identity".into())
+                            .when(stacked, |d| d.flex_1().min_w_0())
+                            .gap_2()
+                            .child(
+                                bold(name)
+                                    .text_size(px(19.))
+                                    .line_height(px(28.))
+                                    .font_weight(FontWeight::BOLD),
+                            )
+                            .child(
+                                row().child(self.logo(kind, 16.)).child(
+                                    self.muted(format!(
+                                        "{}:{}",
+                                        string(&dir["remote"]),
+                                        string(&data["path"])
+                                    ))
+                                    .text_size(px(11.))
+                                    .line_height(px(16.))
+                                    .font_family(MONO)
+                                    .min_w_0(),
+                                ),
+                            ),
                     )
-                    .child(
-                        row().child(self.logo(kind, 16.)).child(
-                            self.muted(format!(
-                                "{}:{}",
-                                string(&dir["remote"]),
-                                string(&data["path"])
-                            ))
-                            .text_size(px(11.))
-                            .line_height(px(16.))
-                            .when(cfg!(windows), |d| d.font_family("Consolas"))
-                            .min_w_0(),
-                        ),
-                    ),
+                    .child(actions),
             )
-            .child(actions)
             .child(
                 bold("Information")
                     .text_size(px(15.))

@@ -142,6 +142,22 @@ fn attached_note_wraps_inside_inspector(cx: &mut gpui::TestAppContext) {
     assert_eq!(inspector.bottom(), px(860.));
     assert!(note.right() < inspector.right(), "{note:?}");
     assert!(note.size.height >= px(36.), "{note:?}");
+    assert!(cx.debug_bounds("file-preview").is_some());
+    assert!(app.read_with(cx, |s, _| s.browser_ready()));
+    cx.update(|w, cx| {
+        w.resize(gpui::size(px(window_state::MIN_WIDTH), px(860.)));
+        w.bounds_changed(cx);
+        w.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("file-preview").is_none());
+    let identity = cx.debug_bounds("file-identity").unwrap();
+    let actions = cx.debug_bounds("file-actions").unwrap();
+    assert_eq!(identity.top(), actions.top());
+    assert!(identity.right() < actions.left());
+    app.update(cx, |s, _| {
+        s.pending.insert("browse");
+        assert!(!s.browser_ready());
+    });
 }
 
 #[gpui::test]
