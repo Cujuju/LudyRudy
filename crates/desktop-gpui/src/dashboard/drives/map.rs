@@ -1,4 +1,5 @@
 use super::*;
+mod glow;
 const HOST_BREAKPOINT: f32 = 900.;
 const BRANCH: f32 = 0.09;
 const LINK: f32 = 0.29;
@@ -48,7 +49,11 @@ fn connector(index: usize, len: usize, t: Theme) -> Div {
         )
 }
 impl Desktop {
-    pub(in crate::dashboard) fn drive_bay(&self, cx: &mut Context<Self>) -> Div {
+    pub(in crate::dashboard) fn drive_bay(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let t = self.theme;
         let host_visible = self.page_width() > HOST_BREAKPOINT;
         let compact = self.page_width() <= COMPACT_WIDTH;
@@ -289,31 +294,36 @@ impl Desktop {
             let d = &self.data["daemon"];
             let name = daemon_host(d);
             let mounted = mounts.iter().filter(|m| m["status"] == "mounted").count();
+            let map = row()
+                .id("drive-map")
+                .debug_selector(|| "drive-map".into())
+                .gap_0()
+                .size_full()
+                .px(px(RING))
+                .overflow_y_scroll()
+                .when(!host_visible || routes.len() > 3, |d| d.items_start())
+                .when(host_visible, |d| {
+                    d.child(
+                        col()
+                            .debug_selector(|| "drive-host".into())
+                            .w(relative(0.18))
+                            .gap_0()
+                            .items_center()
+                            .child(host(t))
+                            .child(bold(name).font_weight(FontWeight::BOLD))
+                            .child(self.muted(format!("{mounted} mounted")).text_size(px(11.))),
+                    )
+                })
+                .child(rows);
             bay = bay.child(
-                row()
-                    .id("drive-map")
-                    .debug_selector(|| "drive-map".into())
-                    .gap_0()
+                div()
+                    .relative()
                     .min_h_0()
                     .flex_1()
                     .my(px(-ROUTE_PADDING))
                     .mx(px(-RING))
-                    .px(px(RING))
-                    .overflow_y_scroll()
-                    .when(!host_visible || routes.len() > 3, |d| d.items_start())
-                    .when(host_visible, |d| {
-                        d.child(
-                            col()
-                                .debug_selector(|| "drive-host".into())
-                                .w(relative(0.18))
-                                .gap_0()
-                                .items_center()
-                                .child(host(t))
-                                .child(bold(name))
-                                .child(self.muted(format!("{mounted} mounted")).text_size(px(11.))),
-                        )
-                    })
-                    .child(rows),
+                    .child(glow::background(t, window, cx))
+                    .child(map),
             );
         }
         row()

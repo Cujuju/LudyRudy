@@ -134,7 +134,7 @@ impl Desktop {
                             bold(text(&item["name"]))
                                 .min_w_0()
                                 .font_weight(FontWeight::BOLD)
-                                .when(cfg!(windows), |d| d.font_family("Consolas")),
+                                .font_family(MONO),
                         ),
                     )
                     .child(self.muted(format!(
@@ -221,7 +221,7 @@ impl Desktop {
                     .child(self.muted(time(&run["startedAt"], true))),
             );
         }
-        page.child(self.drive_bay(cx))
+        page.child(self.drive_bay(window, cx))
             .child(
                 row()
                     .flex_none()

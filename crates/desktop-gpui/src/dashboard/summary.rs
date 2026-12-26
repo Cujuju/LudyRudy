@@ -98,7 +98,7 @@ impl Desktop {
             .px_4()
             .py_1()
             .child(self.logo(kind, 16.))
-            .child(bold(name.clone()))
+            .child(bold(name.clone()).font_weight(FontWeight::BOLD))
             .when(remote["isCrypt"] == true, |d| {
                 d.child(self.chip("Encrypted".into(), true))
             });
@@ -108,10 +108,7 @@ impl Desktop {
         {
             let kind = storage_provider(remote, list(&self.data["remotes"]));
             line = line.child(self.logo(kind, 14.));
-            line = line.child(
-                self.muted(target.to_owned())
-                    .when(cfg!(windows), |d| d.font_family("Consolas")),
-            );
+            line = line.child(self.muted(target.to_owned()).font_family(MONO));
         } else {
             line = line.child(self.muted(provider_name(kind).to_owned()));
         }

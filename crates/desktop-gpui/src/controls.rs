@@ -2,6 +2,13 @@ mod field;
 mod typography;
 use super::*;
 pub(crate) use field::Selection;
+pub(crate) const MONO: &str = if cfg!(windows) {
+    "Consolas"
+} else if cfg!(target_os = "macos") {
+    "SF Mono"
+} else {
+    "Liberation Mono"
+};
 pub(crate) use typography::{
     display_text, section_heading, settings_heading, sidebar_group, title,
 };

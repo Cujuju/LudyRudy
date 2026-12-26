@@ -1,3 +1,4 @@
+mod details;
 mod map;
 mod summary;
 use super::*;
@@ -75,6 +76,8 @@ impl<'a> Route<'a> {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Unavailable")
                 .to_owned()
+        } else if p.is_null() {
+            text(&m["fs"])
         } else {
             format!("{remote}:{path}")
         };
@@ -121,157 +124,6 @@ impl<'a> Route<'a> {
         } else {
             t.accent_light
         }
-    }
-}
-
-impl Desktop {
-    fn drive_details(&self, route: &Route, cx: &mut Context<Self>) -> Stateful<Div> {
-        let t = self.theme;
-        let r = route;
-        let remote = r.remote.clone();
-        let path = r.path.clone();
-        let mount = if r.active() {
-            &r.m["mountPoint"]
-        } else {
-            &r.p["mountPoint"]
-        };
-        let (action, method, id) = if r.active() {
-            ("Unmount", "unmount", &r.m["id"])
-        } else if r.p["configId"].is_null() || r.p["configId"] != self.data["daemon"]["configId"] {
-            ("Bind", "bindProfile", &r.p["id"])
-        } else {
-            ("Mount drive", "mountProfile", &r.p["id"])
-        };
-        let args = if method == "bindProfile" {
-            json!(["mount", id])
-        } else {
-            json!([id])
-        };
-        let encrypted = r.r["isCrypt"] == true;
-        let compact = self.page_width() <= COMPACT_WIDTH;
-        self.card()
-            .id("mount-details")
-            .debug_selector(|| "mount-details".into())
-            .overflow_y_scroll()
-            .flex_none()
-            .bg(t.sunken)
-            .w(relative(0.36))
-            .max_w(px(crate::storage::controls::INSPECTOR_WIDTH))
-            .p_3()
-            .gap_1()
-            .child(
-                section_heading("MOUNT DETAILS", t.secondary)
-                    .debug_selector(|| format!("details-{}", r.key)),
-            )
-            .child(self.mount_summary(r, cx))
-            .child(
-                row()
-                    .when(compact, |d| d.flex_col().items_start().gap_1())
-                    .justify_between()
-                    .border_t_1()
-                    .border_color(t.border)
-                    .p_1()
-                    .child(
-                        col().gap_0().child(self.muted("Mount point")).child(
-                            row()
-                                .child(icon("hard-drive", 14., t.secondary))
-                                .child(bold(text(mount))),
-                        ),
-                    )
-                    .child(
-                        if method == "mountProfile"
-                            && (r.r.is_null()
-                                || !storage::mount_type_available(
-                                    &self.data,
-                                    string(&r.p["mountType"]),
-                                ))
-                        {
-                            self.muted("Mount unavailable").into_any_element()
-                        } else if method == "bindProfile" && !r.p["configId"].is_null() {
-                            self.confirm_action(
-                                "dash-mount",
-                                action,
-                                "Move this mount to the current rclone configuration?",
-                                method,
-                                args,
-                                cx,
-                            )
-                            .into_any_element()
-                        } else {
-                            self.command("dash-mount", action, method, args, cx)
-                                .into_any_element()
-                        },
-                    ),
-            )
-            .child(
-                row()
-                    .when(compact, |d| d.flex_col().items_start().gap_1())
-                    .justify_between()
-                    .child(
-                        col().gap_0().child(self.muted("Access")).child(
-                            row()
-                                .text_color(t.accent_light)
-                                .child(icon(
-                                    if encrypted {
-                                        "lock-keyhole"
-                                    } else {
-                                        "arrow-left-right"
-                                    },
-                                    15.,
-                                    t.accent_light,
-                                ))
-                                .child(if encrypted { "Encrypted" } else { "Direct" }),
-                        ),
-                    )
-                    .p_1()
-                    .rounded_sm()
-                    .bg(t.accent.opacity(0.11))
-                    .when(encrypted, |d| {
-                        d.child(
-                            col()
-                                .gap_0()
-                                .when(!compact, |d| d.items_end())
-                                .text_size(px(10.))
-                                .line_height(px(15.))
-                                .text_color(t.secondary)
-                                .child(format!("{} filenames", string(&r.r["filenameEncryption"])))
-                                .child(if r.r["directoryNameEncryption"] == true {
-                                    "Directory names encrypted"
-                                } else {
-                                    "Directory names visible"
-                                }),
-                        )
-                    }),
-            )
-            .child(
-                row()
-                    .when(compact, |d| d.flex_col().items_start().gap_1())
-                    .justify_between()
-                    .p_1()
-                    .border_t_1()
-                    .border_color(t.border)
-                    .child(
-                        col().gap_0().child(self.muted("Storage target")).child(
-                            row()
-                                .child(self.logo(&r.kind, 16.))
-                                .child(bold(r.target.clone())),
-                        ),
-                    )
-                    .child(self.icon_button(
-                        "dash-browse",
-                        "folder-open",
-                        "Browse",
-                        true,
-                        cx,
-                        move |s, cx| s.browse_to(&remote, &path, "", cx),
-                    )),
-            )
-            .when(self.data["daemon"]["attached"] == true, |d| {
-                d.child(
-                    self.muted(format!("Path on {}", daemon_host(&self.data["daemon"])))
-                        .text_size(px(11.)),
-                )
-            })
     }
 }
 

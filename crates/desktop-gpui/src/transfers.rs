@@ -4,13 +4,6 @@ mod bandwidth;
 mod history;
 mod jobs;
 
-const MONO: &str = if cfg!(windows) {
-    "Consolas"
-} else if cfg!(target_os = "macos") {
-    "SF Mono"
-} else {
-    "Liberation Mono"
-};
 const STACK_AT: f32 = 900.;
 const MIB: i64 = 1024 * 1024;
 const PRESETS: [(&str, i64); 4] = [

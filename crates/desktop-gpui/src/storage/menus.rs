@@ -1,6 +1,16 @@
 use super::*;
 
 impl Desktop {
+    pub(crate) fn open_mount_folder(&self, mount: &Value, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.command(
+            "reveal",
+            "Open folder",
+            "revealMount",
+            json!([mount["id"]]),
+            cx,
+        )
+        .debug_selector(|| "open-mount-folder".into())
+    }
     pub(super) fn other_route(&self, route: &Route, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let profile = route.profile;
@@ -212,13 +222,7 @@ impl Desktop {
             )));
         }
         if !route.active.is_null() && self.data["daemon"]["mode"] == "managed" {
-            menu = menu.child(self.command(
-                "reveal",
-                "Open folder",
-                "revealMount",
-                json!([route.active["id"]]),
-                cx,
-            ));
+            menu = menu.child(self.open_mount_folder(route.active, cx));
         }
         if !route.profile.is_null() {
             if !route.active.is_null() {
