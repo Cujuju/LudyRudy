@@ -6,8 +6,7 @@ pub(super) struct Editor {
     pub view: Entity<Desktop>,
     pub key: String,
     pub bounds: Bounds<Pixels>,
-    pub secret: bool,
-    pub multiline: bool,
+    pub layout: layout::Layout,
 }
 
 fn to_byte(text: &str, offset: usize) -> usize {
@@ -51,7 +50,7 @@ impl Editor {
                 .unwrap_or_else(|| sel.range());
             let insert: String = input
                 .chars()
-                .filter(|c| !c.is_control() || self.multiline && *c == '\n')
+                .filter(|c| !c.is_control() || self.layout.multiline && *c == '\n')
                 .collect();
             let start = target.start;
             value.replace_range(target, &insert);
@@ -103,7 +102,7 @@ impl InputHandler for Editor {
         _: &mut Window,
         cx: &mut App,
     ) -> Option<String> {
-        if self.secret {
+        if self.layout.secret {
             return None;
         }
         let text = self.view.read(cx).value(&self.key);
@@ -156,71 +155,21 @@ impl InputHandler for Editor {
     fn bounds_for_range(
         &mut self,
         range: Range<usize>,
-        w: &mut Window,
+        _: &mut Window,
         cx: &mut App,
     ) -> Option<Bounds<Pixels>> {
         let value = self.view.read(cx).value(&self.key);
-        let r = bytes_for(value, range);
-        let (line, indices) = layout(value, self.secret, w);
-        let x = |i| line.x_for_index(indices(i));
-        let mut b = self.bounds;
-        b.origin.x += x(r.start);
-        b.size.width = (x(r.end) - x(r.start)).max(px(1.));
-        Some(b)
+        self.layout.bounds(value, bytes_for(value, range))
     }
     fn character_index_for_point(
         &mut self,
         p: Point<Pixels>,
-        w: &mut Window,
+        _: &mut Window,
         cx: &mut App,
     ) -> Option<usize> {
         let value = self.view.read(cx).value(&self.key);
-        let offset = offset_at(value, self.secret, p.x - self.bounds.left(), w);
+        let offset = self.layout.offset(value, p);
         Some(value[..offset].encode_utf16().count())
-    }
-}
-
-fn layout<'a>(
-    text: &'a str,
-    secret: bool,
-    w: &Window,
-) -> (gpui::ShapedLine, impl Fn(usize) -> usize + 'a) {
-    let display = if secret {
-        "•".repeat(text.chars().count())
-    } else {
-        text.replace('\n', " ")
-    };
-    let style = w.text_style();
-    let run = gpui::TextRun {
-        len: display.len(),
-        font: style.font(),
-        color: style.color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    (
-        w.text_system()
-            .shape_line(display.into(), px(13.), &[run], None),
-        move |byte| {
-            if secret {
-                text[..byte].chars().count() * '•'.len_utf8()
-            } else {
-                byte
-            }
-        },
-    )
-}
-pub(super) fn offset_at(value: &str, secret: bool, x: Pixels, w: &Window) -> usize {
-    let (line, _) = layout(value, secret, w);
-    let offset = line.closest_index_for_x(x);
-    if secret {
-        value
-            .char_indices()
-            .nth(offset / '•'.len_utf8())
-            .map_or(value.len(), |(i, _)| i)
-    } else {
-        value.floor_char_boundary(offset.min(value.len()))
     }
 }
 
@@ -240,8 +189,7 @@ fn marked_text_is_replaced_and_secret_text_is_private(cx: &mut gpui::TestAppCont
         view: view.clone(),
         key: "filter".into(),
         bounds: Bounds::default(),
-        secret: false,
-        multiline: false,
+        layout: layout::Layout::default(),
     };
     cx.update(|w, cx| {
         editor.replace_text_in_range(None, "a😀", w, cx);
@@ -254,7 +202,7 @@ fn marked_text_is_replaced_and_secret_text_is_private(cx: &mut gpui::TestAppCont
             editor.selected_text_range(false, w, cx).unwrap().range,
             5..5
         );
-        editor.secret = true;
+        editor.layout.secret = true;
         assert!(editor.text_for_range(0..5, &mut None, w, cx).is_none());
     });
 }

@@ -8,18 +8,22 @@ impl Desktop {
             "Rename or move"
         };
         let body = col().child(self.labeled("path", "Path on this remote", "", cx));
-        self.editor(title, body, title, cx, move |s, cx| {
-            let path = s.value("path");
-            if path.is_empty() {
-                s.error = Some("Enter a path on this remote.".into());
-                return;
-            }
-            if method != "mkdir" && s.view["record"]["path"] == path {
-                s.dismiss();
-                return;
-            }
-            s.invoke(method, json!([s.view["record"]["base"], path]), cx);
-        })
+        self.editor(title, body, title, cx, Self::submit_path)
+    }
+    pub(crate) fn submit_path(&mut self, cx: &mut Context<Self>) {
+        let Some(method @ ("mkdir" | "moveFile" | "moveDirectory")) = self.panel else {
+            return;
+        };
+        let path = self.value("path");
+        if path.is_empty() {
+            self.error = Some("Enter a path on this remote.".into());
+            return;
+        }
+        if method != "mkdir" && self.view["record"]["path"] == path {
+            self.dismiss();
+            return;
+        }
+        self.invoke(method, json!([self.view["record"]["base"], path]), cx);
     }
     pub(super) fn upload(&mut self, cx: &mut Context<Self>) {
         if self.data["daemon"]["mode"] != "managed" {

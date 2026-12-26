@@ -1,4 +1,5 @@
 use super::*;
+mod layout;
 mod native;
 #[derive(Default)]
 pub(crate) struct Selection {
@@ -50,16 +51,39 @@ impl Desktop {
         } else {
             text.len()
         };
-        let cursor = text.floor_char_boundary(cursor);
-        let display = |s: &str| {
-            if secret {
-                "•".repeat(s.chars().count())
+        let anchor = if selected { self.input.anchor } else { cursor };
+        let cursor = layout::displayed_index(text, cursor, secret);
+        let anchor = layout::displayed_index(text, anchor, secret);
+        let display = if text.is_empty() {
+            if placeholder.is_empty() {
+                " ".to_owned()
             } else {
-                s.to_owned()
+                placeholder.to_owned()
             }
+        } else if secret {
+            "•".repeat(text.chars().count())
+        } else {
+            text.to_owned()
         };
+        let mut styled = gpui::StyledText::new(display);
+        if cursor != anchor {
+            let selected = gpui::HighlightStyle {
+                background_color: Some(t.accent.opacity(0.38)),
+                ..Default::default()
+            };
+            styled = styled.with_highlights([(anchor.min(cursor)..anchor.max(cursor), selected)]);
+        }
         let id = key.to_owned();
-        let multiline = matches!(key, "excludes" | "extraFlags");
+        let path_editor =
+            key == "path" && matches!(self.panel, Some("mkdir" | "moveFile" | "moveDirectory"));
+        let multiline = matches!(key, "excludes" | "extraFlags") || path_editor;
+        let geometry = layout::Layout {
+            text: styled.layout().clone(),
+            secret,
+            multiline,
+        };
+        let pointer = geometry.clone();
+        let keyboard = geometry.clone();
         let search = matches!(key, "filter" | "log-search");
         let search_icon = 14.;
         let inset = if search { 12. + search_icon + 8. } else { 12. };
@@ -73,20 +97,19 @@ impl Desktop {
         let input_handle = handle.clone();
         let view = cx.entity();
         let input_key = key.clone();
-        let origin = std::rc::Rc::new(std::cell::Cell::new(px(0.)));
-        let start = origin.clone();
         let input = gpui::canvas(
             |_, _, _| (),
             move |bounds, _, w, cx| {
-                start.set(bounds.left());
+                if focused && anchor == cursor {
+                    layout::paint_caret(&geometry, cursor, t.text, w);
+                }
                 w.handle_input(
                     &input_handle,
                     native::Editor {
                         view,
                         key: input_key,
                         bounds,
-                        secret,
-                        multiline,
+                        layout: geometry,
                     },
                     cx,
                 );
@@ -99,11 +122,14 @@ impl Desktop {
         .right_3();
         row()
             .id(format!("field-{key}"))
+            .debug_selector(|| format!("field-{key}"))
             .track_focus(&handle)
             .relative()
             .tab_stop(true)
             .role(if secret {
                 Role::PasswordInput
+            } else if multiline {
+                Role::MultilineTextInput
             } else {
                 Role::TextInput
             })
@@ -125,19 +151,33 @@ impl Desktop {
             .whitespace_nowrap()
             .cursor_text()
             .when(multiline, |d| {
-                d.whitespace_normal().min_h(px(80.)).items_start()
+                d.whitespace_normal().min_h(px(68.)).py_1().items_start()
             })
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .when(text.is_empty(), |d| d.italic())
+                    .child(styled),
+            )
             .child(input)
-            .on_click(cx.listener(move |s, e: &gpui::ClickEvent, w, cx| {
+            .on_click(cx.listener(move |s, e: &gpui::ClickEvent, _, cx| {
                 let len = s.value(&id).len();
-                let offset = if multiline || e.click_count() > 1 {
+                let offset = if e.click_count() > 1 {
                     len
                 } else {
-                    native::offset_at(s.value(&id), secret, e.position().x - origin.get(), w)
+                    pointer.offset(s.value(&id), e.position())
+                };
+                let anchor = if e.click_count() > 1 {
+                    0
+                } else if e.modifiers().shift && s.input.key == id {
+                    s.value(&id).floor_char_boundary(s.input.anchor.min(len))
+                } else {
+                    offset
                 };
                 s.input = Selection {
                     key: id.clone(),
-                    anchor: if e.click_count() > 1 { 0 } else { offset },
+                    anchor,
                     cursor: offset,
                     marked: None,
                 };
@@ -177,6 +217,10 @@ impl Desktop {
                     }
                     "left" => sel.place(left, k.modifiers.shift),
                     "right" => sel.place(right, k.modifiers.shift),
+                    "up" | "down" | "home" | "end" if multiline && !ctrl => {
+                        let index = keyboard.navigate(text, sel.cursor, &k.key);
+                        sel.place(index, k.modifiers.shift);
+                    }
                     "home" => sel.place(0, k.modifiers.shift),
                     "end" => sel.place(text.len(), k.modifiers.shift),
                     "backspace" | "delete" => {
@@ -184,6 +228,14 @@ impl Desktop {
                             sel.anchor = if k.key == "delete" { right } else { left };
                         }
                         replace = Some(String::new());
+                    }
+                    "enter" if path_editor && !k.modifiers.shift => {
+                        cx.stop_propagation();
+                        if !e.is_held && s.editor_session_valid() {
+                            s.submit_path(cx);
+                        }
+                        cx.notify();
+                        return;
                     }
                     "enter" if multiline => replace = Some("\n".into()),
                     "tab" | "escape" | "enter" => return,
@@ -199,35 +251,5 @@ impl Desktop {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .when(text.is_empty(), |b| {
-                b.when(focused, |b| b.child(div().w_px().h(px(16.)).bg(t.text)))
-                    .child(
-                        div()
-                            .text_color(t.text)
-                            .italic()
-                            .child(placeholder.to_owned()),
-                    )
-            })
-            .when(!text.is_empty(), |b| {
-                let anchor = if selected {
-                    text.floor_char_boundary(self.input.anchor.min(text.len()))
-                } else {
-                    cursor
-                };
-                let start = anchor.min(cursor);
-                let end = anchor.max(cursor);
-                b.child(display(&text[..start]))
-                    .when(focused && start == end, |b| {
-                        b.child(div().w_px().h(px(16.)).bg(t.text))
-                    })
-                    .when(start < end, |b| {
-                        b.child(
-                            div()
-                                .bg(t.accent.opacity(0.38))
-                                .child(display(&text[start..end])),
-                        )
-                    })
-                    .child(display(&text[end..]))
-            })
     }
 }

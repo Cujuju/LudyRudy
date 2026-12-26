@@ -130,6 +130,13 @@ impl Desktop {
         self.view["dropdown"] = Value::Null;
         self.view["configStep"] = Value::Null;
     }
+    pub(crate) fn editor_session_valid(&mut self) -> bool {
+        if self.view["scope"] != self.data["daemon"]["sessionId"] {
+            self.error = Some("Daemon changed. Reopen this form before saving.".into());
+            return false;
+        }
+        true
+    }
     pub(crate) fn editor(
         &self,
         title: &str,
@@ -146,11 +153,9 @@ impl Desktop {
                 }
             }))
             .child(self.button("submit", label, true, cx, move |s, cx| {
-                if s.view["scope"] != s.data["daemon"]["sessionId"] {
-                    s.error = Some("Daemon changed. Reopen this form before saving.".into());
-                    return;
+                if s.editor_session_valid() {
+                    save(s, cx)
                 }
-                save(s, cx)
             }));
         self.drawer(
             title,
@@ -221,7 +226,7 @@ impl Desktop {
         col()
             .gap_1()
             .child(label)
-            .child(self.field(key, hint, false, cx))
+            .child(self.field(key, hint, false, cx).aria_label(label))
     }
     pub(crate) fn switch(
         &self,
