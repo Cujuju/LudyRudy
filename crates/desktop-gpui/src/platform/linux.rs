@@ -64,16 +64,16 @@ pub struct Tray {
 }
 impl Tray {
     pub fn new(cx: &App) -> Option<Self> {
-        let rgba = tray_image()?;
+        let mut rgba = tray_image()?;
         let (width, height) = rgba.dimensions();
-        let mut data = rgba.into_raw();
-        for pixel in data.chunks_exact_mut(4) {
-            pixel.rotate_right(1);
+        // StatusNotifierItem stores each pixel in ARGB byte order.
+        for pixel in rgba.pixels_mut() {
+            pixel.0.rotate_right(1);
         }
         let icon = ksni::Icon {
             width: width as i32,
             height: height as i32,
-            data,
+            data: rgba.into_raw(),
         };
         let (updates, mut changes) = watch::channel(Vec::new());
         tokio_bridge::spawn(cx, async move {

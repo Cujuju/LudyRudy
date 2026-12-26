@@ -1,4 +1,4 @@
-use super::{command, write_atomic};
+use super::write_atomic;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -9,7 +9,6 @@ use std::{
 
 const CONFLICT: &str = "Another process is using this rclone config.";
 const MAX_SYMLINKS: usize = 40;
-const IDENTITY_TIMEOUT: Duration = Duration::from_secs(2);
 const IDENTITY_ATTEMPTS: usize = 3;
 const RETRY: Duration = Duration::from_millis(100);
 const HASH_LENGTH: usize = 16;
@@ -63,7 +62,8 @@ fn hash(value: &str) -> String {
 
 #[cfg(not(target_os = "linux"))]
 async fn query(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = tokio::time::timeout(IDENTITY_TIMEOUT, command(cmd).args(args).output())
+    const IDENTITY_TIMEOUT: Duration = Duration::from_secs(2);
+    let out = tokio::time::timeout(IDENTITY_TIMEOUT, super::command(cmd).args(args).output())
         .await
         .ok()?
         .ok()?;
