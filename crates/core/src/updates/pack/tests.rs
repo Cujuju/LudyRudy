@@ -36,6 +36,49 @@ fn test_index() -> Index {
 }
 
 #[tokio::test]
+async fn failed_install_preserves_the_daemon_connection_policy() {
+    use crate::{engine::Engine, updates::install::apply};
+    let mut engine = Engine::new(true).unwrap();
+    engine.start().await.unwrap();
+    let index = test_index();
+    let dir = tempfile::tempdir().unwrap();
+    let before = engine.snapshot().await.unwrap()["logs"].clone();
+    assert!(
+        apply(&mut engine, &index, dir.path(), || panic!(
+            "missing payload"
+        ))
+        .await
+        .is_err()
+    );
+    assert_eq!(engine.snapshot().await.unwrap()["logs"], before);
+
+    let mut pack = tempfile::tempfile().unwrap();
+    pack.write_all(b"reusenext").unwrap();
+    index.rebuild(dir.path(), pack).unwrap();
+    let fail = || Err("Installer launch failed".to_string());
+    assert_eq!(
+        apply(&mut engine, &index, dir.path(), fail)
+            .await
+            .unwrap_err(),
+        "Installer launch failed"
+    );
+    assert!(engine.client().is_some());
+    assert!(
+        engine.snapshot().await.unwrap()["logs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|log| log["message"] == "Disconnected from rclone.")
+    );
+    apply(&mut engine, &index, dir.path(), || Ok(()))
+        .await
+        .unwrap();
+    assert!(engine.client().is_none());
+    assert!(apply(&mut engine, &index, dir.path(), fail).await.is_err());
+    assert!(engine.client().is_none());
+}
+
+#[tokio::test]
 async fn only_download_missing_bytes_and_reject_wrong_offsets() {
     let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/pack", server.local_addr().unwrap());

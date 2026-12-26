@@ -247,17 +247,23 @@ impl Desktop {
         };
         let applying = staged.is_some();
         let stop = tokio_bridge::spawn(cx, async move {
-            engine.lock().await.stop().await;
+            let mut engine = engine.lock().await;
             if let Some(update) = staged {
-                update.install(restart)?;
+                update.install(&mut engine, restart).await?;
+            } else {
+                engine.stop().await;
             }
             Ok::<_, String>(())
         });
         cx.spawn(async move |this, cx| {
             if let Err(error) = stop.await.map_err(|e| e.to_string()).and_then(|r| r) {
                 let _ = this.update(cx, |s, cx| {
-                    s.error = Some(error.to_string());
                     s.quitting = false;
+                    if applying {
+                        s.install_failed(&error, cx);
+                        s.invoke("poll", json!([]), cx);
+                    }
+                    s.error = Some(error);
                     cx.notify();
                 });
                 return;

@@ -77,6 +77,11 @@ fn scheduled(now: DateTime<Local>, minute: u64) -> Option<DateTime<Local>> {
 }
 
 impl Desktop {
+    pub(super) fn install_failed(&mut self, error: &str, cx: &mut Context<Self>) {
+        self.updates.state = State::Failed(error.to_owned());
+        self.update_notice(notice::UpdateNotice::InstallFailed, cx);
+    }
+
     fn can_update(&self) -> Result<(), String> {
         if self.demo {
             return Err("The demo does not check for app updates.".into());
@@ -175,7 +180,12 @@ impl Desktop {
                                 }
                                 _ => "is ready to download in Settings → Updates.".into(),
                             };
-                            s.update_notice(format!("LudyRudy {label} {action}"), cx);
+                            s.update_notice(
+                                notice::UpdateNotice::Available(format!(
+                                    "LudyRudy {label} {action}"
+                                )),
+                                cx,
+                            );
                             s.updates.announced = Some(label);
                         }
                         State::Available(update)
@@ -218,6 +228,24 @@ impl Desktop {
     }
 }
 mod view;
+
+#[gpui::test]
+fn installer_error_details_stay_in_settings(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| notice::register(cx));
+    let (desktop, cx) = cx.add_window_view(Desktop::fixture);
+    desktop.update(cx, |s, cx| {
+        s.data["settings"]["notifications"]["delivery"] = json!("system");
+        let detail = "Cannot read the installer in the private profile";
+        s.install_failed(detail, cx);
+        assert!(matches!(&s.updates.state, State::Failed(message) if message == detail));
+    });
+    let notices = cx.delivered_system_notifications();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].title, "Update failed");
+    assert!(notices[0].body.contains("Settings"));
+    assert!(!notices[0].body.contains("private profile"));
+}
+
 #[test]
 fn scheduled_time_is_in_the_future() {
     let now = Local::now();

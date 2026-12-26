@@ -17,11 +17,24 @@ pub fn register(cx: &App) {
     );
 }
 
+pub(super) enum UpdateNotice {
+    Available(String),
+    InstallFailed,
+}
+
 impl Desktop {
-    pub(crate) fn update_notice(&self, body: String, cx: &mut Context<Self>) {
+    pub(super) fn update_notice(&self, notice: UpdateNotice, cx: &mut Context<Self>) {
+        let (title, body, tone) = match notice {
+            UpdateNotice::Available(body) => ("Update available", body, Tone::Info),
+            UpdateNotice::InstallFailed => (
+                "Update failed",
+                "LudyRudy is still open. See Settings → Updates for details.".into(),
+                Tone::Error,
+            ),
+        };
         self.notices.update(cx, |overlay, cx| {
             overlay.configure(&self.data["settings"]["notifications"], self.theme);
-            overlay.push("UPDATE", "Update available", body, Tone::Info, cx);
+            overlay.push("UPDATE", title, body, tone, cx);
             overlay.refresh(cx);
         });
     }

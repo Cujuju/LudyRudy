@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::Engine;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tempfile::TempDir;
@@ -103,8 +104,17 @@ impl Update {
 }
 
 impl Staged {
-    pub fn install(self, relaunch: bool) -> Result<()> {
-        self.index.verify(self.dir.path())?;
+    pub async fn install(self, engine: &mut Engine, relaunch: bool) -> Result<()> {
+        apply(engine, &self.index, self.dir.path(), || {
+            self.launch(relaunch)
+        })
+        .await?;
+        // The detached installer still needs the verified payload after the application exits.
+        let _ = self.dir.keep();
+        Ok(())
+    }
+
+    fn launch(&self, relaunch: bool) -> Result<()> {
         #[cfg(windows)]
         install_windows(&self.file, relaunch)?;
         #[cfg(unix)]
@@ -115,10 +125,29 @@ impl Staged {
             std::process::id(),
         ))
         .map_err(io_error)?;
-        // The detached installer still needs the verified payload after the application exits.
-        let _ = self.dir.keep();
         Ok(())
     }
+}
+
+pub(super) async fn apply(
+    engine: &mut Engine,
+    index: &pack::Index,
+    dir: &Path,
+    launch: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    // Reject damaged downloads before interrupting mounts. Recheck because shutdown can take time.
+    index.verify(dir)?;
+    let connected = engine.client().is_some();
+    engine.stop().await;
+    if let Err(error) = index.verify(dir).and_then(|_| launch()) {
+        if connected && let Err(reconnect) = engine.start().await {
+            return Err(format!(
+                "{error} Could not reconnect to rclone. {reconnect}"
+            ));
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn launch(command: &mut Command) -> std::io::Result<()> {
