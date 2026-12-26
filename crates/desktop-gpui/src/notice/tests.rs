@@ -193,3 +193,105 @@ fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
         assert!(s.window.is_none() && s.timer.is_none() && s.items.is_empty());
     });
 }
+
+#[test]
+fn tray_card_height_grows_for_long_text_and_newlines() {
+    let short = popup::estimate_tray_card_height("Job completed", "Backup");
+    let multi = popup::estimate_tray_card_height(
+        "Mount failed",
+        "Failed to mount remote archive because the local mount point directory is not empty and contains existing files that could not be merged.",
+    );
+    let newlines = popup::estimate_tray_card_height("Error", "line 1\nline 2\nline 3\nline 4");
+    assert!(multi > short, "expected multi ({multi}) > short ({short})");
+    assert!(
+        newlines > short,
+        "expected newlines ({newlines}) > short ({short})"
+    );
+}
+
+#[test]
+fn placement_respects_work_area_origins_and_clamps_tall_stacks() {
+    use gpui::{Bounds, point, size};
+    // Simulate a secondary/offset monitor with a top taskbar.
+    let screen = Bounds::new(point(px(1920.), px(0.)), size(px(1280.), px(720.)));
+    let area = Bounds::new(point(px(1920.), px(40.)), size(px(1280.), px(680.)));
+    let (top, bounds) = popup::place(screen, area, "auto", 320., 140., popup::EDGE);
+    assert!(top);
+    assert_eq!(bounds.left(), px(1920. + 1280. - 320. - popup::EDGE));
+    assert_eq!(bounds.top(), px(40. + popup::EDGE));
+
+    // A very tall tray stack clamps within the work area while preserving top/bottom insets.
+    let (_, clamped) = popup::place(screen, area, "bottom-right", 320., 2000., popup::EDGE);
+    assert_eq!(clamped.size.height, px(680. - 2. * popup::EDGE));
+    assert_eq!(clamped.top(), px(40. + popup::EDGE));
+    assert_eq!(clamped.bottom(), px(720. - popup::EDGE));
+
+    // Centered top drip sits flush with the work area top edge (inset = 0).
+    let (drip_top, drip) = popup::place(screen, area, "top-center", 340., 52., 0.);
+    assert!(drip_top);
+    assert_eq!(drip.top(), px(40.));
+    assert_eq!(drip.left(), px(1920. + (1280. - 340.) / 2.));
+}
+
+#[gpui::test]
+fn tray_queue_evicts_oldest_and_animates_exit(cx: &mut gpui::TestAppContext) {
+    if !supported() {
+        return;
+    }
+    let (desktop, cx) = cx.add_window_view(Desktop::fixture);
+    let notices = desktop.update(cx, |s, cx| {
+        s.data["settings"]["notifications"]["maxKept"] = json!(2);
+        s.data["settings"]["notifications"]["durationMs"] = json!(1000);
+        s.deliver(
+            vec![
+                Event::JobFailed("sticky-error".into()),
+                Event::JobCompleted("timed-1".into()),
+                Event::JobCompleted("timed-2".into()),
+            ],
+            cx,
+        );
+        s.notices.clone()
+    });
+    cx.run_until_parked();
+    let short_height = notices.update(cx, |s, _| {
+        // createNoticeQueue evicts the oldest notice past maxKept, sticky or not.
+        assert_eq!(s.items.len(), 2);
+        assert_eq!(s.items[0].body, "timed-1");
+        assert_eq!(s.items[1].body, "timed-2");
+        s.window.unwrap().1.size.height
+    });
+
+    // Pushing a long-body notice increases the popup height beyond the short stack.
+    desktop.update(cx, |s, cx| {
+        s.deliver(
+            vec![Event::MountFailed(
+                "Very long remote error description that wraps across several lines inside the 320px notification card to verify dynamic tray sizing and non-clipping layout.".into(),
+            )],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    notices.update(cx, |s, cx| {
+        let tall_height = s.window.unwrap().1.size.height;
+        assert!(
+            tall_height > short_height,
+            "expected tall_height ({tall_height:?}) > short_height ({short_height:?})"
+        );
+        // Dismissing a tray card moves it into exiting for EXIT_FADE (200ms).
+        let id = s.items[0].id;
+        s.dismiss(id, cx);
+        assert_eq!(s.items.len(), 1);
+        assert_eq!(s.exiting.len(), 1);
+        // The leaving card holds its place above the newer one.
+        let (hidden, cards) = s.tray_cards();
+        assert_eq!(hidden, 0);
+        assert_eq!(cards[0].0.id, id);
+        assert!(cards[0].1.is_some() && cards[1].1.is_none());
+    });
+    cx.background_executor
+        .advance_clock(Duration::from_millis(250));
+    cx.run_until_parked();
+    notices.update(cx, |s, _| {
+        assert!(s.exiting.is_empty());
+    });
+}
