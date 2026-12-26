@@ -96,19 +96,11 @@ jobs:
         working-directory: solidjs-toolkit
         run: pnpm -r run build
       - run: pnpm install --frozen-lockfile
-      # Electron downloads its binary on first require. Download once before tests can race the extraction.
-      - name: Download Electron
-        run: node -e "require('electron')"
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - name: Smoke
-        if: matrix.platform == 'darwin'
-        run: pnpm smoke
-      - name: Smoke test on Linux
-        if: matrix.platform == 'linux'
-        run: xvfb-run --auto-servernum pnpm smoke
-      - name: Package
+      - name: Package the GPUI desktop
+        if: hashFiles('desktop/.github/actions/native/action.yml') != ''
+        uses: ./desktop/.github/actions/native
+      - name: Package historical Electron tags
+        if: hashFiles('desktop/.github/actions/native/action.yml') == ''
         run: pnpm package
       - name: Stage update signing key
         if: needs.plan.outputs.mode == 'nightly' && !matrix.published

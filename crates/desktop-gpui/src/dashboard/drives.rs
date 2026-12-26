@@ -1,0 +1,135 @@
+mod details;
+mod map;
+mod summary;
+use super::*;
+fn daemon_host(d: &Value) -> String {
+    if d["mode"] == "managed" {
+        return "this computer".into();
+    }
+    let name = string(&d["endpoint"])
+        .split_once("://")
+        .and_then(|(_, s)| s.split('/').next())
+        .unwrap_or("the rclone host");
+    match string(&d["hostPlatform"]) {
+        "" => name.into(),
+        platform => format!(
+            "{name} · {}",
+            match platform {
+                "win32" => "Windows",
+                "darwin" => "macOS",
+                "linux" => "Linux",
+                other => other,
+            }
+        ),
+    }
+}
+fn matches_mount(spec: &str, remote: &str, path: &str) -> bool {
+    let Some((name, dir)) = spec.split_once(':') else {
+        return false;
+    };
+    let dir = dir.trim_matches('/');
+    let path = path.trim_matches('/');
+    !name.is_empty()
+        && name == remote
+        && (path.is_empty()
+            || dir == path
+            || dir
+                .strip_prefix(path)
+                .is_some_and(|tail| tail.starts_with('/')))
+}
+fn host(t: Theme) -> Img {
+    art(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="88" viewBox="0 0 120 88">
+    <defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="{}"/><stop offset=".5" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient></defs>
+    <rect x="11" y="5" width="98" height="67" rx="6" fill="{}" stroke="{}" stroke-width="2"/>
+    <rect x="15" y="9" width="90" height="58" rx="3" fill="url(#bg)"/>
+    <path d="M15 57Q37 20 60 39T105 32V54Q79 70 56 52T15 65Z" fill="{}" opacity=".32"/>
+    <path d="M15 45Q31 74 60 48T105 38V52Q92 74 65 57T15 62Z" fill="{}" opacity=".38"/>
+    <path d="M2 72H118Q117 79 108 79H12Q3 79 2 72" fill="{}"/></svg>"##,
+        hex(t.accent_light),hex(t.input),hex(t.background),hex(t.background),hex(t.secondary),hex(t.accent_light),hex(t.green),hex(t.secondary)))
+        .w(px(115.)).h(px(84.))
+}
+struct Route<'a> {
+    key: String,
+    p: &'a Value,
+    m: &'a Value,
+    r: &'a Value,
+    name: String,
+    remote: String,
+    path: String,
+    kind: String,
+    target: String,
+}
+impl<'a> Route<'a> {
+    fn new(p: &'a Value, m: &'a Value, remotes: &'a [Value]) -> Self {
+        let (remote, path) = if p.is_null() {
+            string(&m["fs"]).split_once(':').unwrap_or_default()
+        } else {
+            (string(&p["remote"]), string(&p["remotePath"]))
+        };
+        let r = remotes
+            .iter()
+            .find(|r| r["name"] == remote)
+            .unwrap_or(&Value::Null);
+        let target = if r["isCrypt"] == true {
+            r["config"]["remote"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Unavailable")
+                .to_owned()
+        } else if p.is_null() {
+            text(&m["fs"])
+        } else {
+            format!("{remote}:{path}")
+        };
+        Self {
+            key: if p.is_null() {
+                format!("external:{}", string(&m["id"]))
+            } else {
+                format!("profile:{}", string(&p["id"]))
+            },
+            p,
+            m,
+            r,
+            name: p["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| string(&m["mountPoint"]))
+                .into(),
+            remote: remote.into(),
+            path: path.into(),
+            target,
+            kind: storage_provider(r, remotes).to_owned(),
+        }
+    }
+    fn active(&self) -> bool {
+        !self.m.is_null()
+    }
+    fn activity(&self, data: &Value) -> (usize, f64) {
+        list(&data["stats"]["transferring"])
+            .iter()
+            .filter(|tr| {
+                ["srcFs", "dstFs"]
+                    .iter()
+                    .any(|k| matches_mount(string(&tr[k]), &self.remote, &self.path))
+            })
+            .fold((0, 0.), |(n, s), tr| {
+                (n + 1, s + tr["speed"].as_f64().unwrap_or_default())
+            })
+    }
+    fn color(&self, t: Theme) -> Hsla {
+        if !self.active() {
+            t.secondary
+        } else if self.r["isCrypt"] == true {
+            t.green
+        } else {
+            t.accent_light
+        }
+    }
+}
+
+#[test]
+fn mount_paths_observe_segment_boundaries() {
+    assert!(matches_mount("cloud:/Pictures/2026/", "cloud", "Pictures/"));
+    assert!(!matches_mount("cloud:Pictures-old", "cloud", "Pictures"));
+    assert!(!matches_mount("drive:Pictures", "cloud", "Pictures"));
+}

@@ -1,0 +1,41 @@
+name: Native desktop
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  gpui:
+    name: GPUI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-26, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: desktop
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Cujuju/solidjs-toolkit
+          path: solidjs-toolkit
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: desktop/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: desktop/package.json
+          package-manager-cache: false
+      - name: Build the existing publisher for update compatibility tests
+        working-directory: solidjs-toolkit
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @cujuju/electron-updates run build
+      - run: pnpm install --frozen-lockfile
+        working-directory: desktop
+      - uses: ./desktop/.github/actions/native
