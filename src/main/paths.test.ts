@@ -77,6 +77,54 @@ it('authenticates only the pinned GitHub lookup, never the archive or app lookup
   expect(requests.map(req => req.headers.get('authorization'))).toEqual([`Bearer ${githubToken}`, null, null]);
 });
 
+const versioned = 'https://github.com/rclone/rclone/releases/download/v1.76.1/SHA256SUMS';
+const asset = 'https://release-assets.githubusercontent.com/github-production-release-asset/17803236/file';
+const archive = `rclone-v1.76.1-${RCLONE_TARGETS[hostTarget]}.zip`;
+const checksum = 'a'.repeat(64) + '  ' + archive;
+const throttled = () => new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0' } });
+
+it('keeps plain denials and pinned release failures terminal', async () => {
+  request.mockResolvedValueOnce(new Response(null, { status: 403 })).mockResolvedValueOnce(throttled());
+  await expect(rcloneRelease()).rejects.toThrow('HTTP 403');
+  await expect(rcloneRelease({ tag: 'v1.76.1', githubToken: crypto.randomUUID() })).rejects.toThrow('HTTP 403');
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('uses the exact GitHub release checksum on throttling and still rejects corrupt downloads', async () => {
+  vi.stubEnv('GITHUB_TOKEN', crypto.randomUUID());
+  request.mockResolvedValueOnce(throttled())
+    .mockResolvedValueOnce(Response.redirect(versioned))
+    .mockResolvedValueOnce(Response.redirect(asset))
+    .mockResolvedValueOnce(new Response(`Hash: SHA256\r\n\r\n${checksum}\r\n`))
+    .mockResolvedValueOnce(new Response('corrupt'));
+  await expect(installRclone(vi.fn())).rejects.toThrow('SHA-256 verification');
+  const requests = request.mock.calls.map(([url, init]) => new Request(url, init));
+  expect(requests.map(req => req.url)).toEqual([
+    'https://api.github.com/repos/rclone/rclone/releases/latest',
+    'https://github.com/rclone/rclone/releases/latest/download/SHA256SUMS',
+    versioned, asset, 'https://downloads.rclone.org/v1.76.1/' + archive,
+  ]);
+  expect(requests.map(req => req.redirect)).toEqual(['error', 'manual', 'manual', 'error', 'error']);
+  expect(requests.every(req => !req.headers.has('authorization'))).toBe(true);
+  expect(needsRcloneInstall()).toBe(true);
+});
+
+it.each([
+  [versioned.replace('v1.76.1', 'v1.76.1-beta'), asset, checksum, 2],
+  [versioned.replace('rclone/rclone', 'other/project'), asset, checksum, 2],
+  [versioned, asset.replace('.com/', '.com.example.org/'), checksum, 3],
+  [versioned, asset, checksum.replace('v1.76.1', 'v1.76.0'), 4],
+  [versioned, asset, checksum.slice(1), 4],
+  [versioned, asset, checksum + '\n' + checksum, 4],
+] as const)('rejects invalid release redirects and checksums #%#', async (url, location, body, count) => {
+  request.mockResolvedValueOnce(new Response(null, { status: 429 }))
+    .mockResolvedValueOnce(Response.redirect(url))
+    .mockResolvedValueOnce(Response.redirect(location))
+    .mockResolvedValueOnce(new Response(body));
+  await expect(rcloneRelease()).rejects.toThrow('Could not verify');
+  expect(request).toHaveBeenCalledTimes(count);
+});
+
 it('reuses the installation offline at launch and refuses a downgrade on update', async () => {
   await executable(managedBinary('v1.10.0'));
   expect(needsRcloneInstall()).toBe(false);

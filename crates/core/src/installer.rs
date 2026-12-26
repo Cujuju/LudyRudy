@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::{io::AsyncWriteExt, time::timeout};
 
-const RELEASE: &str = "https://api.github.com/repos/rclone/rclone/releases/latest";
+mod release;
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -18,7 +18,6 @@ const EXE: &str = if cfg!(windows) {
 } else {
     "rclone"
 };
-const INVALID_RELEASE: &str = "Could not verify the stable rclone release.";
 const MANAGED_ONLY: &str = "Only the LudyRudy copy of rclone can be updated.";
 static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -126,30 +125,6 @@ pub(crate) async fn ensure(settings: &Value) -> Result<(PathBuf, &'static str), 
     resolve(settings)
 }
 
-fn manifest(data: &Value, target: &str) -> Result<(String, String, String), String> {
-    let tag = data["tag_name"]
-        .as_str()
-        .filter(|s| stable(s).is_some())
-        .ok_or(INVALID_RELEASE)?;
-    if data["prerelease"] != false || data["draft"] != false {
-        return Err(INVALID_RELEASE.into());
-    }
-    let base = format!("rclone-{tag}-{target}");
-    let zip = format!("{base}.zip");
-    let digest = data["assets"]
-        .as_array()
-        .and_then(|a| a.iter().find(|v| v["name"] == zip))
-        .and_then(|v| v["digest"].as_str())
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .filter(|d| {
-            d.len() == 64
-                && d.bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        })
-        .ok_or_else(|| format!("Missing SHA-256 for {zip}."))?;
-    Ok((tag.into(), base, digest.into()))
-}
-
 pub async fn update() -> Result<Value, String> {
     let _guard = INSTALL.lock().await;
     let settings = profile::load()?;
@@ -168,20 +143,7 @@ async fn install(directory: &Path) -> Result<Value, String> {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
-    let release = client
-        .get(RELEASE)
-        .timeout(RELEASE_TIMEOUT)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !release.status().is_success() {
-        return Err(format!(
-            "Could not fetch the rclone release ({}).",
-            release.status()
-        ));
-    }
-    let data = release.json::<Value>().await.map_err(|_| INVALID_RELEASE)?;
-    let (tag, base, digest) = manifest(&data, target()?.1)?;
+    let (tag, base, digest) = release::latest(&client, target()?.1).await?;
     if let Some((local, _)) = installed(directory)?.first()
         && stable(local) >= stable(&tag)
     {
@@ -252,6 +214,7 @@ async fn install(directory: &Path) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::release::manifest;
     use super::*;
     #[tokio::test]
     #[ignore = "downloads and verifies the official stable release in a temporary directory"]
