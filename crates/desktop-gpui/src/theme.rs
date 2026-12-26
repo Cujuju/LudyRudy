@@ -48,10 +48,30 @@ impl Theme {
             .blend(self.accent_light.opacity(0.66).into())
             .into()
     }
+    /// `.button.primary:hover`: accent at 90% over the text color.
+    pub fn accent_hover(self) -> Hsla {
+        self.accent
+            .to_rgb()
+            .blend(self.text.opacity(0.1).into())
+            .into()
+    }
+    /// The 2px `:focus-visible` outline at a 2px offset, for controls on a surface-colored card.
     pub fn focus_ring(self) -> Vec<gpui::BoxShadow> {
+        self.focus_ring_on(self.surface)
+    }
+    /// GPUI fills a drop shadow under the control, so `behind` repaints the gap and any transparent fill.
+    pub fn focus_ring_on(self, behind: Hsla) -> Vec<gpui::BoxShadow> {
+        let layer = |color, spread| {
+            gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), color).spread_radius(gpui::px(spread))
+        };
+        vec![layer(self.accent_light, 4.), layer(behind, 2.)]
+    }
+    /// A ring drawn inside the control, for controls whose parent clips its overflow.
+    pub fn inner_focus_ring(self) -> Vec<gpui::BoxShadow> {
         vec![
             gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), self.accent_light)
-                .spread_radius(gpui::px(2.)),
+                .spread_radius(gpui::px(2.))
+                .inset(),
         ]
     }
     pub fn resolve(choice: &str, light: bool) -> Self {

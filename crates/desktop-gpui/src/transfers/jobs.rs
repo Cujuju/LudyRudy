@@ -6,13 +6,6 @@ fn path_label(path: &str) -> String {
     path.replace('/', "/\u{2060}")
 }
 
-fn sentence(s: &str) -> String {
-    let mut chars = s.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().to_string() + chars.as_str()
-    })
-}
-
 impl Desktop {
     pub(super) fn run_badge(&self, run: &Value) -> Div {
         let state = string(&run["state"]);
@@ -22,7 +15,7 @@ impl Desktop {
             "running" => self.theme.accent_light,
             _ => self.theme.secondary,
         };
-        self.transfer_chip(format!(
+        self.chip(format!(
             "{}{}",
             sentence(state),
             if run["dryRun"] == true {
@@ -45,9 +38,9 @@ impl Desktop {
             .min_w_0()
             .flex_wrap()
             .child(bold(text(&job["name"])).font_weight(FontWeight::BOLD))
-            .child(self.transfer_chip(sentence(string(&job["mode"]))));
+            .child(self.chip(sentence(string(&job["mode"]))));
         if job["enabled"] != true {
-            heading = heading.child(self.transfer_chip("Disabled"));
+            heading = heading.child(self.chip("Disabled"));
         }
         let mut header = row().child(heading);
         if running.is_none() {
@@ -268,49 +261,68 @@ impl Desktop {
         self.fields.insert("excludes".into(), excludes);
     }
     pub(crate) fn job_editor(&self, cx: &mut Context<Self>) -> AnyElement {
-        let attached = self.data["daemon"]["mode"] != "managed";
-        let mut form = col()
-            .child(self.muted("Copy or mirror files between folders and remotes."))
-            .child(self.labeled("name", "Job name", "", cx))
-            .child("Job type")
-            .child(self.choices("mode", &["copy", "sync"], cx))
-            .child(self.muted(if self.value("mode") == "sync" {
-                "Sync can remove files from the destination to match the source."
-            } else {
-                "Copy keeps files that already exist only at the destination."
-            }));
-        if attached {
+        let saved = !self.value("id").is_empty();
+        let mut form = col().child(self.labeled("name", "Job name", "", cx)).child(
+            self.form_field("Job type")
+                .child(self.choices("mode", &["copy", "sync"], cx).self_start())
+                .child(self.secondary(if self.value("mode") == "sync" {
+                    "Sync can remove files from the destination to match the source."
+                } else {
+                    "Copy keeps files that already exist only at the destination."
+                })),
+        );
+        if self.data["daemon"]["mode"] != "managed" {
             form = form.child(
-                self.muted("Absolute paths refer to the computer running the attached daemon."),
+                self.secondary("Absolute paths refer to the computer running the attached daemon."),
             );
         }
-        for key in ["source", "destination"] {
-            let mut path = row().child(div().flex_1().child(self.field(key, "", false, cx)));
-            if !attached {
-                path = path.child(self.browse_local(key, cx));
-            }
+        for (key, label, choose) in [
+            ("source", "Source", "Choose source folder"),
+            ("destination", "Destination", "Choose destination folder"),
+        ] {
+            let input = self
+                .field(key, "", false, cx)
+                .aria_label(label)
+                .font_family(MONO);
             form = form.child(
-                col()
-                    .gap_1()
-                    .child(sentence(key))
-                    .child(path)
-                    .child(self.muted("Use remote:folder or an absolute path.")),
+                self.form_field(label)
+                    .child(
+                        self.input_group(key, input)
+                            .child(self.browse_local(key, choose, cx)),
+                    )
+                    .child(self.hint("Use remote:folder or an absolute path.")),
             );
         }
-        form = form
-            .child(self.labeled(
-                "excludes",
-                "Exclude patterns",
-                "One rclone pattern per line.",
-                cx,
-            ))
+        let form = form
+            .child(
+                self.labeled("excludes", "Exclude patterns", "", cx)
+                    .child(self.hint("One rclone pattern per line.")),
+            )
             .child(self.switch("enabled", "Enabled", cx))
             .child(self.switch("dryRunDefault", "Dry run by default", cx));
-        self.editor(if self.value("id").is_empty(){"New job"}else{"Edit job"},form,"Save job",cx,|s,cx|{
-            let mut draft=json!({"name":s.value("name").trim(),"mode":s.value("mode"),"source":s.value("source"),"destination":s.value("destination"),
-                "excludes":lines(s.value("excludes")),"enabled":s.value("enabled")=="true","dryRunDefault":s.value("dryRunDefault")=="true"});
-            if !s.value("id").is_empty(){draft["id"]=json!(s.value("id"));}
-            s.invoke("saveJob",json!([draft]),cx)
-        })
+        self.editor(
+            if saved { "Edit job" } else { "New job" },
+            "Copy or mirror files between folders and remotes.",
+            form,
+            "Save job",
+            saved || !self.view["scope"].is_null(),
+            cx,
+            |s, cx| {
+                let mut draft = json!({
+                    "name": s.value("name").trim(),
+                    "excludes": lines(s.value("excludes")),
+                });
+                for key in ["mode", "source", "destination"] {
+                    draft[key] = json!(s.value(key));
+                }
+                for key in ["enabled", "dryRunDefault"] {
+                    draft[key] = json!(s.value(key) == "true");
+                }
+                if !s.value("id").is_empty() {
+                    draft["id"] = json!(s.value("id"));
+                }
+                s.invoke("saveJob", json!([draft]), cx)
+            },
+        )
     }
 }

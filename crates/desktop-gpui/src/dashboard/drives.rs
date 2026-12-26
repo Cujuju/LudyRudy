@@ -2,7 +2,7 @@ mod details;
 mod map;
 mod summary;
 use super::*;
-fn daemon_host(d: &Value) -> String {
+pub(crate) fn daemon_host(d: &Value) -> String {
     if d["mode"] == "managed" {
         return "this computer".into();
     }

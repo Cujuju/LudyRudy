@@ -100,7 +100,7 @@ impl Desktop {
             .child(self.logo(kind, 16.))
             .child(bold(name.clone()).font_weight(FontWeight::BOLD))
             .when(remote["isCrypt"] == true, |d| {
-                d.child(self.chip("Encrypted".into(), true))
+                d.child(self.accent_chip("Encrypted", true))
             });
         if let Some(target) = remote["config"]["remote"]
             .as_str()
@@ -151,25 +151,5 @@ impl Desktop {
                     .child(e),
             )
         })
-    }
-
-    pub(super) fn chip(&self, label: String, encrypted: bool) -> Div {
-        let t = self.theme;
-        div()
-            .rounded_sm()
-            .border_1()
-            .border_color(t.border)
-            .text_color(t.secondary)
-            .bg(t.raised)
-            .px_2()
-            .py(px(2.))
-            .text_size(px(11.))
-            .line_height(px(16.5))
-            .when(encrypted, |d| {
-                d.bg(t.accent.opacity(0.14))
-                    .border_color(t.accent.opacity(0.52))
-                    .text_color(t.accent_light)
-            })
-            .child(label)
     }
 }

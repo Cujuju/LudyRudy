@@ -46,6 +46,7 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.width = window.viewport_size().width.into();
+        self.height = window.viewport_size().height.into();
         self.scale = window.scale_factor();
         let active = self
             .field_handles
@@ -111,8 +112,10 @@ impl Render for Desktop {
                     Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
                 window.focus(&self.drawer_focus, cx);
             }
+            self.sync_modal_focus(window, cx);
             body = body.child(overlay);
         } else if let Some(previous) = self.previous_focus.take() {
+            self.modal_return = None;
             window.focus(&previous, cx);
         }
         col()

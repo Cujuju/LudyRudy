@@ -131,6 +131,43 @@ fn drawer_confines_focus_and_escape_restores_it(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn provider_catalog_focuses_search_and_restores_its_opener(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        // The first draw moves focus. The second marks the focused field as active.
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            w.draw(cx).clear(cx);
+        })
+    };
+    view.update(cx, |s, cx| {
+        s.edit_panel("createRemote", json!({}));
+        s.results.insert(
+            "remoteEditor",
+            json!({"providers":[{"name":"drive","description":""},{"name":"s3","description":""}]}),
+        );
+        cx.notify();
+    });
+    draw(cx);
+    let opener = cx.update(|w, cx| w.focused(cx)).unwrap();
+    view.update(cx, |s, cx| {
+        s.view["catalog"] = json!(true);
+        cx.notify();
+    });
+    draw(cx);
+    cx.simulate_input("s3");
+    view.update(cx, |s, _| {
+        assert_eq!(s.value(crate::storage::CATALOG_FILTER), "s3");
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.update(|w, cx| {
+        assert_eq!(view.read(cx).panel, Some("createRemote"));
+        assert!(opener.is_focused(w));
+    });
+}
+
+#[gpui::test]
 fn native_text_in_folder_editor(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(Desktop::fixture);
     view.update(cx, |s, cx| {

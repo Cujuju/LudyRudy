@@ -1,7 +1,15 @@
+mod dialog;
 mod field;
+mod form;
+mod select;
 mod typography;
 use super::*;
 pub(crate) use field::Selection;
+pub(crate) use form::{
+    ACCENT_BORDER, ACCENT_SUBTLE, AMBER_BORDER, AMBER_SUBTLE, Addon, GREEN_BORDER, GREEN_SUBTLE,
+    LINE, sentence,
+};
+pub(crate) use select::{Choice, SelectState};
 pub(crate) const MONO: &str = if cfg!(windows) {
     "Consolas"
 } else if cfg!(target_os = "macos") {
@@ -10,11 +18,11 @@ pub(crate) const MONO: &str = if cfg!(windows) {
     "Liberation Mono"
 };
 pub(crate) use typography::{
-    display_text, section_heading, settings_heading, sidebar_group, title,
+    display_text, panel_heading, section_heading, settings_heading, sidebar_group, title,
 };
 // tokens.css values shared by controls.
-const DRAWER_WIDTH: f32 = 530.;
 const ICON_BUTTON_SIZE: f32 = 36.;
+pub(crate) const TOGGLE_HEIGHT: f32 = 20.;
 // --color-nav-hover: surface-input at 45%.
 pub(crate) const NAV_HOVER_SHARE: f32 = 0.45;
 // --opacity-disabled.
@@ -101,6 +109,8 @@ impl Desktop {
     pub(crate) fn dismiss_top(&mut self) {
         if self.view["record"]["picker"].is_object() {
             self.close_picker()
+        } else if self.view["catalog"] == true {
+            self.view["catalog"] = json!(false)
         } else {
             self.dismiss()
         }
@@ -116,14 +126,14 @@ impl Desktop {
             .bg(self.theme.surface)
     }
     // Shared focus, keyboard and accessibility behaviour. Callers add one hover style.
-    fn pressable(
+    pub(crate) fn pressable(
         &self,
         id: impl Into<SharedString>,
         label: SharedString,
+        ring: Vec<gpui::BoxShadow>,
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        let t = self.theme;
         row()
             .id(id.into())
             .focusable()
@@ -135,7 +145,7 @@ impl Desktop {
             .rounded(px(6.))
             .cursor_pointer()
             .border_1()
-            .focus_visible(move |s| s.shadow(t.focus_ring()))
+            .focus_visible(move |s| s.shadow(ring))
             .on_click(cx.listener(move |s, _, _, cx| {
                 action(s, cx);
                 cx.notify()
@@ -151,21 +161,71 @@ impl Desktop {
     ) -> Stateful<Div> {
         let t = self.theme;
         let label = label.into();
-        self.pressable(id, label.clone(), cx, action)
+        let control = self.pressable(id, label.clone(), t.focus_ring(), cx, action);
+        self.button_face(control, label, primary)
+            .hover(move |s| s.bg(if primary { t.accent_hover() } else { t.hover }))
+    }
+    fn button_face<E: Styled + ParentElement + gpui::prelude::FluentBuilder>(
+        &self,
+        control: E,
+        label: SharedString,
+        primary: bool,
+    ) -> E {
+        let t = self.theme;
+        control
             .h(px(32.))
             .px_3()
             .border_color(if primary { t.accent } else { t.border_strong })
             .bg(if primary { t.accent } else { t.input })
             .text_color(if primary { t.on_accent } else { t.text })
-            .when(primary, |s| s.font_weight(FontWeight::SEMIBOLD))
-            .hover(move |s| {
-                s.bg(if primary {
-                    Hsla::from(t.accent.to_rgb().blend(t.text.opacity(0.1).into()))
-                } else {
-                    t.hover
-                })
-            })
+            .when(primary, |b| b.font_weight(FontWeight::SEMIBOLD))
             .when(!label.is_empty(), |b| b.child(label))
+    }
+    /// A button that dims, ignores clicks and leaves the tab order while `enabled` is false.
+    pub(crate) fn button_when(
+        &self,
+        enabled: bool,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        primary: bool,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        if enabled {
+            return self.button(id, label, primary, cx, action);
+        }
+        let label = label.into();
+        let control = row()
+            .id(id.into())
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .justify_center()
+            .flex_none()
+            .rounded(px(6.))
+            .border_1()
+            .opacity(DISABLED_OPACITY)
+            .cursor_default();
+        self.button_face(control, label, primary)
+    }
+
+    /// `.button.quiet`: no border or fill until hovered.
+    pub(crate) fn quiet_button(
+        &self,
+        id: impl Into<SharedString>,
+        icon_name: Option<&str>,
+        label: &'static str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let t = self.theme;
+        self.button_when(enabled, id, "", false, cx, action)
+            .aria_label(label)
+            .border_color(gpui::transparent_black())
+            .bg(gpui::transparent_black())
+            .text_color(t.secondary)
+            .when_some(icon_name, |b, name| b.child(icon(name, 14., t.secondary)))
+            .child(label)
     }
 
     pub(crate) fn icon_button(
@@ -197,7 +257,7 @@ impl Desktop {
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let t = self.theme;
-        self.pressable(id, label.into(), cx, action)
+        self.pressable(id, label.into(), t.focus_ring(), cx, action)
             .size(px(ICON_BUTTON_SIZE))
             .border_color(gpui::transparent_black())
             .bg(gpui::transparent_black())
@@ -211,7 +271,7 @@ impl Desktop {
         let (tone, border, fill) = if error {
             (t.red, 0.45, 0.16)
         } else {
-            (t.amber, 0.38, 0.13)
+            (t.amber, AMBER_BORDER, AMBER_SUBTLE)
         };
         div()
             .rounded(px(4.))
@@ -222,103 +282,5 @@ impl Desktop {
             .bg(tone.opacity(fill))
             .when(error, |d| d.text_color(t.red_light))
             .child(message.into())
-    }
-
-    pub(crate) fn drawer(
-        &self,
-        title: &str,
-        body: AnyElement,
-        footer: AnyElement,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = self.theme;
-        let busy = self.panel.is_some_and(|p| self.pending.contains(p));
-        div()
-            .id("scrim")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .justify_end()
-            .p_3()
-            .bg(t.sunken.opacity(0.78))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if !busy {
-                    s.dismiss_top();
-                    cx.notify()
-                }
-            }))
-            .child(
-                self.card()
-                    .id("drawer")
-                    .track_focus(&self.drawer_focus)
-                    .tab_group()
-                    .tab_stop(false)
-                    .role(Role::Dialog)
-                    .aria_label(title.to_owned())
-                    .w(px(DRAWER_WIDTH))
-                    .max_w(relative(1.))
-                    .bg(t.raised)
-                    .border_color(t.border_strong)
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        row()
-                            .px_5()
-                            .py_4()
-                            .items_start()
-                            .justify_between()
-                            .border_b_1()
-                            .border_color(t.border)
-                            .child(
-                                div()
-                                    .text_size(px(19.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(title.to_owned()),
-                            )
-                            .child(
-                                self.icon_only(
-                                    "close-drawer",
-                                    "x",
-                                    "Close drawer",
-                                    cx,
-                                    move |s, _| {
-                                        if !busy {
-                                            s.dismiss_top()
-                                        }
-                                    },
-                                )
-                                .when(busy, |b| b.opacity(DISABLED_OPACITY)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("drawer-body")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px_5()
-                            .py_4()
-                            .child(body),
-                    )
-                    .when_some(self.error.clone(), |d, e| {
-                        d.child(div().px_5().pb_3().child(self.banner(e, true)))
-                    })
-                    .child(
-                        div()
-                            .mx_5()
-                            .pt_3()
-                            .pb_4()
-                            .border_t_1()
-                            .border_color(t.border)
-                            .child(footer),
-                    )
-                    .child(
-                        div()
-                            .id("drawer-end")
-                            .track_focus(&self.drawer_end)
-                            .tab_stop(false),
-                    ),
-            )
-            .into_any_element()
     }
 }

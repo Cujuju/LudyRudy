@@ -23,76 +23,117 @@ impl Desktop {
         } else {
             "Leave blank to reuse the saved value"
         };
-        col().gap_1().child(label).child(
-            row()
-                .child(self.field(key, hint, true, cx))
-                .child(self.button(
-                    format!("generate-{key}"),
-                    "Generate",
-                    false,
-                    cx,
-                    move |s, cx| {
-                        if !s.pending.contains("generateSecret") {
-                            s.view["generatedField"] = json!(key);
-                            s.invoke("generateSecret", json!([SECRET_BITS]), cx);
-                        }
-                    },
-                ))
-                .child(
-                    self.button(format!("copy-{key}"), "Copy", false, cx, move |s, cx| {
-                        if !s.value(key).is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                s.value(key).to_owned(),
-                            ));
-                        }
-                    }),
-                ),
+        let generate = Addon::new(format!("generate-{key}"), format!("Generate {key}"))
+            .text("Generate")
+            .enabled(!self.pending.contains("generateSecret"));
+        let copy = Addon::new(format!("copy-{key}"), format!("Copy {key}"))
+            .icon("copy")
+            .enabled(!self.value(key).is_empty());
+        self.form_field(label).child(
+            self.secret_group(key, label, hint, cx)
+                .child(self.addon(generate, cx, move |s, cx| {
+                    s.view["generatedField"] = json!(key);
+                    s.invoke("generateSecret", json!([SECRET_BITS]), cx);
+                }))
+                .child(self.addon(copy, cx, move |s, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(s.value(key).to_owned()));
+                })),
         )
     }
     pub(crate) fn crypt_editor(&self, cx: &mut Context<Self>) -> AnyElement {
-        let title = "Wrap with encryption";
+        const TITLE: &str = "Wrap with encryption";
+        const DESCRIPTION: &str = "Create a vault backed by an existing remote.";
         if !self.view["configStep"].is_null() {
-            return self.remote_step(title, cx);
+            return self.remote_step(TITLE, DESCRIPTION, cx);
         }
-        let mut form = col().child(self.muted("Create a vault backed by an existing remote."));
-        let templates: Vec<_> = list(&self.data["remotes"])
+        let remotes = list(&self.data["remotes"]);
+        let from_template = !self.value("template").is_empty();
+        let mut templates: Vec<_> = remotes
             .iter()
             .filter(|r| r["isCrypt"] == true && r["source"] == "file")
+            .map(|r| {
+                let name = string(&r["name"]);
+                Choice::new(name, format!("{name} (encrypted)"))
+            })
             .collect();
+        let mut form = col();
         if !templates.is_empty() {
-            let mut choices = row().flex_wrap().child(self.button(
-                "scratch",
-                "Start from scratch",
-                self.value("template").is_empty(),
+            templates.insert(0, Choice::new("", "Start from scratch"));
+            form = form.child(self.form_field("Template vault").child(self.select(
+                "template",
+                "Template vault",
+                self.value("template"),
+                "",
+                templates,
                 cx,
-                |s, _| s.open_vault("", &Value::Null),
-            ));
-            for template in templates {
-                let name = text(&template["name"]);
-                let remote = template.clone();
-                choices = choices.child(self.button(
-                    format!("template-{name}"),
-                    name.clone(),
-                    self.value("template") == name,
-                    cx,
-                    move |s, _| s.open_vault("", &remote),
-                ));
-            }
-            form = form.child("Template vault").child(choices);
+                |s, name, _| {
+                    let template = list(&s.data["remotes"])
+                        .iter()
+                        .find(|r| r["name"] == name)
+                        .cloned()
+                        .unwrap_or_default();
+                    s.open_vault("", &template)
+                },
+            )));
         }
-        form=form.child(self.remote_select("targetRemote","Storage remote",cx))
-            .child(self.remote_path("targetRemote","targetPath","Storage subfolder",cx)).child(self.labeled("name","Vault name","",cx))
-            .child(self.vault_secret("password","Vault password",cx)).child(self.vault_secret("salt","Salt (optional)",cx))
-            .child(self.muted(if self.value("template").is_empty(){"Save the password and any salt somewhere safe. You’ll need them to recover the vault."}
-                else{"Leave password and salt blank to reuse the template credentials. Files encrypted with the original credentials need those same credentials to open."}))
-            .child(row().justify_between().child("Filename encryption").child(self.choices("filenameEncryption",&["standard","obfuscate","off"],cx)))
-            .child(self.switch("directoryNameEncryption","Encrypt directory names",cx)).child(self.switch("mount","Also create mount profile",cx));
-        self.editor(title,form,"Create vault",cx,|s,cx|{
-            let mut draft=json!({"name":s.value("name"),"targetRemote":s.value("targetRemote"),"targetPath":s.value("targetPath"),
-            "password":s.value("password"),"salt":s.value("salt"),"filenameEncryption":s.value("filenameEncryption"),
-            "directoryNameEncryption":s.value("directoryNameEncryption")=="true"});
-            if !s.value("template").is_empty(){draft["template"]=json!(s.value("template"));}
-            s.invoke("createCryptRemote",json!([draft]),cx);
-        })
+        let form = form
+            .child(self.remote_select("targetRemote", "Storage remote", "Choose a remote", cx))
+            .child(self.remote_path("targetRemote", "targetPath", "Storage subfolder", cx))
+            .child(self.remote_name("Vault name", cx))
+            .child(self.vault_secret("password", "Vault password", cx))
+            .child(self.vault_secret("salt", "Salt (optional)", cx))
+            .child(self.banner(
+                if from_template {
+                    "Leave password and salt blank to reuse the template credentials. Files encrypted with the original credentials need those same credentials to open."
+                } else {
+                    "Save the password and any salt somewhere safe. You’ll need them to recover the vault."
+                },
+                false,
+            ))
+            .child(
+                row()
+                    .justify_between()
+                    .child("Filename encryption")
+                    .child(self.choices(
+                        "filenameEncryption",
+                        &["standard", "obfuscate", "off"],
+                        cx,
+                    )),
+            )
+            .child(self.switch("directoryNameEncryption", "Encrypt directory names", cx))
+            .child(self.switch("mount", "Also create mount profile", cx))
+            .when(self.value("mount") == "true", |d| {
+                d.child(self.secondary("Choose the local mount point after creating the vault."))
+            });
+        let target = self.value("targetRemote");
+        let ready = remotes.iter().any(|r| r["name"] == target)
+            && self.remote_name_problem().is_none()
+            && !self.pending.contains("generateSecret");
+        self.editor(
+            TITLE,
+            DESCRIPTION,
+            form,
+            "Create vault",
+            ready,
+            cx,
+            |s, cx| {
+                let mut draft =
+                    json!({"directoryNameEncryption":s.value("directoryNameEncryption") == "true"});
+                for key in [
+                    "name",
+                    "targetRemote",
+                    "targetPath",
+                    "password",
+                    "salt",
+                    "filenameEncryption",
+                ] {
+                    draft[key] = json!(s.value(key));
+                }
+                if !s.value("template").is_empty() {
+                    draft["template"] = json!(s.value("template"));
+                }
+                s.invoke("createCryptRemote", json!([draft]), cx);
+            },
+        )
     }
 }

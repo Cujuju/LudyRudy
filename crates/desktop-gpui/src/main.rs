@@ -70,7 +70,9 @@ struct Desktop {
     drawer_focus: FocusHandle,
     drawer_end: FocusHandle,
     previous_focus: Option<FocusHandle>,
+    modal_return: Option<FocusHandle>,
     input: controls::Selection,
+    select: controls::SelectState,
     field_handles: std::cell::RefCell<HashMap<String, FocusHandle>>,
     active_field: Option<String>,
     speeds: VecDeque<(i64, f64)>,
@@ -81,6 +83,7 @@ struct Desktop {
     cleared: Option<String>,
     system_light: bool,
     width: f32,
+    height: f32,
     scale: f32,
 }
 
@@ -119,7 +122,9 @@ impl Desktop {
             drawer_focus: cx.focus_handle().tab_stop(false),
             drawer_end: cx.focus_handle().tab_stop(false),
             previous_focus: None,
+            modal_return: None,
             input: Default::default(),
+            select: Default::default(),
             field_handles: Default::default(),
             active_field: None,
             speeds: VecDeque::new(),
@@ -129,6 +134,7 @@ impl Desktop {
             cleared: None,
             system_light: false,
             width: 0.,
+            height: 0.,
             scale: window.scale_factor(),
         }
     }

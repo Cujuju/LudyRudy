@@ -1,4 +1,5 @@
 mod drives;
+pub(crate) use drives::daemon_host;
 mod graph;
 mod summary;
 use super::*;
@@ -58,7 +59,6 @@ impl Desktop {
         page: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let t = self.theme;
         self.card()
             .id(label)
             .debug_selector(|| label.into())
@@ -66,40 +66,19 @@ impl Desktop {
             .min_h_0()
             .overflow_y_scroll()
             .child(
-                row()
-                    .justify_between()
-                    .min_h(px(36.))
-                    .py_1()
-                    .gap_3()
+                self.section_header(label)
                     .when(self.page_width() <= COMPACT_WIDTH, |d| {
                         d.flex_wrap().gap_1()
                     })
-                    .flex_none()
-                    .px_4()
-                    .border_b_1()
-                    .border_color(t.border)
-                    .child(
-                        bold(label)
-                            .flex_none()
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(15.)),
-                    )
                     .when_some(page, |h, p| {
                         h.child(
-                            div()
-                                .id(format!("go-{p}"))
-                                .debug_selector(|| format!("go-{p}"))
-                                .flex_none()
-                                .hover(|d| d.underline())
-                                .role(Role::Button)
-                                .aria_label(format!("View {}", p.to_lowercase()))
-                                .focusable()
-                                .tab_stop(true)
-                                .focus_visible(move |d| d.shadow(t.focus_ring()))
-                                .cursor_pointer()
-                                .text_color(t.accent_light)
-                                .on_click(cx.listener(move |s, _, _, cx| s.navigate(p, cx)))
-                                .child(format!("View {}", p.to_lowercase())),
+                            self.text_button(
+                                format!("go-{p}"),
+                                format!("View {}", p.to_lowercase()),
+                                cx,
+                                move |s, cx| s.navigate(p, cx),
+                            )
+                            .debug_selector(|| format!("go-{p}")),
                         )
                     }),
             )
@@ -160,16 +139,20 @@ impl Desktop {
                     .px_4()
                     .py_3()
                     .flex_wrap()
+                    .justify_between()
                     .child(self.muted(if self.data["stale"]["remotes"].is_null() {
                         "No remotes connected yet."
                     } else {
                         "Remote status is temporarily unavailable."
                     }))
-                    .child(
-                        self.button("dashboard-add-remote", "Add remote", false, cx, |s, cx| {
-                            s.open_remote(Value::Null, cx)
-                        }),
-                    )
+                    .child(self.icon_button(
+                        "dashboard-add-remote",
+                        "plus",
+                        "Add remote",
+                        false,
+                        cx,
+                        |s, cx| s.open_remote(Value::Null, cx),
+                    ))
             } else {
                 self.muted("Connect to rclone to see configured remotes.")
                     .p_4()
@@ -208,16 +191,7 @@ impl Desktop {
                         job.map(|j| text(&j["name"]))
                             .unwrap_or_else(|| "Deleted job".into()),
                     ))
-                    .child(self.chip(
-                        {
-                            let mut label = text(&run["state"]);
-                            if let Some(first) = label.get_mut(..1) {
-                                first.make_ascii_uppercase();
-                            }
-                            label
-                        },
-                        false,
-                    ))
+                    .child(self.chip(sentence(string(&run["state"]))))
                     .child(self.muted(time(&run["startedAt"], true))),
             );
         }

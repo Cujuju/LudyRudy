@@ -40,80 +40,63 @@ impl Desktop {
     }
     pub(crate) fn notification_settings(&self, cx: &mut Context<Self>) -> Div {
         let cfg = &self.data["settings"]["notifications"];
-        let available = supported();
-        let mut section = self.preferences("Notifications");
-        if available {
-            section = section.child(self.options_row(
+        let mut rows = Vec::new();
+        if supported() {
+            let options = [
+                ("overlay", "In-app overlay"),
+                ("system", "System notification"),
+                ("both", "Both"),
+            ];
+            rows.push(self.setting_select("notifications", "delivery", "Delivery", &options, cx));
+        } else {
+            rows.push(
+                self.setting_row("Delivery", "System notification")
+                    .into_any_element(),
+            );
+            rows.push(
+                self.secondary("This desktop session supports system notifications.")
+                    .into_any_element(),
+            );
+        }
+        if supported() && cfg["delivery"] != "system" {
+            let styles = [("tray", "Tray"), ("console", "Console"), ("drip", "Drip")];
+            let positions = [
+                ("auto", "Auto"),
+                ("top-left", "Top left"),
+                ("top-center", "Top center"),
+                ("top-right", "Top right"),
+                ("bottom-left", "Bottom left"),
+                ("bottom-center", "Bottom center"),
+                ("bottom-right", "Bottom right"),
+            ];
+            rows.push(self.setting_select("notifications", "style", "Overlay style", &styles, cx));
+            rows.push(self.setting_select(
                 "notifications",
-                "delivery",
-                "Delivery",
-                &[
-                    ("overlay", "In-app overlay"),
-                    ("system", "System notification"),
-                    ("both", "Both"),
-                ],
+                "position",
+                "Overlay position",
+                &positions,
                 cx,
             ));
-        } else {
-            section = section
-                .child(
-                    row()
-                        .justify_between()
-                        .child("Delivery")
-                        .child("System notification"),
-                )
-                .child(
-                    div()
-                        .text_color(self.theme.secondary)
-                        .child("This desktop session supports system notifications."),
-                );
-        }
-        if available && cfg["delivery"] != "system" {
-            section = section
-                .child(self.options_row(
-                    "notifications",
-                    "style",
-                    "Overlay style",
-                    &[("tray", "Tray"), ("console", "Console"), ("drip", "Drip")],
-                    cx,
-                ))
-                .child(self.options_row(
-                    "notifications",
-                    "position",
-                    "Overlay position",
-                    &[
-                        ("auto", "Auto"),
-                        ("top-left", "Top left"),
-                        ("top-center", "Top center"),
-                        ("top-right", "Top right"),
-                        ("bottom-left", "Bottom left"),
-                        ("bottom-center", "Bottom center"),
-                        ("bottom-right", "Bottom right"),
-                    ],
-                    cx,
-                ));
             if cfg["style"] == "drip" {
-                section =
-                    section.child(self.setting("notifications", "dripLip", "Show drip handle", cx));
+                rows.push(self.setting("notifications", "dripLip", "Show drip handle", cx));
             }
         }
-        section
-            .child(self.setting("notifications", "daemonErrors", "Daemon error alerts", cx))
-            .child(
-                self.button("notify", "Send test notice", false, cx, |s, cx| {
-                    s.notices.update(cx, |overlay, cx| {
-                        overlay.configure(&s.data["settings"]["notifications"], s.theme);
-                        overlay.push(
-                            "Preview",
-                            "Test notification",
-                            "Notifications are ready for drive and transfer updates.".into(),
-                            Tone::Info,
-                            cx,
-                        );
-                        overlay.refresh(cx);
-                    });
-                }),
-            )
+        rows.push(self.setting("notifications", "daemonErrors", "Daemon error alerts", cx));
+        let test = self.button("notify", "Send test notice", false, cx, |s, cx| {
+            s.notices.update(cx, |overlay, cx| {
+                overlay.configure(&s.data["settings"]["notifications"], s.theme);
+                overlay.push(
+                    "Preview",
+                    "Test notification",
+                    "Notifications are ready for drive and transfer updates.".into(),
+                    Tone::Info,
+                    cx,
+                );
+                overlay.refresh(cx);
+            });
+        });
+        rows.push(row().justify_end().child(test).into_any_element());
+        self.preferences("Notifications", None, rows)
     }
     pub(crate) fn deliver(&self, events: Vec<Event>, cx: &mut Context<Self>) {
         let settings = &self.data["settings"];

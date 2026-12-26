@@ -55,20 +55,6 @@ fn location(v: &Value) -> String {
     }
 }
 impl Desktop {
-    fn transfer_chip(&self, label: impl Into<SharedString>) -> Div {
-        let t = self.theme;
-        self.muted(label)
-            .text_size(px(11.))
-            .line_height(px(16.5))
-            .bg(t.raised)
-            .border_1()
-            .border_color(t.border)
-            .rounded_sm()
-            .px_2()
-            .py(px(2.))
-            .flex_none()
-    }
-
     fn unavailable_action(&self, label: &'static str) -> Div {
         let t = self.theme;
         row()
@@ -93,7 +79,7 @@ impl Desktop {
             .child(bold("Bandwidth limit").font_weight(FontWeight::BOLD));
         if selected.is_none() {
             controls = controls.child(
-                self.transfer_chip(
+                self.chip(
                     stats["bwLimit"]
                         .as_str()
                         .filter(|s| !s.is_empty())
@@ -172,7 +158,7 @@ impl Desktop {
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(15.)),
                 )
-                .child(self.transfer_chip(format!("{} active · {errors} errors", active.len()))),
+                .child(self.chip(format!("{} active · {errors} errors", active.len()))),
         );
         if active.is_empty() {
             card = card.child(self.muted("No active transfers.").p_4());

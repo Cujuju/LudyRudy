@@ -14,6 +14,7 @@ mod routes;
 mod vault;
 pub(crate) use capabilities::mount_type_available;
 pub(crate) use catalog::provider_name;
+pub(crate) use remote::CATALOG_FILTER;
 use controls::*;
 use groups::*;
 
