@@ -10,6 +10,8 @@ static ICONS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("icons.json")).expect("embedded Lucide and Relay icons")
 });
 static SVG_RENDERER: LazyLock<SvgRenderer> = LazyLock::new(|| SvgRenderer::new(Arc::new(Assets)));
+// The Cujuju/gpui fork rasterizes img() SVGs at painted size (#329, #929); remove this cache
+// once LudyRudy moves off crates.io gpui 0.3.0 to a release with that fix.
 const MAX_RASTER_CACHE: usize = 512;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
