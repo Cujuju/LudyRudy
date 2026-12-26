@@ -5,7 +5,10 @@ use sanitize::sanitize;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 
@@ -18,11 +21,18 @@ pub fn redact(message: &str) -> String {
     sanitize(message, &[])
 }
 
+/// Entries can share a timestamp and text, so views tell them apart by an ID unique to this process.
+pub(crate) fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Logs(Arc<Mutex<VecDeque<Value>>>);
 impl Logs {
-    fn push(&self, entry: Value) {
+    fn push(&self, mut entry: Value) {
         let mut entries = self.0.lock().unwrap();
+        entry["id"] = json!(next_id());
         entries.push_front(entry);
         entries.truncate(CAPACITY);
     }
@@ -171,6 +181,12 @@ mod tests {
         logs.stream(stream.as_bytes(), Arc::new(Vec::new()), tx)
             .await;
         assert_eq!(rx.recv().await.unwrap(), "http://127.0.0.1:123/");
-        assert_eq!(logs.entries().len(), 4);
+        let ids: Vec<_> = logs
+            .entries()
+            .iter()
+            .map(|l| l["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 4);
+        assert!(ids.is_sorted_by(|newer, older| newer > older));
     }
 }

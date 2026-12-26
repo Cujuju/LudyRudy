@@ -6,6 +6,7 @@ mod tile;
 mod titlebar;
 use super::*;
 use gpui::{ClickEvent, KeyDownEvent, WindowAppearance, linear_color_stop, linear_gradient, white};
+pub(crate) use titlebar::Tip;
 
 pub(crate) const PAGE_MARGIN: f32 = 12.;
 const TILES: [(&str, u32, u32); 6] = [

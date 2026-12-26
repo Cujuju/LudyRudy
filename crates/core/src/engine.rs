@@ -72,7 +72,7 @@ impl Engine {
             .unwrap_or(&Value::Null)
     }
     fn record(&mut self, level: &str, message: &str) {
-        self.logs.push(json!({"source":"app","level":level,"ts":chrono::Utc::now().to_rfc3339(),"message":crate::log::redact(message)}));
+        self.logs.push(json!({"id":crate::log::next_id(),"source":"app","level":level,"ts":chrono::Utc::now().to_rfc3339(),"message":crate::log::redact(message)}));
         self.logs.drain(..self.logs.len().saturating_sub(LOG_LIMIT));
     }
     pub async fn start(&mut self) -> Result<(), String> {

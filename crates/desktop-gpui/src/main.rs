@@ -80,7 +80,8 @@ struct Desktop {
     quitting: bool,
     demo: bool,
     paused: Option<Value>,
-    cleared: Option<String>,
+    cleared: Option<u64>,
+    log_scroll: gpui::ScrollHandle,
     system_light: bool,
     width: f32,
     height: f32,
@@ -132,6 +133,7 @@ impl Desktop {
             demo,
             paused: None,
             cleared: None,
+            log_scroll: Default::default(),
             system_light: false,
             width: 0.,
             height: 0.,
@@ -220,6 +222,7 @@ impl Desktop {
         self.dismiss();
         self.page = page;
         self.error = None;
+        self.view["logsCopied"] = Value::Null;
         cx.notify();
     }
 

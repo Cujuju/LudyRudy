@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) struct Tip(pub String, pub Theme);
+pub(crate) struct Tip(pub String, pub Theme);
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
