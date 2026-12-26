@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+captures = ["gpui/test-support", "gpui_platform/test-support"]
+
 [dependencies]
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false }
@@ -25,7 +28,7 @@ tray-icon = { version = "0.27", default-features = false }
 gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Globalization", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit"] }

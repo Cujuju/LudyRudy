@@ -1,8 +1,17 @@
 use super::*;
 use crate::storage::controls::*;
+mod bandwidth;
 mod history;
 mod jobs;
 
+const MONO: &str = if cfg!(windows) {
+    "Consolas"
+} else if cfg!(target_os = "macos") {
+    "SF Mono"
+} else {
+    "Liberation Mono"
+};
+const STACK_AT: f32 = 900.;
 const MIB: i64 = 1024 * 1024;
 const PRESETS: [(&str, i64); 4] = [
     ("off", -1),
@@ -48,70 +57,111 @@ fn location(v: &Value) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or("Unrecorded");
     match v["currentMount"].as_str() {
-        Some(point) => format!("{path} · Current mount {point}"),
-        None => path.to_owned(),
+        Some(point) if !point.is_empty() => format!("{path} · Current mount {point}"),
+        _ => path.to_owned(),
     }
 }
 impl Desktop {
+    fn transfer_chip(&self, label: impl Into<SharedString>) -> Div {
+        let t = self.theme;
+        self.muted(label)
+            .text_size(px(11.))
+            .line_height(px(16.5))
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border)
+            .rounded_sm()
+            .px_2()
+            .py(px(2.))
+            .flex_none()
+    }
+
+    fn unavailable_action(&self, label: &'static str) -> Div {
+        let t = self.theme;
+        row()
+            .justify_center()
+            .h(px(32.))
+            .px_2()
+            .border_1()
+            .border_color(t.border)
+            .rounded_md()
+            .bg(t.input)
+            .text_color(t.disabled)
+            .child(label)
+    }
+
     fn bandwidth(&self, cx: &mut Context<Self>) -> Div {
         let stats = &self.data["stats"];
+        let disabled = stats.is_null() || self.pending.contains("bandwidthLimit");
         let selected = preset(stats);
         let mut controls = row()
             .flex_wrap()
-            .child(icon("gauge", 17., self.theme.secondary))
-            .child(bold("Bandwidth limit"));
+            .child(icon("gauge", 17., self.theme.text))
+            .child(bold("Bandwidth limit").font_weight(FontWeight::BOLD));
         if selected.is_none() {
             controls = controls.child(
-                self.muted(
+                self.transfer_chip(
                     stats["bwLimit"]
                         .as_str()
+                        .filter(|s| !s.is_empty())
                         .unwrap_or("Unavailable")
                         .to_owned(),
                 ),
             );
         }
-        let mut presets = self.segments();
+        let mut presets = self
+            .segments()
+            .id("presets")
+            .role(Role::Group)
+            .aria_label("Bandwidth presets");
         for (value, _) in PRESETS {
-            presets = presets.child(self.segment(
-                format!("rate-{value}"),
-                value,
-                selected == Some(value),
-                cx,
-                move |s, cx| {
-                    if !s.data["stats"].is_null() && !s.pending.contains("bandwidthLimit") {
-                        s.invoke("bandwidthLimit", json!([value]), cx);
-                    }
-                },
-            ));
+            let label = if value == "off" { "Off" } else { value };
+            if disabled {
+                presets = presets.child(
+                    self.unavailable_action(label)
+                        .h(px(26.))
+                        .bg(self.theme.sunken)
+                        .border_0(),
+                );
+                continue;
+            }
+            presets = presets.child(
+                self.segment(
+                    format!("rate-{value}"),
+                    label,
+                    selected == Some(value),
+                    cx,
+                    move |s, cx| {
+                        if !s.data["stats"].is_null() && !s.pending.contains("bandwidthLimit") {
+                            s.invoke("bandwidthLimit", json!([value]), cx);
+                        }
+                    },
+                )
+                .aria_toggled((selected == Some(value)).into()),
+            );
         }
-        controls
-            .child(presets)
-            .child(self.button("custom", "Custom", false, cx, move |s, _| {
-                if !s.data["stats"].is_null() {
-                    let rate = if selected == Some("off") {
-                        ""
-                    } else {
-                        string(&s.data["stats"]["bwLimit"])
-                    };
-                    s.edit_panel("bandwidthLimit", json!({"rate":rate}));
-                }
-            }))
-    }
-    pub(crate) fn bandwidth_editor(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.editor(
-            "Custom bandwidth limit",
-            col()
-                .child(self.field("rate", "10M", false, cx))
-                .child(self.muted("For example, 10M limits transfers to 10 MiB/s.")),
-            "Apply limit",
-            cx,
-            |s, cx| {
-                let value = s.value("rate").trim();
-                if !value.is_empty() {
-                    s.invoke("bandwidthLimit", json!([value]), cx);
-                }
-            },
-        )
+        let mut custom = div().relative().flex_none();
+        if disabled {
+            custom = custom.child(self.unavailable_action("Custom"));
+        } else {
+            custom = custom.child(
+                self.button("custom", "Custom", false, cx, move |s, _| {
+                    if !s.data["stats"].is_null() {
+                        let rate = if selected == Some("off") {
+                            ""
+                        } else {
+                            string(&s.data["stats"]["bwLimit"])
+                        };
+                        s.edit_panel("bandwidthLimit", json!({"rate":rate}));
+                    }
+                })
+                .aria_expanded(self.panel == Some("bandwidthLimit")),
+            );
+        }
+        if self.panel == Some("bandwidthLimit") {
+            custom = custom.child(self.bandwidth_editor(disabled, cx));
+        }
+        controls.child(presets).child(custom)
     }
     fn active_transfers(&self) -> Div {
         let stats = &self.data["stats"];
@@ -124,8 +174,12 @@ impl Desktop {
                 .h(px(48.))
                 .px_4()
                 .justify_between()
-                .child(bold("Active transfers").text_size(px(15.)))
-                .child(self.muted(format!("{} active · {errors} errors", active.len()))),
+                .child(
+                    bold("Active transfers")
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(px(15.)),
+                )
+                .child(self.transfer_chip(format!("{} active · {errors} errors", active.len()))),
         );
         if active.is_empty() {
             card = card.child(self.muted("No active transfers.").p_4());
@@ -141,8 +195,12 @@ impl Desktop {
                     .child(
                         row()
                             .justify_between()
-                            .child(bold(text(&item["name"])).truncate())
-                            .child(format!("{}/s", size(&item["speed"]))),
+                            .child(bold(text(&item["name"])).font_family(MONO).truncate())
+                            .child(if item["speed"].as_f64().is_some_and(|n| n >= 0.) {
+                                format!("{}/s", size(&item["speed"]))
+                            } else {
+                                "—".to_owned()
+                            }),
                     )
                     .child(self.bar(
                         item["bytes"].as_f64().unwrap_or_default(),
@@ -151,15 +209,16 @@ impl Desktop {
                     .child(
                         row()
                             .justify_between()
-                            .child(self.muted(format!(
+                            .text_color(self.theme.secondary)
+                            .child(format!(
                                 "{} of {}",
                                 size(&item["bytes"]),
                                 size(&item["size"])
-                            )))
-                            .child(self.muted(format!(
+                            ))
+                            .child(format!(
                                 "ETA {}",
-                                duration(item["eta"].as_f64().map(|v| v as i64))
-                            ))),
+                                duration(item["eta"].as_f64().map(|v| v.floor() as i64))
+                            )),
                     ),
             );
         }
@@ -167,6 +226,24 @@ impl Desktop {
     }
     pub(crate) fn transfers(&self, cx: &mut Context<Self>) -> AnyElement {
         let jobs = self.view["jobHistory"] == true;
+        let stacked = self.page_width() <= STACK_AT;
+        let reset = if self.data["stats"].is_null() || self.pending.contains("resetStats") {
+            self.unavailable_action("Reset stats")
+                .bg(gpui::transparent_black())
+                .border_0()
+                .into_any_element()
+        } else {
+            self.button("reset", "", false, cx, |s, cx| {
+                s.invoke("resetStats", json!([]), cx)
+            })
+            .aria_label("Reset stats")
+            .bg(gpui::transparent_black())
+            .border_color(gpui::transparent_black())
+            .text_color(self.theme.secondary)
+            .child(icon("rotate-ccw", 14., self.theme.accent_light))
+            .child("Reset stats")
+            .into_any_element()
+        };
         let main = col()
             .flex_1()
             .min_w_0()
@@ -184,22 +261,27 @@ impl Desktop {
                     .justify_between()
                     .child(
                         self.segments()
-                            .child(self.segment(
-                                "transfers",
-                                "Completed transfers",
-                                !jobs,
-                                cx,
-                                |s, _| s.view["jobHistory"] = json!(false),
-                            ))
-                            .child(self.segment(
-                                "job-runs",
-                                "Recent job runs",
-                                jobs,
-                                cx,
-                                |s, _| s.view["jobHistory"] = json!(true),
-                            )),
+                            .id("history-mode")
+                            .role(Role::Group)
+                            .aria_label("Transfer history")
+                            .child(
+                                self.segment(
+                                    "transfers",
+                                    "Completed transfers",
+                                    !jobs,
+                                    cx,
+                                    |s, _| s.view["jobHistory"] = json!(false),
+                                )
+                                .aria_toggled((!jobs).into()),
+                            )
+                            .child(
+                                self.segment("job-runs", "Recent job runs", jobs, cx, |s, _| {
+                                    s.view["jobHistory"] = json!(true)
+                                })
+                                .aria_toggled(jobs.into()),
+                            ),
                     )
-                    .child(self.command("reset", "Reset stats", "resetStats", json!([]), cx)),
+                    .child(reset),
             )
             .child(self.history(jobs, cx));
         row()
@@ -208,12 +290,9 @@ impl Desktop {
             .gap_3()
             .items_start()
             .overflow_y_scroll()
-            .when(self.stack_inspector(), |d| d.flex_col())
-            .child(main.when(self.stack_inspector(), |d| d.flex_none().w_full()))
-            .child(
-                self.saved_jobs(cx)
-                    .when(self.stack_inspector(), |d| d.w_full()),
-            )
+            .when(stacked, |d| d.flex_col())
+            .child(main.when(stacked, |d| d.flex_none().w_full()))
+            .child(self.saved_jobs(stacked, cx).when(stacked, |d| d.w_full()))
             .into_any_element()
     }
 }

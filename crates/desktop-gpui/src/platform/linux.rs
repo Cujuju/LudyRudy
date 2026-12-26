@@ -17,7 +17,7 @@ struct StatusIcon {
 
 impl ksni::Tray for StatusIcon {
     fn id(&self) -> String {
-        "com.cujuju.ludyrudy".into()
+        APP_ID.into()
     }
     fn title(&self) -> String {
         "LudyRudy".into()

@@ -7,14 +7,24 @@ use ludyrudy_core::operations::Event;
 use std::time::Instant;
 
 pub fn register(cx: &App) {
-    if cfg!(debug_assertions) {
-        cx.set_app_identity("com.cujuju.ludyrudy.dev", "LudyRudy Dev");
-    } else {
-        cx.set_app_identity("com.cujuju.ludyrudy", "LudyRudy");
-    }
+    cx.set_app_identity(
+        platform::APP_ID,
+        if cfg!(debug_assertions) {
+            "LudyRudy Dev"
+        } else {
+            "LudyRudy"
+        },
+    );
 }
 
 impl Desktop {
+    pub(crate) fn update_notice(&self, body: String, cx: &mut Context<Self>) {
+        self.notices.update(cx, |overlay, cx| {
+            overlay.configure(&self.data["settings"]["notifications"], self.theme);
+            overlay.push("UPDATE", "Update available", body, Tone::Info, cx);
+            overlay.refresh(cx);
+        });
+    }
     pub(crate) fn notification_settings(&self, cx: &mut Context<Self>) -> Div {
         let cfg = &self.data["settings"]["notifications"];
         let available = supported();
@@ -151,7 +161,7 @@ struct Item {
 impl Item {
     fn system(&self, cx: &App) {
         cx.show_system_notification(gpui::SystemNotification {
-            tag: format!("ludyrudy-{}", self.id).into(),
+            tag: format!("ludyrudy-{}-{}", self.tag, self.id).into(),
             title: self.title.into(),
             body: self.body.clone().into(),
             actions: vec![],
@@ -176,15 +186,25 @@ pub(crate) struct Overlay {
     top: bool,
 }
 
-fn activate(main: gpui::AnyWindowHandle, cx: &mut App) {
+fn activate(main: gpui::AnyWindowHandle, updates: bool, cx: &mut App) {
     cx.defer(move |cx| {
-        let _ = main.update(cx, |_, w, cx| platform::activate(w, cx));
+        if let Some(handle) = main.downcast::<Desktop>() {
+            let _ = handle.update(cx, |s, w, cx| {
+                if updates {
+                    s.navigate("Settings", cx);
+                    s.section = "Updates";
+                }
+                platform::activate(w, cx);
+            });
+        }
     });
 }
 
 impl Overlay {
     pub fn new(main: gpui::AnyWindowHandle, cx: &mut Context<Self>) -> Self {
-        cx.on_system_notification_response(move |_, cx| activate(main, cx));
+        cx.on_system_notification_response(move |response, cx| {
+            activate(main, response.tag.starts_with("ludyrudy-UPDATE-"), cx)
+        });
         let overlay = cx.weak_entity();
         cx.observe_displays(move |_, cx| {
             let _ = overlay.update(cx, |s, cx| s.refresh(cx));
@@ -237,7 +257,9 @@ impl Overlay {
             title,
             body,
             tone,
-            time: chrono::Local::now().format("%H:%M:%S").to_string(),
+            time: chrono::Local::now()
+                .format(crate::clock::time(true))
+                .to_string(),
             remaining: (tone != Tone::Error && duration > 0)
                 .then(|| Duration::from_millis(duration)),
         };

@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::LazyLock;
 
-pub(super) fn provider_name(name: &str) -> &str {
+pub(crate) fn provider_name(name: &str) -> &str {
     match name {
         "drive" => "Google Drive",
         "crypt" => "Crypt",

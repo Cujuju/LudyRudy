@@ -17,6 +17,7 @@ impl Desktop {
         let item = entry.clone();
         let mut tile = row()
             .id(("tile", index))
+            .group("folder-tile")
             .focusable()
             .tab_stop(true)
             .role(Role::Button)
@@ -31,12 +32,13 @@ impl Desktop {
             .rounded(px(10.))
             .cursor_pointer()
             .border_color(if selected { t.accent_light } else { t.border })
-            .bg(if selected {
-                t.accent.opacity(0.14)
-            } else {
-                t.surface
-            })
-            .hover(move |s| s.border_color(t.accent_light))
+            .bg(gpui::linear_gradient(
+                135.,
+                gpui::linear_color_stop(t.surface, 0.),
+                gpui::linear_color_stop(t.sunken, 1.),
+            ))
+            .when(selected, |d| d.bg(t.accent.opacity(0.14)))
+            .hover(move |s| s.border_color(t.accent_light).bg(t.accent.opacity(0.14)))
             .child(entry.preview(t, false))
             .on_click(cx.listener(move |s, ev: &gpui::ClickEvent, _, cx| {
                 if item.folder && (!grid || ev.click_count() >= 2) {
@@ -64,12 +66,11 @@ impl Desktop {
             tile = tile
                 .min_h(px(82.))
                 .child(
-                    col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1()
-                        .child(name)
-                        .child(self.muted(time(&entry.data["modTime"], false)).truncate()),
+                    col().flex_1().min_w_0().gap_1().child(name).child(
+                        self.muted(time(&entry.data["modTime"], false))
+                            .text_size(px(11.))
+                            .truncate(),
+                    ),
                 )
                 .child(
                     div()
@@ -78,6 +79,11 @@ impl Desktop {
                         .tab_stop(true)
                         .role(Role::Button)
                         .aria_label("Folder details")
+                        .opacity(0.)
+                        .group_hover("folder-tile", |d| d.opacity(1.))
+                        .focus_visible(move |d| {
+                            d.opacity(1.).border_1().border_color(t.accent_light)
+                        })
                         .absolute()
                         .right_1()
                         .top_1()

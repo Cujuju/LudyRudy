@@ -47,10 +47,14 @@ impl Item {
 
 impl Overlay {
     fn open(&mut self, id: usize, cx: &mut Context<Self>) {
+        let updates = self
+            .items
+            .iter()
+            .any(|item| item.id == id && item.tag == "UPDATE");
         self.items.retain(|item| item.id != id);
         self.settle = None;
         self.refresh(cx);
-        activate(self.main, cx);
+        activate(self.main, updates, cx);
     }
     fn header(&self, console: bool, cx: &mut Context<Self>) -> Div {
         let title = if console {

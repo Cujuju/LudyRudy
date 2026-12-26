@@ -1,6 +1,8 @@
 use super::*;
 use std::fs::{self, File};
 
+pub use profile::login::APP_ID;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -9,6 +11,10 @@ pub use linux::Tray;
 mod native;
 #[cfg(not(target_os = "linux"))]
 pub use native::Tray;
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+pub use win::observe_minimize;
 
 fn tray_image() -> Option<image::RgbaImage> {
     const WIDTH: u32 = 18;
@@ -44,10 +50,31 @@ pub fn startup_error(message: &str) {
 pub struct Instance {
     _lock: File,
     request: std::path::PathBuf,
+    #[cfg(target_os = "macos")]
+    reopen: std::rc::Rc<std::cell::Cell<bool>>,
 }
 impl Instance {
+    pub fn application(&self) -> gpui::Application {
+        let app = gpui_platform::application();
+        #[cfg(target_os = "macos")]
+        {
+            let request = self.reopen.clone();
+            // A Dock reopen can precede completion of the initial asynchronous window open.
+            app.on_reopen(move |_| request.set(true));
+        }
+        app
+    }
+    fn activation_requested(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.reopen.replace(false) {
+            return true;
+        }
+        self.request.exists() && fs::remove_file(&self.request).is_ok()
+    }
     pub fn acquire() -> Result<Option<Self>, String> {
-        let dir = profile::dir()?;
+        Self::in_profile(&profile::dir()?)
+    }
+    fn in_profile(dir: &std::path::Path) -> Result<Option<Self>, String> {
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -60,6 +87,8 @@ impl Instance {
             Ok(()) => Ok(Some(Self {
                 _lock: lock,
                 request,
+                #[cfg(target_os = "macos")]
+                reopen: Default::default(),
             })),
             Err(std::fs::TryLockError::WouldBlock) => {
                 fs::write(request, []).map_err(|e| e.to_string())?;
@@ -69,35 +98,9 @@ impl Instance {
         }
     }
 }
-#[cfg(windows)]
-fn show(w: &Window, visible: bool) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::{
-        Foundation::HWND,
-        UI::WindowsAndMessaging::{IsIconic, SW_HIDE, SW_RESTORE, SW_SHOW, ShowWindow},
-    };
-    if let Ok(handle) = HasWindowHandle::window_handle(w)
-        && let RawWindowHandle::Win32(raw) = handle.as_raw()
-    {
-        let hwnd = HWND(raw.hwnd.get() as *mut _);
-        // The native handle is borrowed for this call on the window's thread.
-        unsafe {
-            let _ = ShowWindow(
-                hwnd,
-                if !visible {
-                    SW_HIDE
-                } else if IsIconic(hwnd).as_bool() {
-                    SW_RESTORE
-                } else {
-                    SW_SHOW
-                },
-            );
-        }
-    }
-}
 pub fn hide(_w: &Window, _cx: &App) {
     #[cfg(windows)]
-    show(_w, false);
+    win::show(_w, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
     #[cfg(target_os = "macos")]
     _cx.hide();
     #[cfg(target_os = "linux")]
@@ -106,7 +109,7 @@ pub fn hide(_w: &Window, _cx: &App) {
 
 pub(crate) fn activate(w: &Window, cx: &App) {
     #[cfg(windows)]
-    show(w, true);
+    win::show(w, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
     cx.activate(true);
     w.activate_window();
 }
@@ -189,7 +192,11 @@ pub async fn listen(
         let _ = handle.update(cx, |s, w, cx| {
             if s.tray.is_none() {
                 #[cfg(windows)]
-                show(w, true);
+                win::show(
+                    w,
+                    windows::Win32::UI::WindowsAndMessaging::SW_SHOWMINNOACTIVE,
+                );
+                #[cfg(not(windows))]
                 w.minimize_window();
             } else if cfg!(target_os = "linux") {
                 hide(w, cx);
@@ -212,7 +219,7 @@ pub async fn listen(
             };
             initializing = waiting;
         }
-        let action = if instance.request.exists() && fs::remove_file(&instance.request).is_ok() {
+        let action = if instance.activation_requested() {
             Some("open".into())
         } else {
             Tray::event()
@@ -242,6 +249,20 @@ pub async fn listen(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn duplicate_launch_requests_activation_once_per_profile() {
+        let profile = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let primary = Instance::in_profile(profile.path()).unwrap().unwrap();
+        let independent = Instance::in_profile(other.path()).unwrap().unwrap();
+        assert!(!primary.activation_requested());
+        assert!(Instance::in_profile(profile.path()).unwrap().is_none());
+        assert!(!independent.activation_requested());
+        assert!(primary.activation_requested());
+        assert!(!primary.activation_requested());
+        drop(primary);
+        assert!(Instance::in_profile(profile.path()).unwrap().is_some());
+    }
     #[test]
     fn tray_excludes_unbound_profiles_and_rejects_replaced_sessions() {
         let mut state = json!({"daemon":{"state":"running","configId":"A","sessionId":"first"},

@@ -1,0 +1,102 @@
+use super::*;
+#[test]
+fn inventory_warnings_are_scoped_to_visible_data() {
+    let keys = |page| {
+        feedback::sources(page)
+            .iter()
+            .map(|(key, _)| *key)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        keys("Dashboard"),
+        ["remotes", "mounts", "stats", "bandwidth"]
+    );
+    assert_eq!(keys("Storage"), ["remotes", "mounts"]);
+    assert_eq!(keys("Transfers"), ["stats", "bandwidth"]);
+    assert_eq!(keys("Browser"), ["remotes"]);
+    assert!(keys("Logs").is_empty() && keys("Settings").is_empty());
+}
+
+#[gpui::test]
+fn titlebar_matches_managed_and_attached_states(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    for (mode, state, expected) in [
+        ("attached", "stopped", vec!["Reconnect"]),
+        ("attached", "running", vec!["Stop", "Restart"]),
+        ("managed", "stopped", vec!["Start", "Restart"]),
+    ] {
+        app.update(cx, |s, cx| {
+            s.data["daemon"]["mode"] = json!(mode);
+            s.data["daemon"]["state"] = json!(state);
+            cx.notify();
+        });
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let visible = ["Start", "Stop", "Restart", "Reconnect"]
+            .into_iter()
+            .filter(|id| cx.debug_bounds(id).is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(visible, expected);
+    }
+}
+
+#[gpui::test]
+fn appearance_respects_page_margins_and_preview_breakpoints(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    app.update(cx, |s, cx| {
+        s.section = "Appearance";
+        s.data["settings"]["general"]["sidebarCollapsed"] = json!(true);
+        s.navigate("Settings", cx);
+    });
+    cx.update(|w, cx| {
+        w.resize(gpui::size(px(1280.), px(988.)));
+        w.bounds_changed(cx);
+        w.draw(cx).clear(cx);
+    });
+    let hero = cx.debug_bounds("hero").unwrap();
+    let preview = cx.debug_bounds("preview").unwrap();
+    assert_eq!(hero.left(), px(299.));
+    assert_eq!(hero.right(), px(1268.));
+    assert!(
+        (preview.size.width - px(478.)).abs() <= px(1.),
+        "{preview:?}"
+    );
+    let card = cx.debug_bounds("theme-dark").unwrap();
+    assert!((card.size.width - px(233.)).abs() <= px(1.), "{card:?}");
+    assert!((card.size.height - px(172.)).abs() <= px(1.), "{card:?}");
+    app.update(cx, |s, cx| {
+        s.data["settings"]["general"]["sidebarCollapsed"] = json!(false);
+        cx.notify();
+    });
+    cx.update(|w, cx| {
+        w.resize(gpui::size(px(760.), px(650.)));
+        w.bounds_changed(cx);
+        w.draw(cx).clear(cx);
+    });
+    assert_eq!(cx.debug_bounds("hero").unwrap().left(), px(178.));
+    assert!(cx.debug_bounds("preview").is_none());
+}
+
+#[gpui::test]
+fn dashboard_quota_does_not_occupy_browser_quota_slot(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| tokio_bridge::init(cx).unwrap());
+    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let browser_value = json!({"total":1,"free":0,"used":1});
+    app.update(cx, |s, cx| {
+        s.results.insert("quota", browser_value.clone());
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let point = cx.debug_bounds("quota-gdrive").unwrap().center();
+    cx.simulate_click(point, Default::default());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("quota-gdrive").is_none());
+    assert!(cx.debug_bounds("quota-gdrive-vault").is_some());
+    app.update(cx, |s, cx| {
+        assert_eq!(s.answer("quota"), &browser_value);
+        assert!(!s.pending.contains("quota"));
+        s.data["remoteRevision"] = json!(999);
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("quota-gdrive").is_some());
+}

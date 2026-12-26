@@ -4,6 +4,8 @@ use listing::{COLUMNS, Entry, Listing};
 use std::rc::Rc;
 
 mod cache;
+mod chrome;
+mod details;
 mod files;
 mod grid;
 mod listing;
@@ -88,123 +90,18 @@ impl Desktop {
         self.browser_state.loaded = true;
         self.invoke("browse", json!([self.browser_state.dir]), cx);
     }
-    fn browser_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let b = &self.browser_state;
-        let remote = text(&b.dir["remote"]);
-        let mut crumbs = row().flex_1().flex_wrap().child(self.button(
-            "remote-select",
-            format!("{remote}  ▾"),
-            false,
-            cx,
-            |s, _| {
-                s.view["dropdown"] = if s.view["dropdown"] == "remotes" {
-                    Value::Null
-                } else {
-                    json!("remotes")
-                };
-            },
-        ));
-        let root = json!({"remote":remote,"path":""});
-        for (i, d) in std::iter::once(&root).chain(&b.trail).enumerate() {
-            let crumb = d.clone();
-            let label = if i == 0 {
-                "Root"
-            } else {
-                string(&d["path"]).rsplit('/').next().unwrap_or_default()
-            };
-            crumbs = crumbs
-                .child(icon("chevron-right", 13., self.theme.secondary))
-                .child(
-                    div()
-                        .id(("crumb", i))
-                        .cursor_pointer()
-                        .text_color(if i == b.trail.len() {
-                            self.theme.text
-                        } else {
-                            self.theme.accent_light
-                        })
-                        .child(label.to_owned())
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.change_dir(crumb.clone());
-                            cx.notify();
-                        })),
-                );
-        }
-        let tools = row()
-            .flex_wrap()
-            .child(crumbs)
-            .child(
-                div()
-                    .w(px(184.))
-                    .child(self.field("filter", "Filter filenames", false, cx)),
-            );
-        let mut modes = self.segments();
-        for (id, grid) in [("list", false), ("grid-2x2", true)] {
-            modes = modes.child(
-                self.segment(id, "", grid == b.listing.grid, cx, move |s, _| {
-                    let l = &mut s.browser_state.listing;
-                    l.grid = grid;
-                    l.selected = None;
-                    l.page = 0;
-                    l.show_folders = false;
-                })
-                .aria_label(if grid { "Grid view" } else { "List view" })
-                .child(icon(
-                    id,
-                    16.,
-                    if grid == b.listing.grid {
-                        self.theme.accent_light
-                    } else {
-                        self.theme.text
-                    },
-                )),
-            );
-        }
-        let mut body = col()
-            .py_4()
-            .border_b_1()
-            .border_color(self.theme.border)
-            .child(tools.child(modes));
-        if self.view["dropdown"] == "remotes" {
-            body = body.child(
-                row()
-                    .flex_wrap()
-                    .children(
-                        list(&self.data["remotes"])
-                            .iter()
-                            .enumerate()
-                            .map(|(i, r)| {
-                                let name = text(&r["name"]);
-                                let label = if r["isCrypt"] == true {
-                                    format!("{name} (encrypted)")
-                                } else {
-                                    name.clone()
-                                };
-                                self.button(
-                                    format!("remote-{i}"),
-                                    label,
-                                    name == remote,
-                                    cx,
-                                    move |s, _| s.change_dir(json!({"remote":name,"path":""})),
-                                )
-                            }),
-                    ),
-            );
-        }
-        body
-    }
     pub(crate) fn browser(&self, cx: &mut Context<Self>) -> AnyElement {
         let b = &self.browser_state;
         let remote = list(&self.data["remotes"])
             .iter()
             .find(|r| r["name"] == b.dir["remote"]);
         let mut header = row().flex_wrap().child(title("Browser").mr_auto());
-        if remote.is_none() || self.data["daemon"]["state"] != "running" {
+        let Some(remote) = remote.filter(|_| self.data["daemon"]["state"] == "running") else {
             return col()
                 .child(header)
                 .child(self.muted("Connect to rclone and add a remote to browse files."))
                 .into_any_element();
-        }
+        };
         let managed = self.data["daemon"]["mode"] == "managed";
         header = header
             .child(
@@ -216,22 +113,37 @@ impl Desktop {
                     s.reload_browser(cx);
                 })
                 .aria_label("Refresh")
+                .size(px(32.))
+                .px_0()
+                .border_0()
+                .bg(gpui::transparent_black())
                 .child(icon("refresh-cw", 15., self.theme.text)),
             )
-            .child(self.button("new-folder", "New folder", false, cx, |s, _| {
-                let path = string(&s.browser_state.dir["path"]);
-                let initial = if path.is_empty() {
-                    String::new()
-                } else {
-                    format!("{path}/")
-                };
-                s.edit_panel("mkdir", json!({"base":s.browser_state.dir,"path":initial}));
-            }))
+            .child(self.icon_button(
+                "new-folder",
+                "folder-plus",
+                "New folder",
+                false,
+                cx,
+                |s, _| {
+                    let path = string(&s.browser_state.dir["path"]);
+                    let initial = if path.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{path}/")
+                    };
+                    s.edit_panel("mkdir", json!({"base":s.browser_state.dir,"path":initial}));
+                },
+            ))
             .child(
-                self.button("upload", "Upload files", true, cx, |s, cx| s.upload(cx))
-                    .when(!managed, |b| b.opacity(0.55)),
+                self.icon_button("upload", "upload", "Upload files", true, cx, |s, cx| {
+                    s.upload(cx)
+                })
+                .when(!managed, |b| {
+                    b.opacity(0.55).tab_stop(false).cursor_default()
+                }),
             );
-        let encrypted = remote.is_some_and(|r| r["isCrypt"] == true);
+        let encrypted = remote["isCrypt"] == true;
         let count = b.listing.visible.len();
         let footer = row()
             .border_t_1()
@@ -244,18 +156,26 @@ impl Desktop {
             } else {
                 "Direct remote"
             })
-            .child(format!(
-                "{count} {}",
-                if count == 1 { "item" } else { "items" }
-            ))
-            .child(div().ml_auto().child(self.quota_summary()));
+            .child(
+                div()
+                    .ml_1()
+                    .border_l_1()
+                    .border_color(self.theme.border)
+                    .pl_3()
+                    .child(format!(
+                        "{count} {}",
+                        if count == 1 { "item" } else { "items" }
+                    )),
+            )
+            .child(div().ml_auto().child(self.browser_quota()));
         let mut pane = col()
             .flex_1()
             .min_w_0()
             .h_full()
             .gap_0()
             .child(header)
-            .child(self.browser_toolbar(cx));
+            .child(self.browser_toolbar(string(&remote["type"]), cx))
+            .when(self.show_drive_tip(remote), |p| p.child(self.drive_tip(cx)));
         if b.listing.grid {
             pane = pane.child(self.grid(cx));
         } else {
@@ -273,17 +193,26 @@ impl Desktop {
                 .my_4(),
             );
         }
+        let side_by_side = !self.stack_inspector() && b.listing.current().is_some();
         let mut page = row()
             .id("browser-page")
-            .size_full()
+            .gap_3()
+            .when(side_by_side, |d| {
+                d.flex_1()
+                    .min_h_0()
+                    .my(px(-frame::PAGE_MARGIN))
+                    .mr(px(-frame::PAGE_MARGIN))
+            })
+            .when(!side_by_side, |d| d.size_full())
             .when(self.stack_inspector(), |d| {
                 d.flex_col().overflow_y_scroll().items_start()
             })
             .child(
-                pane.when(self.stack_inspector(), |d| {
-                    d.flex_none().w_full().min_h(px(520.))
-                })
-                .child(footer),
+                pane.when(side_by_side, |p| p.py(px(frame::PAGE_MARGIN)))
+                    .when(self.stack_inspector(), |d| {
+                        d.flex_none().w_full().min_h(px(520.))
+                    })
+                    .child(footer),
             );
         if let Some(entry) = b.listing.current() {
             page = page.child(self.file_details(entry, managed, cx));

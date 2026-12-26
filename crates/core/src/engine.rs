@@ -10,6 +10,7 @@ pub struct Engine {
     active: Option<Operations>,
     settings: Value,
     settings_problem: Option<String>,
+    config_access: Option<Result<profile::ConfigAccess, String>>,
     logs: Vec<Value>,
     prereqs: Option<Value>,
     observed_at: Option<std::time::Instant>,
@@ -43,6 +44,7 @@ impl Engine {
             active: None,
             settings,
             settings_problem,
+            config_access: None,
             logs: vec![],
             failure: None,
             prereqs: None,
@@ -81,6 +83,7 @@ impl Engine {
             return Ok(());
         }
         self.failure = None;
+        self.config_access = None;
         let (client, status) = if let Some(client) = &self.demo {
             (client.clone(), demo::status())
         } else {
@@ -117,6 +120,7 @@ impl Engine {
             self.events.append(&mut active.events);
         }
         self.failure = None;
+        self.config_access = None;
         self.record("info", "Disconnected from rclone.");
     }
     pub async fn snapshot(&mut self) -> Result<Value, String> {
@@ -160,6 +164,26 @@ impl Engine {
         state["logs"] = json!(logs);
         state["settingsProblem"] = json!(self.settings_problem);
         if self.demo.is_none() {
+            if self.active.is_none() && !self.attached() && self.settings_problem.is_none() {
+                if self.config_access.is_none() {
+                    self.config_access = Some(
+                        profile::ConfigAccess::inspect(&self.settings, self.failure.is_some())
+                            .await,
+                    );
+                }
+                let daemon = &mut state["daemon"];
+                use profile::ConfigAccess;
+                match self.config_access.as_ref().unwrap() {
+                    Ok(access) => {
+                        daemon["configEncrypted"] = json!(*access != ConfigAccess::Plain);
+                        daemon["requiresPassword"] =
+                            json!(matches!(access, ConfigAccess::Locked { .. }));
+                        daemon["electronPassword"] =
+                            json!(matches!(access, ConfigAccess::Locked { electron: true }));
+                    }
+                    Err(error) => daemon["configError"] = json!(error),
+                }
+            }
             if self.prereqs.is_none() {
                 self.prereqs = Some(crate::prereqs::status(&self.settings).await);
             }
@@ -220,6 +244,7 @@ impl Engine {
             }
             "refresh" => {
                 self.prereqs = None;
+                self.config_access = None;
                 self.observed_at = None;
             }
             "setConfigPassword" => {
@@ -232,13 +257,30 @@ impl Engine {
                     _ => return Err("Enter a config password.".into()),
                 };
                 let running = self.active.is_some();
-                let unlocking = self.failure.as_deref() == Some(crate::daemon::LOCKED);
-                self.stop().await;
-                let result = profile::set_password(password).await;
-                if unlocking && result.is_err() {
+                let unlocking = match args.get(1).and_then(Value::as_str) {
+                    Some("unlock") => true,
+                    Some("change") => false,
+                    None => self.failure.as_deref() == Some(crate::daemon::LOCKED),
+                    _ => return Err("Unknown encryption action.".into()),
+                };
+                if running && unlocking {
+                    return Err("The daemon is already running. Refresh the config status.".into());
+                }
+                let resume = unlocking && self.failure.is_some();
+                if running {
+                    self.stop().await;
+                }
+                self.config_access = None;
+                let result = profile::apply_password(&self.settings, password, unlocking).await;
+                if result.is_ok() {
+                    self.failure = None;
+                } else if result
+                    .as_ref()
+                    .is_err_and(|error| error == crate::daemon::LOCKED)
+                {
                     self.failure = Some(crate::daemon::LOCKED.into());
                 }
-                if running || (unlocking && result.is_ok()) {
+                if running || (resume && result.is_ok()) {
                     self.start().await?;
                 }
                 result?;
@@ -265,6 +307,7 @@ impl Engine {
                 if method == "updateDaemon" && self.demo.is_none() {
                     crate::prereqs::validate(&next, &args[0]).await?;
                     self.prereqs = None;
+                    self.config_access = None;
                 }
                 if self.demo.is_none() {
                     profile::save(&next)?;

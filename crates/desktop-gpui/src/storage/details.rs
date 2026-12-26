@@ -1,163 +1,53 @@
 use super::*;
 
+fn mode_label(value: &Value) -> String {
+    let mut label = text(value);
+    if let Some(first) = label.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    label
+}
 impl Desktop {
-    pub(super) fn other_route(&self, route: &Route, cx: &mut Context<Self>) -> Div {
-        let profile = route.profile;
-        let key = route.key();
-        let mut card = self
-            .card()
-            .p_3()
-            .child(bold(route.name().to_owned()))
-            .child(self.muted(route.point().to_owned()));
-        if !route.active.is_null() {
-            card = card.child(self.command(
-                format!("unmount-{key}"),
-                "Unmount",
-                "unmount",
-                json!([route.active["id"]]),
+    fn path_detail(&self, label: &'static str, path: String) -> Div {
+        row().justify_between().child(self.muted(label)).child(
+            div()
+                .text_right()
+                .when(cfg!(windows), |d| d.font_family("Consolas"))
+                .text_size(px(12.))
+                .child(path),
+        )
+    }
+    fn storage_quota(&self, name: &str, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let target = self.quota_target(name);
+        let requested = self.view["storageQuota"] == target;
+        if requested && !self.answer("quota").is_null() {
+            return self.quota_summary();
+        }
+        let loading = requested && self.pending.contains("quota");
+        row().child(
+            self.button(
+                "check-quota",
+                if loading { "Loading…" } else { "Check quota" },
+                false,
                 cx,
-            ));
-        }
-        if !profile.is_null() {
-            let edit = profile.clone();
-            let mut buttons = row()
-                .flex_wrap()
-                .child(
-                    self.button(format!("edit-{key}"), "Edit", false, cx, move |s, cx| {
-                        s.open_mount("", edit.clone(), cx)
-                    }),
-                )
-                .child(self.confirm_action(
-                    format!("delete-{key}"),
-                    "Delete profile",
-                    "Delete this mount profile?",
-                    "deleteMountProfile",
-                    json!([profile["id"]]),
-                    cx,
-                ));
-            if self.data["daemon"]["configId"].is_null() {
-                card = card.child(self.muted("Connect to rclone to verify this profile."));
-            } else if profile["configId"].is_null()
-                || profile["configId"] != self.data["daemon"]["configId"]
-            {
-                card = card.child(self.muted(if profile["configId"].is_null() {
-                    "Not bound to a configuration"
-                } else {
-                    "Saved for another rclone configuration"
-                }));
-                buttons = buttons.child(self.confirm_action(
-                    format!("bind-{key}"),
-                    "Bind to this configuration",
-                    "Move this profile to the current rclone configuration?",
-                    "bindProfile",
-                    json!(["mount", profile["id"]]),
-                    cx,
-                ));
-            } else {
-                card = card.child(self.muted("Remote unavailable"));
-            }
-            card = card.child(buttons);
-        }
-        card
-    }
-    fn menu_trigger(&self, key: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.button(key, "•••", false, cx, move |s, _| {
-            s.view["dropdown"] = if s.view["dropdown"] == key {
-                Value::Null
-            } else {
-                json!(key)
-            }
-        })
-    }
-    fn remote_menu(&self, node: &Node, cx: &mut Context<Self>) -> Div {
-        let mut menu = col()
-            .p_2()
-            .bg(self.theme.raised)
-            .rounded_md()
-            .child(bold(node.name().to_owned()));
-        if node.remote["isCrypt"] == true {
-            let edit = node.remote.clone();
-            let template = edit.clone();
-            menu = menu
-                .child(self.command(
-                    "test-vault",
-                    "Test vault",
-                    "testRemote",
-                    json!([node.name()]),
-                    cx,
-                ))
-                .child(
-                    self.button("edit-vault", "Edit vault", false, cx, move |s, cx| {
-                        s.open_remote(edit.clone(), cx)
-                    }),
-                )
-                .child(
-                    self.button("template", "Use as template", false, cx, move |s, _| {
-                        s.open_vault("", &template)
-                    }),
-                );
-        }
-        menu.child(self.confirm_action(
-            "delete-remote",
-            if node.remote["isCrypt"] == true {
-                "Delete vault"
-            } else {
-                "Delete"
-            },
-            format!("Delete {} from rclone configuration?", node.name()),
-            "deleteRemote",
-            json!([node.name()]),
-            cx,
-        ))
-    }
-    fn mount_menu(&self, node: &Node, route: &Route, cx: &mut Context<Self>) -> Div {
-        let mut menu = col()
-            .p_2()
-            .bg(self.theme.raised)
-            .rounded_md()
-            .child(bold(route.name().to_owned()));
-        if !route.active.is_null() && self.data["daemon"]["mode"] == "managed" {
-            menu = menu.child(self.command(
-                "reveal",
-                "Open folder",
-                "revealMount",
-                json!([route.active["id"]]),
-                cx,
-            ));
-        }
-        if !route.profile.is_null() {
-            if !route.active.is_null() {
-                menu = menu.child(self.command(
-                    "refresh-vfs",
-                    "Refresh VFS cache",
-                    "vfsRefresh",
-                    json!([node.name(), route.path()]),
-                    cx,
-                ));
-            }
-            let edit = route.profile.clone();
-            menu = menu
-                .child(self.button(
-                    "edit-mount",
-                    "Edit mount profile",
-                    false,
-                    cx,
-                    move |s, cx| s.open_mount("", edit.clone(), cx),
-                ))
-                .child(self.confirm_action(
-                    "delete-profile",
-                    "Delete profile",
-                    if route.active.is_null() {
-                        "Delete this mount profile?"
-                    } else {
-                        "Delete the profile? The drive will stay mounted."
-                    },
-                    "deleteMountProfile",
-                    json!([route.profile["id"]]),
-                    cx,
-                ));
-        }
-        menu
+                move |s, cx| {
+                    if !loading {
+                        if requested {
+                            s.invoke("quota", json!([target["remote"]]), cx);
+                        }
+                        s.view["storageQuota"] = target.clone();
+                    }
+                },
+            )
+            .text_color(t.accent_light)
+            .debug_selector(|| "storage-check-quota".into())
+            .text_size(px(12.))
+            .px_0()
+            .h(px(20.))
+            .border_0()
+            .bg(t.sunken),
+        )
     }
     pub(super) fn storage_details(
         &self,
@@ -171,7 +61,11 @@ impl Desktop {
         let path = route.map_or("", Route::path).to_owned();
         let kind = string(&root.remote["type"]);
         let encrypted = node.remote["isCrypt"] == true;
-        let mut head = row().justify_between().child(self.muted("STORAGE DETAILS"));
+        let mut head = row().justify_between().child(
+            bold("STORAGE DETAILS")
+                .text_size(px(11.))
+                .text_color(t.secondary),
+        );
         let mut controls = row().child(
             self.command(
                 "test-remote",
@@ -180,26 +74,35 @@ impl Desktop {
                 json!([root.name()]),
                 cx,
             )
-            .flex_1(),
+            .flex_auto()
+            .flex_row_reverse()
+            .child(icon("activity", 15., t.text)),
         );
         if root.remote["source"] == "file" {
             let edit = root.remote.clone();
-            head = head.child(self.menu_trigger("remote-options", cx));
-            controls =
-                controls.child(self.button("edit-remote", "Edit", false, cx, move |s, cx| {
+            head = head.child(
+                self.menu_trigger("remote-options", "Remote options", cx, |cx| {
+                    self.remote_menu(root, cx)
+                }),
+            );
+            controls = controls.child(
+                self.icon_button("edit-remote", "pencil", "Edit", false, cx, move |s, cx| {
                     s.open_remote(edit.clone(), cx)
-                }));
+                })
+                .flex_auto(),
+            );
         } else {
             head = head.child(self.muted("Environment"));
         }
-        let mut pane = self.sidebar_details("storage-details").child(head);
-        if self.view["dropdown"] == "remote-options" {
-            pane = pane.child(self.remote_menu(root, cx));
-        }
+        let mut pane = self
+            .sidebar_details("storage-details")
+            .debug_selector(|| "storage-details".into())
+            .child(head);
+
         pane = pane
             .child(
                 row()
-                    .gap_4()
+                    .gap_2()
                     .child(
                         self.card()
                             .size(px(52.))
@@ -209,26 +112,38 @@ impl Desktop {
                     )
                     .child(
                         col()
-                            .gap_0()
-                            .child(bold(root.name().to_owned()).text_size(px(19.)))
+                            .gap_1()
+                            .child(
+                                bold(root.name().to_owned())
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_size(px(19.)),
+                            )
                             .child(self.muted(provider_name(kind).to_owned())),
                     ),
             )
             .child(controls)
-            .child(self.quota_summary());
+            .child(self.storage_quota(&name, cx));
         let mut sub = row()
             .justify_between()
             .pt_4()
             .border_t_1()
             .border_color(t.border)
-            .child(bold(if encrypted {
-                "Encrypted vault"
-            } else {
-                "Direct access"
-            }));
+            .text_size(px(15.))
+            .child(
+                bold(if encrypted {
+                    "Encrypted vault"
+                } else {
+                    "Direct access"
+                })
+                .font_weight(FontWeight::BOLD),
+            );
         if encrypted && node.name() != root.name() {
             if node.remote["source"] == "file" {
-                sub = sub.child(self.menu_trigger("vault-options", cx));
+                sub = sub.child(
+                    self.menu_trigger("vault-options", "Vault options", cx, |cx| {
+                        self.remote_menu(node, cx)
+                    }),
+                );
             } else {
                 sub = sub.child(self.command(
                     "test-vault",
@@ -240,38 +155,54 @@ impl Desktop {
             }
         }
         pane = pane.child(sub);
-        if self.view["dropdown"] == "vault-options" {
-            pane = pane.child(self.remote_menu(node, cx));
-        }
+
         let mut actions = row().mt_auto();
         let remote = name.clone();
         let folder = path.clone();
         actions = actions.child(
-            self.button("browse", "Browse", true, cx, move |s, cx| {
+            self.icon_button("browse", "folder-open", "Browse", true, cx, move |s, cx| {
                 s.browse_to(&remote, &folder, "", cx)
             })
-            .flex_1(),
+            .flex_auto(),
         );
         if let Some(r) = route {
             let mut mount = row()
+                .mt_1()
+                .min_h(px(40.))
+                .mb_2()
                 .child(drive(
-                    if r.active.is_null() { t.muted } else { t.green },
+                    if r.active["status"] != "mounted" {
+                        t.secondary
+                    } else {
+                        t.green
+                    },
                     40.,
+                    t,
                 ))
                 .child(
                     col()
                         .flex_1()
                         .gap_0()
-                        .child(bold(r.name().to_owned()))
-                        .child(self.muted(r.point().to_owned())),
+                        .child(
+                            bold(r.name().to_owned())
+                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(15.)),
+                        )
+                        .child(
+                            self.muted(r.point().to_owned())
+                                .when(cfg!(windows), |d| d.font_family("Consolas")),
+                        ),
                 );
             if !r.profile.is_null() || self.data["daemon"]["mode"] == "managed" {
-                mount = mount.child(self.menu_trigger("mount-options", cx));
+                mount = mount.child(self.menu_trigger(
+                    "mount-options",
+                    "Mount options",
+                    cx,
+                    |cx| self.mount_menu(node.name(), r, cx),
+                ));
             }
             pane = pane.child(mount);
-            if self.view["dropdown"] == "mount-options" {
-                pane = pane.child(self.mount_menu(node, r, cx));
-            }
+
             actions = actions.child(
                 if !r.active.is_null() {
                     self.command("unmount", "Unmount", "unmount", json!([r.active["id"]]), cx)
@@ -294,13 +225,13 @@ impl Desktop {
                         cx,
                     )
                 }
-                .flex_1(),
+                .flex_auto(),
             );
         }
-        pane = pane.child(self.property("Remote path", format!("{name}:{path}")));
+        pane = pane.child(self.path_detail("Remote path", format!("{name}:{path}")));
         if encrypted {
             pane = pane.child(
-                self.property(
+                self.path_detail(
                     "Storage target",
                     node.remote["config"]["remote"]
                         .as_str()
@@ -311,7 +242,7 @@ impl Desktop {
         }
         if let Some(r) = route.filter(|r| !r.profile.is_null()) {
             pane = pane
-                .child(self.property("VFS cache", text(&r.profile["vfsCacheMode"])))
+                .child(self.property("VFS cache", mode_label(&r.profile["vfsCacheMode"])))
                 .child(self.property(
                     "Auto-mount",
                     if r.profile["autoMount"] == true {
@@ -326,7 +257,7 @@ impl Desktop {
         }
         if encrypted && !node.remote["filenameEncryption"].is_null() {
             pane = pane
-                .child(self.property("File names", text(&node.remote["filenameEncryption"])))
+                .child(self.property("File names", mode_label(&node.remote["filenameEncryption"])))
                 .child(self.property(
                     "Directory names",
                     if node.remote["directoryNameEncryption"] == true {
@@ -337,7 +268,7 @@ impl Desktop {
                 ));
         }
         let mut add = row().pt_4().border_t_1().border_color(t.border).child(
-            self.button("add-mount", "+ Add mount", false, cx, move |s, cx| {
+            self.icon_button("add-mount", "plus", "Add mount", false, cx, move |s, cx| {
                 s.open_mount(&name, Value::Null, cx)
             })
             .flex_1(),
@@ -345,9 +276,14 @@ impl Desktop {
         if root.remote["isCrypt"] != true {
             let target = root.name().to_owned();
             add = add.child(
-                self.button("add-vault", "Create vault", false, cx, move |s, _| {
-                    s.open_vault(&target, &Value::Null)
-                })
+                self.icon_button(
+                    "add-vault",
+                    "lock-keyhole",
+                    "Create vault",
+                    false,
+                    cx,
+                    move |s, _| s.open_vault(&target, &Value::Null),
+                )
                 .flex_1(),
             );
         }

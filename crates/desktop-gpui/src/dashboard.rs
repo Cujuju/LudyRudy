@@ -1,113 +1,55 @@
 mod drives;
+mod graph;
+mod summary;
 use super::*;
 use crate::storage::controls::{bold, text, time};
+use crate::storage::provider_name;
 
-fn provider_label(kind: &str) -> &str {
-    match kind {
-        "drive" => "Google Drive",
-        "b2" => "Backblaze B2",
-        "s3" => "S3",
-        "sftp" => "SFTP",
-        "crypt" => "Encrypted",
-        _ => kind,
-    }
-}
-fn logo(kind: &str, t: Theme) -> AnyElement {
-    match kind {
-        "drive" | "b2" | "s3" | "onedrive" | "dropbox" | "box" | "mega" => {
-            provider(kind, 16.).into_any_element()
+fn storage_provider<'a>(mut remote: &'a Value, remotes: &'a [Value]) -> &'a str {
+    let mut seen = HashSet::new();
+    while remote["isCrypt"] == true {
+        if !seen.insert(string(&remote["name"])) {
+            return "unknown";
         }
-        "sftp"=>art(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M2 3L7 8 2 13M8 13H15" stroke="{}" stroke-width="1.5" fill="none"/></svg>"#,hex(t.secondary))).size(px(16.)).into_any_element(),
-        _ => icon(
-            if kind == "crypt" {
-                "lock-keyhole"
+        let target = string(&remote["targetRemote"]);
+        if target.is_empty() {
+            return if remote["targetPath"].is_null() {
+                "unknown"
             } else {
-                "cloud"
-            },
-            16.,
-            t.accent_light,
-        )
-        .into_any_element(),
+                "local"
+            };
+        }
+        if let Some(kind) = target.strip_prefix(':') {
+            return kind;
+        }
+        let Some(next) = remotes.iter().find(|r| r["name"] == target) else {
+            return "unknown";
+        };
+        remote = next;
     }
+    remote["type"].as_str().unwrap_or("unknown")
 }
-impl Desktop {
-    pub(crate) fn graph(&self) -> AnyElement {
-        let t = self.theme;
-        let stats = &self.data["stats"];
-        let speed = stats["speed"].as_f64().unwrap_or_default();
-        let peak = self.speeds.iter().fold(1f64, |n, (_, s)| n.max(*s));
-        let now = self
-            .speeds
-            .back()
-            .map(|(t, _)| *t)
-            .unwrap_or_else(std::time::Instant::now);
-        let points = self
-            .speeds
-            .iter()
-            .map(|(time, value)| {
-                format!(
-                    "{:.1},{:.1}",
-                    600. - now.duration_since(*time).as_secs_f64() * 10.,
-                    96. - value / peak * 88.
-                )
-            })
-            .collect::<Vec<_>>();
-        let chart = art(format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="72" viewBox="0 0 600 100" preserveAspectRatio="none"><path d="M0 10H600 M0 52H600 M0 96H600" stroke="{}" stroke-dasharray="4 6"/><polyline points="{}" stroke="{}" stroke-width="2.5" fill="none"/><circle cx="596" cy="{}" r="4" fill="{}"/></svg>"##,
-            hex(t.border_strong),
-            points.join(" "),
-            hex(t.accent_light),
-            96. - speed / peak * 88.,
-            hex(t.accent_light)
-        ));
-        let compact = self.page == "Dashboard";
-        self.card()
-            .flex_1()
-            .min_h(px(125.))
-            .when(self.page == "Dashboard", |d| d.flex_basis(px(0.)))
-            .px_4()
-            .py_2()
-            .gap_1()
-            .bg(gpui::linear_gradient(
-                165.,
-                gpui::linear_color_stop(t.sunken, 0.),
-                gpui::linear_color_stop(t.surface, 1.),
-            ))
-            .child(
-                row()
-                    .child(icon("activity", 16., t.secondary))
-                    .child(self.muted("Transfer speed"))
-                    .when(compact, |d| {
-                        d.child(self.muted(format!(
-                            "· Cap {}",
-                            stats["bwLimit"].as_str().unwrap_or("off")
-                        )))
-                    })
-                    .child(
-                        bold(format!("{}/s", bytes(speed)))
-                            .ml_auto()
-                            .text_size(px(if compact { 15. } else { 25. })),
-                    ),
-            )
-            .child(
-                chart
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .object_fit(gpui::ObjectFit::Fill),
-            )
-            .child(
-                row()
-                    .justify_between()
-                    .child(self.muted(format!(
-                        "{} transferred",
-                        bytes(stats["bytes"].as_f64().unwrap_or_default())
-                    )))
-                    .child(self.muted("Last 60 seconds")),
-            )
-            .into_any_element()
-    }
 
+#[test]
+fn storage_provider_follows_crypt_targets_and_stops_at_cycles() {
+    let mut remotes = [
+        json!({"name":"a","isCrypt":true,"targetRemote":"b"}),
+        json!({"name":"b","isCrypt":true,"targetRemote":"base"}),
+        json!({"name":"base","type":"onedrive"}),
+    ];
+    assert_eq!(
+        provider_name(storage_provider(&remotes[0], &remotes)),
+        "OneDrive"
+    );
+    for (target, kind) in [("a", "unknown"), ("missing", "unknown"), (":s3", "s3")] {
+        remotes[1]["targetRemote"] = json!(target);
+        assert_eq!(storage_provider(&remotes[0], &remotes), kind);
+    }
+    remotes[1] = json!({"name":"b","isCrypt":true,"targetPath":"/data"});
+    assert_eq!(storage_provider(&remotes[0], &remotes), "local");
+}
+
+impl Desktop {
     fn dash_section(
         &self,
         label: &'static str,
@@ -133,6 +75,11 @@ impl Desktop {
                         h.child(
                             div()
                                 .id(format!("go-{p}"))
+                                .role(Role::Button)
+                                .aria_label(format!("View {}", p.to_lowercase()))
+                                .focusable()
+                                .tab_stop(true)
+                                .focus_visible(move |d| d.shadow(t.focus_ring()))
                                 .cursor_pointer()
                                 .text_color(t.accent_light)
                                 .on_click(cx.listener(move |s, _, _, cx| s.navigate(p, cx)))
@@ -142,7 +89,7 @@ impl Desktop {
             )
     }
 
-    pub(crate) fn dashboard(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn dashboard(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let mut page = col()
             .id("dashboard")
@@ -162,14 +109,15 @@ impl Desktop {
                     .py_2()
                     .gap_1()
                     .child(
-                        row()
-                            .child(icon("activity", 15., t.secondary))
-                            .child(bold(text(&item["name"]))),
+                        row().child(icon("activity", 15., t.accent_light)).child(
+                            bold(text(&item["name"]))
+                                .when(cfg!(windows), |d| d.font_family("Consolas")),
+                        ),
                     )
                     .child(self.muted(format!(
-                        "{}/s / {} transferred",
-                        bytes(item["speed"].as_f64().unwrap_or_default()),
-                        bytes(item["bytes"].as_f64().unwrap_or_default())
+                        "{} / {} transferred",
+                        graph::speed(&item["speed"]),
+                        crate::storage::controls::size(&item["bytes"])
                     )))
                     .child(self.bar(
                         item["bytes"].as_f64().unwrap_or_default(),
@@ -181,48 +129,32 @@ impl Desktop {
             activity = activity.child(self.muted("No active transfers.").p_4())
         }
         let mut storage = self.dash_section("Remotes and storage", Some("Storage"), cx);
-        for r in remotes {
-            let name = text(&r["name"]);
-            let kind = string(&r["type"]);
-            let quota = self.answer("quota");
-            let checked = self.view["quota"] == name && quota["total"].is_number();
-            storage = storage.child(
+        if remotes.is_empty() {
+            storage = storage.child(if self.data["daemon"]["state"] == "running" {
                 row()
-                    .px_4()
-                    .min_h(px(28.))
-                    .border_b_1()
-                    .border_color(t.border)
-                    .child(logo(kind, t))
-                    .child(bold(name.clone()))
-                    .child(self.muted(provider_label(kind).to_owned()))
-                    .when(kind == "crypt", |b| {
-                        b.child(self.muted(format!(
-                            "{}:{}",
-                            string(&r["targetRemote"]),
-                            string(&r["targetPath"])
-                        )))
-                    })
+                    .p_4()
+                    .flex_wrap()
+                    .child(self.muted(if self.data["stale"]["remotes"].is_null() {
+                        "No remotes connected yet."
+                    } else {
+                        "Remote status is temporarily unavailable."
+                    }))
                     .child(
-                        div()
-                            .id(format!("quota-{name}"))
-                            .ml_auto()
-                            .text_color(t.accent_light)
-                            .cursor_pointer()
-                            .text_size(px(12.))
-                            .child(if checked {
-                                format!(
-                                    "{} free",
-                                    bytes(quota["free"].as_f64().unwrap_or_default())
-                                )
-                            } else {
-                                "Check quota".to_owned()
-                            })
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.results.remove("quota");
-                                s.view["quota"] = json!(name);
-                                s.invoke("quota", json!([name]), cx)
-                            })),
-                    ),
+                        self.button("dashboard-add-remote", "Add remote", false, cx, |s, cx| {
+                            s.open_remote(Value::Null, cx)
+                        }),
+                    )
+            } else {
+                self.muted("Connect to rclone to see configured remotes.")
+                    .p_4()
+            });
+        }
+        for (i, r) in remotes.iter().enumerate() {
+            storage = storage.child(
+                self.storage_row(r, window, cx)
+                    .when(i + 1 < remotes.len(), |d| {
+                        d.border_b_1().border_color(t.border)
+                    }),
             );
         }
         let mut runs = self.dash_section("Recent job runs", None, cx);
@@ -236,12 +168,25 @@ impl Desktop {
                 .find(|j| j["id"] == run["jobId"]);
             runs = runs.child(
                 row()
-                    .p_3()
+                    .flex_wrap()
+                    .px_4()
+                    .py_1()
+                    .text_size(px(12.))
+                    .child(icon("hard-drive", 15., t.accent_light))
                     .child(bold(
                         job.map(|j| text(&j["name"]))
                             .unwrap_or_else(|| "Deleted job".into()),
                     ))
-                    .child(text(&run["state"]))
+                    .child(self.chip(
+                        {
+                            let mut label = text(&run["state"]);
+                            if let Some(first) = label.get_mut(..1) {
+                                first.make_ascii_uppercase();
+                            }
+                            label
+                        },
+                        false,
+                    ))
                     .child(self.muted(time(&run["startedAt"], true))),
             );
         }
@@ -249,17 +194,17 @@ impl Desktop {
             .child(
                 row()
                     .flex_none()
-                    .h(px(138.))
+                    .h((window.viewport_size().height * 0.16).clamp(px(112.), px(160.)))
                     .items_stretch()
-                    .child(self.graph())
-                    .child(activity),
+                    .child(col().flex_1().min_w_0().child(self.graph()))
+                    .child(col().flex_1().min_w_0().child(activity)),
             )
             .when_some(self.prerequisites(cx), |d, b| d.child(b))
             .child(
                 row()
                     .items_stretch()
                     .flex_1()
-                    .min_h(px(120.))
+                    .min_h(px(96.))
                     .child(storage)
                     .child(runs),
             )

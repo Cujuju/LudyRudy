@@ -1,6 +1,9 @@
 use super::*;
 impl Desktop {
     pub(crate) fn logo(&self, kind: &str, side: f32) -> AnyElement {
+        if kind == "sftp" {
+            return icon("terminal", side, self.theme.secondary).into_any_element();
+        }
         let name = match kind {
             "google photos" | "googlephotos" => "google-photos",
             "google cloud storage" | "googlecloudstorage" => "google-cloud-storage",

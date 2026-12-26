@@ -17,6 +17,7 @@ impl Desktop {
         }
     }
     pub(super) fn sync_browser_session(&mut self) {
+        self.load_drive_tip();
         let daemon = &self.data["daemon"];
         let session = json!([
             daemon["sessionId"],
@@ -172,7 +173,6 @@ impl Desktop {
         Some(match self.panel? {
             "saveJob" => self.job_editor(cx),
             "uploadFiles" => self.upload_conflicts(cx),
-            "bandwidthLimit" => self.bandwidth_editor(cx),
             "saveMountProfile" => self.mount_editor(cx),
             "createCryptRemote" => self.crypt_editor(cx),
             "createRemote" | "updateRemote" => self.remote_editor(cx),

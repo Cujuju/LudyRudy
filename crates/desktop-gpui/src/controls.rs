@@ -45,15 +45,25 @@ pub(crate) fn art(data: String) -> Img {
 pub(crate) fn hex(color: Hsla) -> String {
     format!("#{:06x}", u32::from(gpui::Rgba::from(color)) >> 8)
 }
-pub(crate) fn drive(color: Hsla, size: f32) -> AnyElement {
+pub(crate) fn drive(color: Hsla, size: f32, t: Theme) -> AnyElement {
+    let led = hex(if color == t.secondary {
+        t.secondary
+    } else {
+        t.green
+    });
     let color = hex(color);
+    let input = hex(t.input);
+    let edge = hex(t.secondary);
+    let face = hex(t.border_strong);
+    let bg = hex(t.background);
+    let text = hex(t.text);
     art(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="70" viewBox="0 0 80 70">
-    <defs><linearGradient id="top" x2="0" y2="1"><stop stop-color="{color}"/><stop offset="1" stop-color="#1e2334"/></linearGradient>
-    <linearGradient id="face" x2="0" y2="1"><stop stop-color="#3b4256"/><stop offset="1" stop-color="#0d0d0d"/></linearGradient></defs>
-    <path d="M4 43 14 14Q16 8 23 8H57Q64 8 66 14L76 43Z" fill="url(#top)" stroke="#8f97ab"/>
-    <rect x="4" y="36" width="72" height="24" rx="8" fill="url(#face)" stroke="#8f97ab" stroke-width="2"/>
-    <path d="M16 48H41" stroke="#0d0d0d" stroke-width="4" stroke-linecap="round"/>
-    <circle cx="62" cy="48" r="3" fill="{color}"/><path d="M32 23h16" stroke="white" opacity=".6" stroke-width="2.5" stroke-linecap="round"/></svg>"##))
+    <defs><linearGradient id="top" x2="0" y2="1"><stop stop-color="{color}"/><stop offset="1" stop-color="{input}"/></linearGradient>
+    <linearGradient id="face" x2="0" y2="1"><stop stop-color="{face}"/><stop offset="1" stop-color="{bg}"/></linearGradient></defs>
+    <path d="M4 43 14 14Q16 8 23 8H57Q64 8 66 14L76 43Z" fill="url(#top)" stroke="{edge}"/>
+    <rect x="4" y="36" width="72" height="24" rx="8" fill="url(#face)" stroke="{edge}" stroke-width="2"/>
+    <path d="M16 48H41" stroke="{bg}" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="62" cy="48" r="3" fill="{led}"/><path d="M32 23h16" stroke="{text}" opacity=".6" stroke-width="2.5" stroke-linecap="round"/></svg>"##))
     .w(px(size)).h(px(size*70./80.)).flex_none().into_any_element()
 }
 
@@ -94,20 +104,46 @@ impl Desktop {
             .justify_center()
             .flex_none()
             .h(px(32.))
-            .px(px(10.))
+            .px_3()
             .rounded(px(6.))
             .cursor_pointer()
             .border_1()
             .border_color(if primary { t.accent } else { t.border_strong })
             .bg(if primary { t.accent } else { t.input })
             .text_color(if primary { t.on_accent } else { t.text })
-            .hover(move |s| s.bg(if primary { t.accent_light } else { t.hover }))
-            .focus_visible(move |s| s.border_2().border_color(t.accent_light))
+            .when(primary, |s| s.font_weight(FontWeight::SEMIBOLD))
+            .hover(move |s| {
+                s.bg(if primary {
+                    Hsla::from(t.accent.to_rgb().blend(t.text.opacity(0.1).into()))
+                } else {
+                    t.hover
+                })
+            })
+            .focus_visible(move |s| s.shadow(t.focus_ring()))
             .on_click(cx.listener(move |s, _, _, cx| {
                 action(s, cx);
                 cx.notify()
             }))
             .when(!label.is_empty(), |b| b.child(label))
+    }
+
+    pub(crate) fn icon_button(
+        &self,
+        id: impl Into<SharedString>,
+        icon_name: &str,
+        label: impl Into<SharedString>,
+        primary: bool,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let color = if primary {
+            self.theme.on_accent
+        } else {
+            self.theme.text
+        };
+        self.button(id, label, primary, cx, action)
+            .flex_row_reverse()
+            .child(icon(icon_name, 14., color))
     }
 
     pub(crate) fn drawer(

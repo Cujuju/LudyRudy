@@ -1,121 +1,6 @@
 use super::*;
 
 impl Desktop {
-    pub(super) fn file_details(
-        &self,
-        entry: &Rc<Entry>,
-        managed: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let t = self.theme;
-        let data = &entry.data;
-        let name = text(&data["name"]);
-        let dir = &self.browser_state.dir;
-        let mut reference = json!({"parent":dir,"name":name});
-        if !data["id"].is_null() {
-            reference["id"] = data["id"].clone();
-        }
-        let mut actions = row();
-        if entry.folder {
-            let entry = entry.clone();
-            actions = actions.child(
-                self.button("open", "Open", true, cx, move |s, _| s.enter_folder(&entry))
-                    .flex_1(),
-            );
-        } else {
-            let file = reference.clone();
-            actions = actions.child(
-                self.button("download", "Download", true, cx, move |s, cx| {
-                    s.download(file.clone(), cx)
-                })
-                .flex_1()
-                .when(!managed, |b| b.opacity(0.55)),
-            );
-        }
-        let draft = json!({"base":reference,"path":data["path"]});
-        let method = if entry.folder {
-            "moveDirectory"
-        } else {
-            "moveFile"
-        };
-        let question = if entry.folder {
-            format!("Delete {name} and everything inside it?")
-        } else {
-            format!("Delete {name}?")
-        };
-        actions = actions
-            .child(
-                self.button("rename", "", false, cx, move |s, _| {
-                    s.edit_panel(method, draft.clone())
-                })
-                .aria_label("Rename or move")
-                .child(icon("pencil", 15., t.text)),
-            )
-            .child(
-                self.confirm_action(
-                    "delete-entry",
-                    "",
-                    question,
-                    if entry.folder { "purge" } else { "deleteFile" },
-                    json!([reference]),
-                    cx,
-                )
-                .aria_label("Delete")
-                .child(icon("trash-2", 15., t.red_light)),
-            );
-        let mut pane = self
-            .sidebar_details("file-inspector")
-            .child(self.muted(if entry.folder {
-                "FOLDER DETAILS"
-            } else {
-                "FILE DETAILS"
-            }))
-            .child(
-                self.card()
-                    .h(px(178.))
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .child(entry.preview(t, true)),
-            )
-            .child(
-                col()
-                    .gap_2()
-                    .child(bold(name).text_size(px(19.)))
-                    .child(self.muted(format!(
-                        "{}:{}",
-                        string(&dir["remote"]),
-                        string(&data["path"])
-                    ))),
-            )
-            .child(actions)
-            .child(
-                bold("Information")
-                    .pt_4()
-                    .border_t_1()
-                    .border_color(t.border),
-            )
-            .child(self.property("Kind", entry.kind));
-        if !entry.folder {
-            pane = pane.child(self.property("Size", size(&data["size"])));
-        }
-        pane = pane.child(self.property("Modified", time(&data["modTime"], true)));
-        for (key, label) in [("mimeType", "MIME type"), ("tier", "Tier")] {
-            if !string(&data[key]).is_empty() {
-                pane = pane.child(self.property(label, text(&data[key])));
-            }
-        }
-        if !managed {
-            pane = pane.child(
-                self.muted("Uploads and downloads require the managed daemon.")
-                    .mt_auto()
-                    .p_3()
-                    .bg(t.background)
-                    .rounded_md(),
-            );
-        }
-        pane
-    }
     pub(super) fn path_editor(&self, method: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let title = if method == "mkdir" {
             "Create folder"
@@ -242,7 +127,7 @@ impl Desktop {
             cx,
         )
     }
-    fn download(&mut self, entry: Value, cx: &mut Context<Self>) {
+    pub(super) fn download(&mut self, entry: Value, cx: &mut Context<Self>) {
         if self.data["daemon"]["mode"] != "managed" {
             return;
         }

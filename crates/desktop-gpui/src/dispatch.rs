@@ -1,5 +1,23 @@
 use super::*;
-use ludyrudy_core::operations;
+use ludyrudy_core::{operations, rc::Client};
+
+const SESSION_CHANGED: &str = "The daemon session changed. Reopen this view and try again.";
+
+// Keep polling, restart and unrelated reads responsive while a provider is slow.
+pub(crate) async fn remote_read(
+    engine: &Mutex<Engine>,
+    expected: &Value,
+    read: impl AsyncFnOnce(Client) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let client = {
+        let engine = engine.lock().await;
+        if expected != engine.session() {
+            return Err(SESSION_CHANGED.into());
+        }
+        engine.client().ok_or("Connect to rclone first.")?
+    };
+    read(client).await
+}
 
 impl Desktop {
     pub(crate) fn invoke(&mut self, method: &'static str, args: Value, cx: &mut Context<Self>) {
@@ -17,12 +35,24 @@ impl Desktop {
         let engine = self.engine.clone();
         let session = self.data["daemon"]["sessionId"].clone();
         let expected = session.clone();
+        let windows = self.data["daemon"]["hostPlatform"] == "win32";
         if matches!(method, "stopDaemon" | "restartDaemon") {
             self.cancel_read("browse");
             self.cancel_read("quota");
         }
         self.pending.insert(method);
         let work = tokio_bridge::spawn(cx, async move {
+            if read {
+                let result = remote_read(&engine, &expected, async |client| {
+                    if method == "browse" {
+                        operations::browse(&client, &args[0]).await
+                    } else {
+                        operations::quota(&client, &args[0], windows).await
+                    }
+                })
+                .await;
+                return Ok::<_, String>((result, None, vec![]));
+            }
             let mut engine = engine.lock().await;
             if expected != *engine.session()
                 && !matches!(
@@ -37,16 +67,7 @@ impl Desktop {
                         | "updateUpdates"
                 )
             {
-                return Err("The daemon session changed. Reopen this view and try again.".into());
-            }
-            if read && method == "browse" {
-                let client = engine.client().ok_or("Connect to rclone first.")?;
-                drop(engine);
-                return Ok::<_, String>((
-                    operations::browse(&client, &args[0]).await,
-                    None,
-                    vec![],
-                ));
+                return Err(SESSION_CHANGED.into());
             }
             let result = match method {
                 "initialize" if engine.auto_start() => engine.start().await.map(|_| Value::Null),
@@ -54,17 +75,16 @@ impl Desktop {
                 "openAuth" => engine.invoke("authStatus", args).await,
                 _ => engine.invoke(method, args).await,
             };
-            let snapshot = if read
-                || matches!(
-                    method,
-                    "authStatus"
-                        | "openAuth"
-                        | "generateSecret"
-                        | "completedTransfers"
-                        | "remoteEditor"
-                        | "remoteFeatures"
-                        | "unusedDriveLetters"
-                ) {
+            let snapshot = if matches!(
+                method,
+                "authStatus"
+                    | "openAuth"
+                    | "generateSecret"
+                    | "completedTransfers"
+                    | "remoteEditor"
+                    | "remoteFeatures"
+                    | "unusedDriveLetters"
+            ) {
                 None
             } else {
                 Some(engine.snapshot().await)
@@ -88,7 +108,12 @@ impl Desktop {
                     };
                     if let Some(next) = state {
                         let changed = next != s.data;
+                        let previous = (method == "updateUpdates")
+                            .then(|| s.data["settings"]["updates"].clone());
                         s.data = next;
+                        if let Some(previous) = previous {
+                            s.update_preferences_changed(&previous, cx);
+                        }
                         if changed || !events.is_empty() {
                             s.deliver(events, cx);
                         }
@@ -131,9 +156,6 @@ impl Desktop {
                                     cx.open_with_system(path.as_ref())
                                 }
                             }
-                            "setConfigPassword" => {
-                                s.fields.remove("password");
-                            }
                             "poll" => return,
                             _ => {}
                         }
@@ -157,4 +179,32 @@ impl Desktop {
         self.tasks.remove(key);
         self.pending.remove(key);
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn quota_does_not_block_engine_and_rejects_stale_sessions() {
+    let mut demo = Engine::new(true).unwrap();
+    demo.start().await.unwrap();
+    let session = demo.session().clone();
+    let engine = Mutex::new(demo);
+    let quota = remote_read(&engine, &session, async |client| {
+        let _poll = engine
+            .try_lock()
+            .expect("provider read retained the engine lock");
+        operations::quota(&client, &json!("gdrive"), true).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(quota["used"], 42_u64 << 30);
+    let stale = remote_read(&engine, &Value::Null, async |_| {
+        panic!("stale read reached provider")
+    })
+    .await;
+    assert_eq!(stale.unwrap_err(), SESSION_CHANGED);
+    let invalid = remote_read(&engine, &session, async |client| {
+        operations::quota(&client, &json!("C"), true).await
+    })
+    .await;
+    assert_eq!(invalid.unwrap_err(), "Invalid rclone remote name.");
 }

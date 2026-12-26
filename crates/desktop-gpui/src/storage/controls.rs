@@ -3,8 +3,8 @@ use super::*;
 pub(crate) const INSPECTOR_WIDTH: f32 = 290.;
 pub(crate) fn title(label: &'static str) -> Div {
     div()
-        .text_size(px(30.))
-        .line_height(px(36.))
+        .text_size(px(25.))
+        .line_height(px(30.))
         .font_weight(FontWeight::BOLD)
         .child(label)
 }
@@ -16,7 +16,7 @@ pub(crate) fn time(v: &Value, full: bool) -> String {
         .map(|dt| {
             dt.with_timezone(&chrono::Local)
                 .format(if full {
-                    "%b %-d, %Y, %-I:%M %p"
+                    crate::clock::date_time()
                 } else {
                     "%b %-d, %Y"
                 })

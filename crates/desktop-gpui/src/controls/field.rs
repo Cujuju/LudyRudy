@@ -60,6 +60,9 @@ impl Desktop {
         };
         let id = key.to_owned();
         let multiline = matches!(key, "excludes" | "extraFlags");
+        let search = matches!(key, "filter" | "log-search");
+        let search_icon = 14.;
+        let inset = if search { 12. + search_icon + 8. } else { 12. };
         let key = id.clone();
         let handle = self
             .field_handles
@@ -92,8 +95,8 @@ impl Desktop {
         .absolute()
         .top_0()
         .bottom_0()
-        .left_2()
-        .right_2();
+        .left(px(inset))
+        .right_3();
         row()
             .id(format!("field-{key}"))
             .track_focus(&handle)
@@ -109,7 +112,10 @@ impl Desktop {
             .min_w(px(60.))
             .min_h(px(32.))
             .gap_0()
-            .px_2()
+            .px_3()
+            .when(search, |d| {
+                d.child(icon("search", search_icon, t.secondary).mr_2())
+            })
             .rounded(px(6.))
             .bg(t.input)
             .border_1()
@@ -195,7 +201,12 @@ impl Desktop {
             }))
             .when(text.is_empty(), |b| {
                 b.when(focused, |b| b.child(div().w_px().h(px(16.)).bg(t.text)))
-                    .child(div().text_color(t.secondary).child(placeholder.to_owned()))
+                    .child(
+                        div()
+                            .text_color(t.text)
+                            .italic()
+                            .child(placeholder.to_owned()),
+                    )
             })
             .when(!text.is_empty(), |b| {
                 let anchor = if selected {

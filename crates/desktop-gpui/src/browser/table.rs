@@ -3,11 +3,13 @@ use super::*;
 const ROW_HEIGHT: f32 = 53.;
 const METADATA_WIDTH: f32 = 88.;
 const MODIFIED_WIDTH: f32 = 128.;
+const SHELF_HEADING_HEIGHT: f32 = 23.;
 
 // UniformList lays each row out as a separate root. Give it the same containing width and insets as the header.
 fn file_strip() -> Div {
     row()
         .w_full()
+        .gap_0()
         .pl_4()
         .border_1()
         .border_color(gpui::transparent_black())
@@ -15,17 +17,15 @@ fn file_strip() -> Div {
 
 const NAME_MIN: f32 = 96.;
 const STRIP_INSETS: f32 = 18.;
-const COLUMN_GAP: f32 = 8.;
 fn table_width(columns: [bool; 8]) -> f32 {
     let mut minimum = NAME_MIN + STRIP_INSETS;
     for (i, (key, _)) in COLUMNS.iter().enumerate().skip(1) {
         if columns[i] {
-            minimum += COLUMN_GAP
-                + if *key == "modTime" {
-                    MODIFIED_WIDTH
-                } else {
-                    METADATA_WIDTH
-                };
+            minimum += if *key == "modTime" {
+                MODIFIED_WIDTH
+            } else {
+                METADATA_WIDTH
+            };
         }
     }
     minimum
@@ -33,8 +33,8 @@ fn table_width(columns: [bool; 8]) -> f32 {
 fn cell(key: &str) -> Div {
     match key {
         "name" => div().flex_1().min_w(px(NAME_MIN)),
-        "modTime" => div().flex_none().w(px(MODIFIED_WIDTH)),
-        _ => div().flex_none().w(px(METADATA_WIDTH)),
+        "modTime" => div().flex_none().px_2().w(px(MODIFIED_WIDTH)),
+        _ => div().flex_none().px_2().w(px(METADATA_WIDTH)),
     }
     .truncate()
 }
@@ -74,20 +74,27 @@ impl Desktop {
         if folders > 0 {
             let mut shelf = row()
                 .mt_4()
-                .child(self.button(
-                    "folders",
-                    if l.collapsed {
-                        "›  Folders"
-                    } else {
-                        "⌄  Folders"
-                    },
-                    false,
-                    cx,
-                    |s, _| {
+                .child(
+                    self.button("folders", "", false, cx, |s, _| {
                         let l = &mut s.browser_state.listing;
                         l.collapsed = !l.collapsed;
-                    },
-                ))
+                    })
+                    .aria_label("Folders")
+                    .bg(gpui::transparent_black())
+                    .border_0()
+                    .px_0()
+                    .h(px(SHELF_HEADING_HEIGHT))
+                    .child(icon(
+                        if l.collapsed {
+                            "chevron-right"
+                        } else {
+                            "chevron-down"
+                        },
+                        14.,
+                        t.text,
+                    ))
+                    .child(bold("Folders").text_size(px(15.))),
+                )
                 .child(self.muted(folders.to_string()));
             if folders > FOLDER_LIMIT {
                 shelf = shelf.child(
@@ -123,21 +130,34 @@ impl Desktop {
                 );
             }
         }
-        let mut line = row().mt_2();
+        let mut line = row()
+            .mt_2()
+            .when(folders == 0, |d| d.mt_4())
+            .mb_1()
+            .h(px(22.));
         if !l.show_folders {
             line = line
-                .child(bold("Files"))
+                .child(bold("Files").text_size(px(15.)))
                 .child(self.muted(l.files.len().to_string()));
         }
         pane = pane.child(
             line.child(
-                self.button("columns", "Columns", false, cx, |s, _| {
+                self.button("columns", "", false, cx, |s, _| {
                     s.view["dropdown"] = if s.view["dropdown"] == "columns" {
                         Value::Null
                     } else {
                         json!("columns")
                     };
                 })
+                .aria_label("Columns")
+                .bg(gpui::transparent_black())
+                .border_0()
+                .px_0()
+                .h(px(22.))
+                .text_color(t.secondary)
+                .text_size(px(12.))
+                .child(icon("columns-3", 14., t.secondary))
+                .child("Columns")
                 .ml_auto(),
             ),
         );
@@ -146,9 +166,10 @@ impl Desktop {
         }
         let columns = l.columns();
         let mut header = file_strip()
-            .h(px(32.))
+            .h(px(34.))
             .rounded_md()
             .bg(t.sunken)
+            .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(11.))
             .text_color(t.secondary);
         for (i, (key, label)) in COLUMNS
@@ -172,6 +193,9 @@ impl Desktop {
                     .role(Role::Button)
                     .aria_label(label)
                     .cursor_pointer()
+                    .focus_visible(|s| s.underline())
+                    .when(i == l.sort, |d| d.text_color(t.text))
+                    .hover(move |s| s.text_color(t.text))
                     .child(format!("{label}{arrow}"))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.browser_state.listing.choose_sort(i);
@@ -232,7 +256,15 @@ impl Desktop {
                             .flex()
                             .gap_2()
                             .items_center()
-                            .child(entry.art(t, 20.))
+                            .child(
+                                row()
+                                    .size(px(28.))
+                                    .flex_none()
+                                    .justify_center()
+                                    .bg(t.hover)
+                                    .rounded_md()
+                                    .child(entry.art(t, 20.)),
+                            )
                             .child(bold(text(&entry.data["name"])).truncate()),
                     );
                     for (i, (key, _)) in COLUMNS.iter().enumerate().skip(1) {
@@ -264,7 +296,7 @@ fn table_viewport(min: f32, header: Div, list: impl IntoElement) -> Stateful<Div
         .overflow_x_scroll()
         .child(
             col()
-                .gap_2()
+                .gap_0()
                 .size_full()
                 .min_w(px(min))
                 .child(header.flex_none())
@@ -302,6 +334,12 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, _| Alignment);
         cx.update(|w, cx| w.draw(cx).clear(cx));
         assert_eq!(cx.debug_bounds("file").unwrap().size.width, px(WIDTH));
+        let header = cx.debug_bounds("header").unwrap();
+        assert_eq!(cx.debug_bounds("file").unwrap().origin.y, header.bottom());
+        assert_eq!(
+            cx.debug_bounds("file-type").unwrap().size.width,
+            px(METADATA_WIDTH)
+        );
         assert_eq!(
             cx.debug_bounds("file-type").unwrap().origin.x,
             cx.debug_bounds("header-type").unwrap().origin.x

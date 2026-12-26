@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod assets;
 mod browser;
+mod clock;
 mod controls;
 mod dashboard;
 mod dispatch;
@@ -10,10 +11,12 @@ mod notice;
 mod onboarding;
 mod platform;
 mod settings;
+mod smoke;
 mod storage;
 mod theme;
 mod tokio_bridge;
 mod transfers;
+mod updates;
 mod window_state;
 
 use controls::*;
@@ -41,8 +44,13 @@ const PAGES: [&str; 6] = [
     "Settings",
 ];
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+const VERSION: &str = match option_env!("LUDYRUDY_BUILD_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 struct Desktop {
+    updates: updates::Updater,
     notices: gpui::Entity<notice::Overlay>,
     engine: Arc<Mutex<Engine>>,
     data: Value,
@@ -88,6 +96,7 @@ impl Desktop {
         let main = window.window_handle();
         let notices = cx.new(|cx| notice::Overlay::new(main, cx));
         Self {
+            updates: updates::Updater::default(),
             notices,
             engine,
             data,
@@ -147,6 +156,8 @@ impl Desktop {
             tray.sync(&data);
         }
         let mut app = Self::with_state(engine, data, tray, demo, window, cx);
+        #[cfg(windows)]
+        platform::observe_minimize(window, cx);
         if !demo {
             Self::observe_position(window, cx);
         }
@@ -161,6 +172,7 @@ impl Desktop {
                 cx.background_executor().timer(POLL_INTERVAL).await;
                 if this
                     .update(cx, |s, cx| {
+                        s.tick_updates(cx);
                         if s.pending.is_empty() {
                             s.invoke("poll", json!([]), cx);
                         }
@@ -195,7 +207,9 @@ impl Desktop {
 
     fn close(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.persist_position(w);
-        if self.tray.is_some() && self.data["settings"]["general"]["closeToTray"] == true {
+        if cfg!(target_os = "macos")
+            || (self.tray.is_some() && self.data["settings"]["general"]["closeToTray"] == true)
+        {
             platform::hide(w, cx);
         } else {
             self.shutdown(false, cx);
@@ -203,15 +217,32 @@ impl Desktop {
     }
 
     fn shutdown(&mut self, restart: bool, cx: &mut Context<Self>) {
+        let install = self.data["settings"]["updates"]["autoInstall"] == "restart";
+        self.finish(restart, install, cx);
+    }
+
+    fn finish(&mut self, restart: bool, install: bool, cx: &mut Context<Self>) {
         if self.quitting {
             return;
         }
         self.quitting = true;
         // GPUI gives quit observers only 200 ms. Let rclone finish unmounting before quitting.
         let engine = self.engine.clone();
-        let stop = tokio_bridge::spawn(cx, async move { engine.lock().await.stop().await });
+        let staged = if install {
+            self.updates.take_ready()
+        } else {
+            None
+        };
+        let applying = staged.is_some();
+        let stop = tokio_bridge::spawn(cx, async move {
+            engine.lock().await.stop().await;
+            if let Some(update) = staged {
+                update.install(restart)?;
+            }
+            Ok::<_, String>(())
+        });
         cx.spawn(async move |this, cx| {
-            if let Err(error) = stop.await {
+            if let Err(error) = stop.await.map_err(|e| e.to_string()).and_then(|r| r) {
                 let _ = this.update(cx, |s, cx| {
                     s.error = Some(error.to_string());
                     s.quitting = false;
@@ -220,7 +251,7 @@ impl Desktop {
                 return;
             }
             cx.update(|cx| {
-                if restart {
+                if restart && !applying {
                     cx.set_restart_arguments(std::env::args_os().skip(1).collect());
                     cx.restart();
                 } else {
@@ -233,17 +264,30 @@ impl Desktop {
 }
 
 fn main() -> std::process::ExitCode {
+    if std::env::args_os().any(|arg| arg == "--version") {
+        println!("LudyRudy {VERSION} (GPUI)");
+        return std::process::ExitCode::SUCCESS;
+    }
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            platform::startup_error(&error);
+            if std::env::args_os().any(|arg| arg == "--smoke") {
+                eprintln!("{error}");
+            } else {
+                platform::startup_error(&error);
+            }
             std::process::ExitCode::FAILURE
         }
     }
 }
 
 fn run() -> Result<(), String> {
-    let demo = std::env::args_os().any(|arg| arg == "--demo");
+    let smoke = std::env::args_os().any(|arg| arg == "--smoke");
+    let demo = smoke || std::env::args_os().any(|arg| arg == "--demo");
+    let result = std::rc::Rc::new(std::cell::RefCell::new(Err(
+        "Native window did not finish startup.".to_string(),
+    )));
+    let outcome = result.clone();
     let _temporary = if demo {
         let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
         profile::init_dir(temp.path().to_owned())?;
@@ -259,12 +303,13 @@ fn run() -> Result<(), String> {
     let start_minimized = settings["general"]["startMinimized"] == true
         || std::env::args_os().any(|arg| arg == "--login-minimized");
     let engine = Arc::new(Mutex::new(engine));
-    gpui_platform::application()
+    instance
+        .application()
         .with_assets(assets::Assets)
         .run(move |cx| {
             notice::register(cx);
             if let Err(error) = tokio_bridge::init(cx) {
-                platform::startup_error(&error.to_string());
+                *outcome.borrow_mut() = Err(error.to_string());
                 cx.quit();
                 return;
             }
@@ -277,10 +322,13 @@ fn run() -> Result<(), String> {
                 }
             })
             .detach();
+            let (bounds, display_id) = window_state::load(demo, cx);
             let options = WindowOptions {
+                app_id: Some(platform::APP_ID.into()),
+                display_id,
                 show: !start_minimized || cfg!(target_os = "linux"),
                 focus: !start_minimized,
-                window_bounds: Some(window_state::load(demo, cx)),
+                window_bounds: Some(bounds),
                 window_min_size: Some(gpui::size(
                     px(window_state::MIN_WIDTH),
                     px(window_state::MIN_HEIGHT),
@@ -299,16 +347,22 @@ fn run() -> Result<(), String> {
                 let handle = match opening.await {
                     Ok(h) => h,
                     Err(e) => {
-                        platform::startup_error(&format!("Could not open LudyRudy: {e}"));
+                        *outcome.borrow_mut() = Err(format!("Could not open LudyRudy: {e}"));
                         cx.update(|cx| cx.quit());
                         return;
                     }
                 };
-                platform::listen(instance, handle, start_minimized, cx).await;
+                if smoke {
+                    *outcome.borrow_mut() = smoke::run(handle, cx).await;
+                    cx.update(|cx| cx.quit());
+                } else {
+                    *outcome.borrow_mut() = Ok(());
+                    platform::listen(instance, handle, start_minimized, cx).await;
+                }
             })
             .detach();
         });
-    Ok(())
+    result.borrow().clone()
 }
 
 #[cfg(test)]

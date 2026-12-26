@@ -8,3 +8,4 @@ pub mod operations;
 pub mod prereqs;
 pub mod profile;
 pub mod rc;
+pub mod updates;

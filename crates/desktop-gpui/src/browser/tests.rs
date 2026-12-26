@@ -1,6 +1,31 @@
 use super::*;
 
 #[gpui::test]
+fn attached_note_wraps_inside_inspector(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    app.update(cx, |s, cx| {
+        s.data["settings"]["general"]["sidebarCollapsed"] = json!(true);
+        s.data["daemon"]["mode"] = json!("attached");
+        s.browse_to("gdrive", "", "", cx);
+        s.browser_state
+            .remember_listing(json!([{"name":"schedule.pdf","path":"schedule.pdf"}]));
+        s.browser_state.loaded = true;
+        s.browser_state.quota_remote = "gdrive".into();
+    });
+    cx.update(|w, cx| {
+        w.resize(gpui::size(px(1280.), px(860.)));
+        w.bounds_changed(cx);
+        w.draw(cx).clear(cx);
+    });
+    let inspector = cx.debug_bounds("file-inspector").unwrap();
+    let note = cx.debug_bounds("transfer-note").unwrap();
+    assert_eq!(inspector.right(), px(1280.));
+    assert_eq!(inspector.bottom(), px(860.));
+    assert!(note.right() < inspector.right(), "{note:?}");
+    assert!(note.size.height >= px(36.), "{note:?}");
+}
+
+#[gpui::test]
 fn dashboard_and_transfer_targets_survive_reconciliation(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(Desktop::fixture);
     view.update(cx,|s,cx|{

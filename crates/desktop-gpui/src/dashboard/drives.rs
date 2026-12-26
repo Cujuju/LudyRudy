@@ -67,16 +67,12 @@ impl<'a> Route<'a> {
             .iter()
             .find(|r| r["name"] == remote)
             .unwrap_or(&Value::Null);
-        let underlying = remotes
-            .iter()
-            .find(|item| item["name"] == r["targetRemote"])
-            .unwrap_or(r);
         let target = if r["isCrypt"] == true {
-            format!(
-                "{}:{}",
-                string(&r["targetRemote"]),
-                string(&r["targetPath"])
-            )
+            r["config"]["remote"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Unavailable")
+                .to_owned()
         } else {
             format!("{remote}:{path}")
         };
@@ -92,7 +88,7 @@ impl<'a> Route<'a> {
             remote: remote.into(),
             path: path.into(),
             target,
-            kind: text(&underlying["type"]),
+            kind: storage_provider(r, remotes).to_owned(),
         }
     }
     fn active(&self) -> bool {
@@ -160,7 +156,7 @@ impl Desktop {
             )
             .child(
                 row()
-                    .child(drive(r.color(t), 24.))
+                    .child(drive(r.color(t), 24., t))
                     .child(bold(r.name.clone()))
                     .child(
                         self.muted(if r.active() { "mounted" } else { "Saved" })
@@ -197,10 +193,11 @@ impl Desktop {
                     .border_color(t.border)
                     .p_1()
                     .child(
-                        col()
-                            .gap_0()
-                            .child(self.muted("Mount point"))
-                            .child(bold(text(mount))),
+                        col().gap_0().child(self.muted("Mount point")).child(
+                            row()
+                                .child(icon("hard-drive", 14., t.secondary))
+                                .child(bold(text(mount))),
+                        ),
                     )
                     .child(
                         if method == "mountProfile"
@@ -247,6 +244,7 @@ impl Desktop {
                         ),
                     )
                     .p_1()
+                    .rounded_sm()
                     .bg(t.accent.opacity(0.11))
                     .when(encrypted, |d| {
                         d.child(
@@ -269,19 +267,23 @@ impl Desktop {
                 row()
                     .justify_between()
                     .p_1()
+                    .border_t_1()
+                    .border_color(t.border)
                     .child(
-                        col()
-                            .gap_0()
-                            .child(self.muted("Storage target"))
-                            .child(row().child(logo(&r.kind, t)).child(bold(r.target.clone()))),
+                        col().gap_0().child(self.muted("Storage target")).child(
+                            row()
+                                .child(self.logo(&r.kind, 16.))
+                                .child(bold(r.target.clone())),
+                        ),
                     )
-                    .child(
-                        self.button("dash-browse", "Browse", true, cx, move |s, cx| {
-                            s.browse_to(&remote, &path, "", cx)
-                        })
-                        .flex_row_reverse()
-                        .child(icon("folder-open", 14., t.text)),
-                    ),
+                    .child(self.icon_button(
+                        "dash-browse",
+                        "folder-open",
+                        "Browse",
+                        true,
+                        cx,
+                        move |s, cx| s.browse_to(&remote, &path, "", cx),
+                    )),
             )
             .when(self.data["daemon"]["attached"] == true, |d| {
                 d.child(

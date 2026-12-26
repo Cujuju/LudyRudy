@@ -5,7 +5,7 @@ fn clock(ts: &Value) -> String {
     chrono::DateTime::parse_from_rfc3339(string(ts))
         .map(|t| {
             t.with_timezone(&chrono::Local)
-                .format("%H:%M:%S")
+                .format(crate::clock::time(true))
                 .to_string()
         })
         .unwrap_or_default()

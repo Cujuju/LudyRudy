@@ -75,6 +75,17 @@ impl AssetSource for Assets {
             },
         };
         let tint = match path {
+            "drive.svg" => {
+                // The SVG renderer resolves mask references through the SVG 1.1 namespace.
+                let svg = std::str::from_utf8(bytes)?
+                    .replacen(
+                        "<svg ",
+                        r#"<svg xmlns:xlink="http://www.w3.org/1999/xlink" "#,
+                        1,
+                    )
+                    .replace("<use href=", "<use xlink:href=");
+                return Ok(Some(Cow::Owned(svg.into_bytes())));
+            }
             "b2.svg" => "#E21E29",
             "mega.svg" => "#D9272E",
             "yandex.svg" => "#5282FF",

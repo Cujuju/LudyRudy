@@ -81,6 +81,12 @@ impl Desktop {
                     .bg(t.surface)
                     .border_1()
                     .rounded(px(10.))
+                    .when(selected == index, |d| {
+                        d.shadow(vec![
+                            gpui::BoxShadow::new(px(0.), px(0.), t.accent.opacity(0.12))
+                                .spread_radius(px(3.)),
+                        ])
+                    })
                     .border_color(if selected == index {
                         t.accent_light
                     } else {
@@ -134,7 +140,7 @@ impl Desktop {
                     )
                     .child(connector(index, routes.len(), t))
                     .child(
-                        node().child(drive(r.color(t), 40.)).child(
+                        node().child(drive(r.color(t), 40., t)).child(
                             col()
                                 .min_w_0()
                                 .gap_1()
@@ -144,7 +150,7 @@ impl Desktop {
                     )
                     .child(
                         col()
-                            .w(relative(0.265))
+                            .w(relative(0.91 * 0.29))
                             .items_center()
                             .relative()
                             .gap_1()
@@ -170,12 +176,12 @@ impl Desktop {
                             .child(self.muted(status).absolute().top(px(32.))),
                     )
                     .child(
-                        node().child(logo(&r.kind, t)).child(
+                        node().flex_grow(1.05).child(self.logo(&r.kind, 16.)).child(
                             col()
                                 .min_w_0()
                                 .gap_1()
                                 .child(bold(r.target.clone()).truncate())
-                                .child(self.muted(provider_label(&r.kind).to_owned())),
+                                .child(self.muted(provider_name(&r.kind).to_owned())),
                         ),
                     ),
             );
@@ -195,7 +201,7 @@ impl Desktop {
                         .child(icon("refresh-cw", 15., t.text)),
                 )
                 .child(
-                    self.button("new-mount", "+  New mount", true, cx, |s, cx| {
+                    self.icon_button("new-mount", "plus", "New mount", true, cx, |s, cx| {
                         if let Some(r) = list(&s.data["remotes"]).first() {
                             s.open_mount(&text(&r["name"]), Value::Null, cx)
                         }

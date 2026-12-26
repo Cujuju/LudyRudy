@@ -1,6 +1,6 @@
 # LudyRudy native desktop
 
-This workspace builds a separate Rust desktop. Electron remains the shipping app and the visual reference. Follow [#260](https://github.com/Cujuju/LudyRudy/issues/260) for the remaining parity work.
+The release workflow packages the Rust desktop for revisions containing the native action. The Electron app, its tests and its packaging command remain available as a reference. Follow [#260](https://github.com/Cujuju/LudyRudy/issues/260) for the remaining parity work.
 
 ## Run
 
@@ -13,7 +13,7 @@ cargo +1.100 run --release --locked -p ludyrudy-gpui -- --demo
 
 Demo mode creates a temporary profile and routes calls to in-memory fixtures. It needs no Node process, rclone installation, account, or mount driver. Restarting the demo daemon keeps edits until the app exits.
 
-**Use a separate profile when trying real operations.** Without an override the release build uses the same application data directory as Electron. Each frontend has its own instance lock. Avoid running them against the same profile concurrently. The Rust client uses OS credential storage. It cannot import Electron safeStorage records. For an existing encrypted config, enter its current password under Settings → Daemon & Security.
+**Use a separate profile when trying real operations.** Without an override the release build uses the same application data directory as Electron. Each frontend has its own instance lock. Avoid running them against the same profile concurrently. When an encrypted profile has an Electron safeStorage record, enter its password once under Settings → Daemon & Security. GPUI verifies a temporary copy, stores the password in the OS credential store and leaves the original encrypted configuration and Electron record in place.
 
 ```powershell
 $profilePath = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid().ToString())
@@ -29,6 +29,12 @@ For attachment, add `--rclone-endpoint=<url>` after the Cargo argument separator
 - [core](core) owns the RC transport, managed process and installation, OAuth, profile and OS credentials, inventory, mounts, file operations, jobs, and fixtures. It has no GPUI dependency.
 - [desktop-gpui](desktop-gpui) owns the GPUI views, Tokio bridge, tray, window placement, input handling and accessibility roles. Shared brand and provider SVGs are embedded at build time. Lucide attribution is in [the icon license](desktop-gpui/src/LICENSE-lucide).
 
+## Packaging and updates
+
+Run `pnpm package:native` to compile a versioned release and build the native platform installers in `dist`. Packaging uses Rust 1.100.1 and the project's Node toolchain. The existing installer builder wraps a prebuilt Rust payload. Neither Electron nor rclone ships in the native app. The Windows installer retains its own bytes as the seed for incremental updates. Linux uses the current AppImage and macOS uses the installed bundle.
+
+The Rust updater checks the selected stable or nightly feed, verifies the Ed25519 listing, authenticates the Brotli index and downloads only missing ranges. It verifies chunks and reconstructed files before handing off to NSIS or replacing the Unix app on exit. The publisher's signing key is separate from OS code signing. The demo and unversioned Cargo builds disable app updates.
+
 ## Verification
 
 ```powershell
@@ -38,7 +44,7 @@ cargo +1.100 clippy --workspace --all-targets --locked -- -D warnings
 cargo +1.100 test --workspace --locked
 ```
 
-The opt-in integration checks use temporary directories. Set `RCLONE_CONTRACT_BIN` to the absolute path of rclone v1.76.1. The managed encryption test needs an available OS credential store. The installer test contacts GitHub and downloads a real archive. The cross-implementation test launches the original Node demo server on loopback.
+The opt-in integration checks use temporary directories. Set `RCLONE_CONTRACT_BIN` to the absolute path of rclone v1.76.1. The managed encryption test needs an available OS credential store. The installer test contacts GitHub and downloads a real archive. The cross-implementation test launches the original Node demo server on loopback. The update test needs a current native package and the sibling toolkit's built `@cujuju/electron-updates` package. It signs with a disposable key and never runs the installer.
 
 ```powershell
 cargo +1.100 test -p ludyrudy-core --locked -- --ignored
@@ -50,10 +56,16 @@ On a Windows desktop with a GPU, this test opens all three notification styles o
 cargo +1.100 test -p ludyrudy-gpui --locked windows_popup_does_not_activate -- --ignored
 ```
 
+Run `pnpm smoke:native` to render all six pages with a disposable profile. To compare the Windows GPU output with [the reference captures](../docs/images), use a display at 100% scaling. Appearance expands to the reference height of 987 pixels. The comparison reports exact pixel differences, including changes in version labels, live graphs and font rendering.
+
+```powershell
+$env:LUDYRUDY_CAPTURES = Join-Path (Get-Location) 'target/captures'
+cargo +1.100 run --locked -p ludyrudy-gpui --features captures -- --smoke
+```
+
 ## Current limits
 
-- Pixel equality has not been established. Compare the demo at 1280 × 860 against [the reference captures](../docs/images), including typography, focus, icon effects, drawer contents, and light and dark themes.
+- Windows captures still differ in typography, gradients and icon effects. The reference set covers five pages in Tonal and Light. It does not cover every theme, focus state, drawer or modal.
 - Desktop notices use a separate GPUI popup, system delivery, or both. Tray cards use fixed heights. Long text, animation timing, click-through gaps, and mixed-DPI displays still need comparison with Electron. Wayland sessions use system delivery.
 - Native text composition has GPUI tests. Multiline pointer positioning and input methods on live platforms still need validation. Folder scroll positions are session-local.
-- The Updates pane links to releases. There is no signed GPUI application installer or automatic app update channel. This is separate from updating the managed rclone executable.
-- Windows launch-at-login registration applies to the native executable only. The macOS login item is not implemented. macOS and Linux builds and native integrations need platform validation.
+- End-to-end updates over an installed app, launch at login and live mount and OAuth integrations need platform validation. The Windows login entry applies to the native executable. macOS uses SMAppService. On Linux the app minimizes to the taskbar.

@@ -26,6 +26,18 @@ pub struct Theme {
     pub red_light: Hsla,
 }
 impl Theme {
+    pub fn accent_text(self) -> Hsla {
+        self.text
+            .to_rgb()
+            .blend(self.accent_light.opacity(0.66).into())
+            .into()
+    }
+    pub fn focus_ring(self) -> Vec<gpui::BoxShadow> {
+        vec![
+            gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), self.accent_light)
+                .spread_radius(gpui::px(2.)),
+        ]
+    }
     pub fn resolve(choice: &str, light: bool) -> Self {
         let selected = if choice == "system" {
             if light { "light" } else { "dark" }

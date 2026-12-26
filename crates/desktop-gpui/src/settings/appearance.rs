@@ -1,4 +1,16 @@
 use super::*;
+
+const PREVIEW_BREAKPOINT: f32 = 620.;
+const MIN_CARD_WIDTH: f32 = 208.;
+
+fn panel_icon(t: Theme) -> Img {
+    art(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="{}" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>"#,
+        hex(t.text)
+    ))
+    .size(px(16.))
+}
+
 impl Desktop {
     fn theme_card(&self, p: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let chosen = self.data["settings"]["general"]["theme"] == p.id;
@@ -29,10 +41,12 @@ impl Desktop {
                 .px(px(10.))
                 .py(px(6.))
                 .text_size(px(12.))
+                .line_height(px(18.))
                 .bg(p.surface)
         };
         col()
             .id(p.id)
+            .debug_selector(move || format!("theme-{}", p.id))
             .flex_1()
             .gap_2()
             .rounded(px(10.))
@@ -40,6 +54,7 @@ impl Desktop {
             .overflow_hidden()
             .cursor_pointer()
             .role(Role::RadioButton)
+            .aria_toggled(chosen.into())
             .aria_label(p.label)
             .focusable()
             .tab_stop(true)
@@ -48,16 +63,28 @@ impl Desktop {
             } else {
                 t.border_strong
             })
-            .hover(move |d| d.border_color(t.secondary))
-            .focus_visible(move |s| s.border_2().border_color(t.text))
+            .when(chosen, |d| {
+                d.shadow(vec![
+                    gpui::BoxShadow::new(px(0.), px(0.), t.accent_light).spread_radius(px(1.)),
+                ])
+            })
+            .when(!chosen, |d| d.hover(move |d| d.border_color(t.secondary)))
+            .focus_visible(move |s| {
+                s.shadow(vec![
+                    gpui::BoxShadow::new(px(0.), px(0.), t.text).spread_radius(px(2.)),
+                ])
+            })
             .bg(p.background)
             .text_color(p.text)
             .text_size(px(11.))
             .line_height(px(16.5))
             .child(
-                bar().child(bold("Transfers")).child(
+                bar().rounded_t(px(9.)).child(bold("Transfers")).child(
                     row()
-                        .gap_1()
+                        .gap(px(6.))
+                        .py(px(2.))
+                        .text_size(px(11.))
+                        .line_height(px(16.5))
                         .bg(p.green.opacity(0.12))
                         .rounded_full()
                         .px_2()
@@ -88,26 +115,93 @@ impl Desktop {
             )
             .child(
                 bar()
+                    .rounded_b(px(9.))
                     .child(bold(p.label))
                     .when(chosen, |d| d.child(icon("check", 16., p.accent_light))),
             )
             .on_click(cx.listener(move |s, _, _, cx| {
-                s.invoke("updateGeneral", json!([{"theme":p.id}]), cx)
+                if !chosen {
+                    s.invoke("updateGeneral", json!([{"theme":p.id}]), cx)
+                }
             }))
     }
 
-    pub(super) fn appearance(&self, cx: &mut Context<Self>) -> Div {
+    fn icon_style(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
-        let follow = self.data["settings"]["general"]["theme"] == "system";
+        let current = &self.data["settings"]["general"]["sidebarIcons"];
+        row()
+            .id("icon-style")
+            .role(Role::Group)
+            .aria_label("Sidebar icons")
+            .ml_auto()
+            .h(px(32.))
+            .p(px(2.))
+            .gap(px(2.))
+            .bg(t.sunken)
+            .border_1()
+            .border_color(t.border)
+            .rounded(px(6.))
+            .children(
+                [
+                    ("glass", "Frosted glass"),
+                    ("relay", "Relay"),
+                    ("neon-ink", "Neon and ink"),
+                    ("tiles", "Tiles"),
+                ]
+                .map(|(style, label)| {
+                    let active = current == style;
+                    row()
+                        .id(style)
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .aria_toggled(active.into())
+                        .focusable()
+                        .tab_stop(true)
+                        .cursor_pointer()
+                        .h_full()
+                        .px_2()
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .rounded_sm()
+                        .text_color(t.secondary)
+                        .when(active, |d| {
+                            d.bg(t.accent.opacity(0.14))
+                                .border_color(t.accent.opacity(0.52))
+                                .text_color(t.accent_light)
+                        })
+                        .when(!active, |d| {
+                            d.hover(move |d| d.bg(t.hover).text_color(t.text))
+                        })
+                        .focus_visible(move |d| d.shadow(t.focus_ring()))
+                        .child(label)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if !active {
+                                s.invoke("updateGeneral", json!([{"sidebarIcons":style}]), cx)
+                            }
+                        }))
+                }),
+            )
+    }
+
+    fn drive_preview(&self) -> Stateful<Div> {
+        let t = self.theme;
         let mut preview = self
             .card()
-            .min_w(px(220.))
+            .w(relative(0.52))
+            .h(px(159.))
+            .flex_none()
+            .overflow_hidden()
+            .border_color(t.border_strong)
             .bg(t.background)
-            .p_2()
-            .gap_1()
+            .pb_3()
+            .gap_2()
             .text_size(px(11.))
+            .line_height(px(16.5))
             .child(
                 row()
+                    .px_3()
+                    .py(px(6.))
+                    .bg(t.surface)
                     .children(
                         [t.red, t.amber, t.green]
                             .into_iter()
@@ -115,75 +209,114 @@ impl Desktop {
                     )
                     .child("LudyRudy"),
             )
-            .child(bold("Active drive bay"));
+            .child(
+                bold("Active drive bay")
+                    .mx_3()
+                    .font_weight(FontWeight::BOLD),
+            );
         for (name, target, glyph) in [
             ("Studio", "work", "arrow-left-right"),
             ("Private", "vault", "lock-keyhole"),
         ] {
-            let rail = || div().flex_1().h_px().bg(t.accent);
+            let rail = || div().flex_1().h_px().bg(t.accent.opacity(0.52));
             preview = preview.child(
                 row()
-                    .rounded_md()
-                    .p_1()
+                    .mx_3()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(t.border)
+                    .p_2()
                     .bg(t.sunken)
-                    .child(icon("hard-drive", 18., t.accent_light))
+                    .child(icon("hard-drive", 20., t.accent_text()))
                     .child(name)
                     .child(rail())
-                    .child(icon(glyph, 14., t.accent_light))
+                    .child(icon(glyph, 14., t.accent_text()))
                     .child(rail())
-                    .child(icon("cloud", 16., t.accent_light))
+                    .child(icon("cloud", 16., t.accent_text()))
                     .child(target),
             );
         }
-        let mut grid = col()
-            .child(
-                self.hero()
-                    .child(
-                        col()
-                            .child(if t.light { "Light theme" } else { "Dark theme" })
-                            .child(bold(t.label).text_size(px(25.))),
-                    )
-                    .child(div().ml_auto().child(preview)),
-            )
+        preview
+            .id("appearance-preview")
+            .debug_selector(|| "preview".into())
+    }
+
+    pub(super) fn appearance(&self, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let follow = self.data["settings"]["general"]["theme"] == "system";
+        let (glyph, scheme) = if t.light {
+            ("sun", "Light theme")
+        } else {
+            ("moon", "Dark theme")
+        };
+        let heading = col()
+            .gap_1()
             .child(
                 row()
-                    .child(icon("monitor", 16., t.secondary))
-                    .child("Follow system appearance")
-                    .child(self.button(
-                        "follow",
-                        if follow { "On" } else { "Off" },
-                        follow,
-                        cx,
-                        move |s, cx| {
-                            s.invoke(
-                                "updateGeneral",
-                                json!([{"theme":if follow{t.id}else{"system"}}]),
-                                cx,
-                            )
-                        },
-                    )),
+                    .text_color(t.accent_text())
+                    .child(icon(glyph, 16., t.accent_text()))
+                    .child(scheme),
             )
-            .child(self.options_row(
-                "general",
-                "sidebarIcons",
-                "Sidebar icons",
-                &[
-                    ("glass", "Frosted glass"),
-                    ("relay", "Relay"),
-                    ("neon-ink", "Neon and ink"),
-                    ("tiles", "Tiles"),
-                ],
-                cx,
-            ));
-        let sidebar = if self.data["settings"]["general"]["sidebarCollapsed"] == true {
-            67.
-        } else {
-            166.
+            .child(
+                bold(t.label)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(25.))
+                    .line_height(px(37.5)),
+            );
+        let choices = || {
+            row()
+                .border_b_1()
+                .border_color(t.border)
+                .pt_2()
+                .pb_4()
+                .mb_2()
+                .flex_none()
         };
-        let count = ((self.width - sidebar - 208. - 24.) / 220.).floor().max(1.) as usize;
+        let mut grid = col()
+            .flex_none()
+            .child(
+                self.hero()
+                    .id("appearance-hero")
+                    .debug_selector(|| "hero".into())
+                    .justify_between()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(heading)
+                    .when(self.page_width() > PREVIEW_BREAKPOINT, |d| {
+                        d.child(self.drive_preview())
+                    }),
+            )
+            .child(
+                choices()
+                    .child(icon("monitor", 16., t.text))
+                    .child("Follow system appearance")
+                    .child(
+                        self.toggle("follow", "Follow system appearance", follow)
+                            .ml_auto()
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                let theme = if follow { t.id } else { "system" };
+                                s.invoke("updateGeneral", json!([{"theme":theme}]), cx)
+                            })),
+                    ),
+            )
+            .child(
+                choices()
+                    .flex_wrap()
+                    .child(panel_icon(t))
+                    .child("Sidebar icons")
+                    .child(self.icon_style(cx)),
+            );
+        let nav = if self.page_width() <= STACK_BREAKPOINT {
+            0.
+        } else {
+            NAV_WIDTH + CARD_GAP
+        };
+        let available = self.page_width() - nav;
+        let count = ((available + CARD_GAP) / (MIN_CARD_WIDTH + CARD_GAP))
+            .floor()
+            .max(1.) as usize;
         for chunk in Theme::all().chunks(count) {
             let mut line = row()
-                .gap_3()
+                .gap(px(CARD_GAP))
                 .items_stretch()
                 .flex_none()
                 .children(chunk.iter().map(|p| self.theme_card(*p, cx)));

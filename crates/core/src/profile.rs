@@ -5,7 +5,7 @@ mod lease;
 pub mod login;
 mod settings;
 pub use encryption::set_password;
-pub(crate) use encryption::{encrypted, password};
+pub(crate) use encryption::{ConfigAccess, apply_password, encrypted, password};
 pub(crate) use lease::{Lease, canonical};
 pub use settings::defaults;
 
@@ -20,7 +20,7 @@ use tokio::process::Command;
 
 static PROFILE: OnceLock<PathBuf> = OnceLock::new();
 const BROKEN: &str = "Could not read settings.json. Repair the file in the app data folder and restart LudyRudy to save changes.";
-pub(crate) const AUTH_ENV: &str = "LUDYRUDY_RCLONE_AUTH";
+pub const AUTH_ENV: &str = "LUDYRUDY_RCLONE_AUTH";
 
 pub(crate) fn argument(name: &str) -> Option<String> {
     let mut args = env::args_os()

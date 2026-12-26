@@ -163,37 +163,101 @@ impl Desktop {
                         )
                     }),
             );
-        if d["attached"] != true && !self.demo {
-            let (hint, action) = if d["requiresPassword"] == true {
-                ("Existing config password", "Unlock and start")
+        if self.demo {
+            return group;
+        }
+        let encryption = self.config_encryption(cx);
+        if d["requiresPassword"] == true {
+            col().flex_none().child(encryption).child(group)
+        } else {
+            col().flex_none().child(group).child(encryption)
+        }
+    }
+
+    fn config_encryption(&self, cx: &mut Context<Self>) -> Div {
+        let d = &self.data["daemon"];
+        let mut group = self.preferences("rclone.conf encryption");
+        if d["attached"] == true || self.data["settings"]["daemon"]["endpoint"] != "" {
+            return group.child(self.muted("Manage config encryption on the host running rclone."));
+        }
+        if let Some(error) = d["configError"].as_str() {
+            return group
+                .child(
+                    div()
+                        .text_color(self.theme.red_light)
+                        .child(error.to_owned()),
+                )
+                .child(self.command("refresh-encryption", "Retry", "refresh", json!([]), cx));
+        }
+        let locked = d["requiresPassword"] == true;
+        let protected = d["configEncrypted"] == true;
+        let (state, hint, action) = if locked {
+            let label = if d["error"].is_string() {
+                "Unlock and start"
             } else {
-                ("New config password", "Set password")
+                "Unlock config"
             };
-            group = group.child(bold("rclone.conf encryption")).child(
-                row()
-                    .child(self.field("password", hint, true, cx))
-                    .child(self.button("protect", action, true, cx, |s, cx| {
-                        s.invoke("setConfigPassword", json!([s.value("password")]), cx)
-                    })),
-            );
-            if d["configEncrypted"] == true {
-                group = group.child(self.button(
-                    "remove-password",
-                    if self.view["confirmRemoval"] == true {
-                        "Confirm removal"
-                    } else {
-                        "Remove encryption"
-                    },
-                    false,
-                    cx,
-                    |s, cx| {
-                        if s.view["confirmRemoval"] == true {
-                            s.invoke("setConfigPassword", json!([null]), cx);
+            ("Locked", "Existing config password", label)
+        } else if protected {
+            ("Encrypted", "New config password", "Change password")
+        } else if d["configEncrypted"] == false {
+            ("Unencrypted", "New config password", "Set password")
+        } else {
+            return group.child(self.muted("Checking config encryption…"));
+        };
+        group = group.child(self.property("Config status", state));
+        if locked && d["electronPassword"] == true {
+            group = group.child(self.muted("Your previous LudyRudy app saved this password separately. Enter your existing config password once. Unlocking leaves rclone.conf and the previous app’s saved password unchanged."));
+        }
+        group = group.child(
+            self.muted("LudyRudy keeps the password in your operating system’s credential store."),
+        );
+        let busy = self.pending.contains("setConfigPassword");
+        let disabled = busy
+            || self.value("config-password").trim().is_empty()
+            || !self.data["prereqs"]["rclonePath"].is_string();
+        group = group.child(
+            row()
+                .child(self.field("config-password", hint, true, cx))
+                .child(
+                    self.button("protect", action, true, cx, move |s, cx| {
+                        if disabled || s.pending.contains("setConfigPassword") {
+                            return;
                         }
-                        s.view["confirmRemoval"] = json!(s.view["confirmRemoval"] != true);
-                    },
-                ));
-            }
+                        let Some(password) = s.fields.remove("config-password") else {
+                            return;
+                        };
+                        let intent = if locked { "unlock" } else { "change" };
+                        s.error = None;
+                        s.fields.remove("confirmRemoval");
+                        s.invoke("setConfigPassword", json!([password, intent]), cx);
+                    })
+                    .when(disabled, |b| b.opacity(0.55).tab_stop(false)),
+                ),
+        );
+        if protected && !locked {
+            group = group.child(self.button(
+                "remove-password",
+                if self.fields.contains_key("confirmRemoval") {
+                    "Confirm removal"
+                } else {
+                    "Remove encryption"
+                },
+                false,
+                cx,
+                |s, cx| {
+                    if s.pending.contains("setConfigPassword") {
+                        return;
+                    }
+                    if s.fields.remove("confirmRemoval").is_some() {
+                        s.fields.remove("config-password");
+                        s.error = None;
+                        s.invoke("setConfigPassword", json!([null, "change"]), cx);
+                    } else {
+                        s.fields.insert("confirmRemoval".into(), String::new());
+                    }
+                },
+            ));
         }
         group
     }

@@ -3,10 +3,14 @@ mod daemon;
 use super::*;
 use crate::storage::controls::{bold, text};
 
+const NAV_WIDTH: f32 = 208.;
+const STACK_BREAKPOINT: f32 = 835.;
+const CARD_GAP: f32 = 12.;
+
 const SECTIONS: [(&str, &str, &str, &str); 6] = [
     (
         "General",
-        "settings",
+        "settings-2",
         "PREFERENCES",
         "Startup and window controls",
     ),
@@ -36,6 +40,41 @@ fn method(section: &str) -> &'static str {
     }
 }
 impl Desktop {
+    pub(crate) fn toggle(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        checked: bool,
+    ) -> Stateful<Div> {
+        let t = self.theme;
+        row()
+            .id(key)
+            .role(Role::Switch)
+            .aria_label(label)
+            .aria_toggled(checked.into())
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .flex_none()
+            .w(px(34.))
+            .h(px(20.))
+            .rounded_full()
+            .border_1()
+            .border_color(t.border_strong)
+            .p(px(2.))
+            .bg(t.input)
+            .focus_visible(move |d| d.shadow(t.focus_ring()))
+            .when(checked, |d| {
+                d.justify_end()
+                    .bg(t.accent.opacity(0.14))
+                    .border_color(t.accent.opacity(0.52))
+            })
+            .child(div().size(px(14.)).rounded_full().bg(if checked {
+                t.accent_light
+            } else {
+                t.secondary
+            }))
+    }
     pub(crate) fn setting(
         &self,
         section: &'static str,
@@ -44,23 +83,8 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         let checked = self.data["settings"][section][key] == true;
-        let t = self.theme;
         row().justify_between().min_h(px(32.)).child(label).child(
-            row()
-                .id(key)
-                .role(Role::Switch)
-                .aria_label(label)
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .w(px(36.))
-                .h(px(20.))
-                .rounded_full()
-                .p(px(3.))
-                .bg(if checked { t.accent } else { t.border_strong })
-                .focus_visible(move |s| s.border_1().border_color(t.accent_light))
-                .when(checked, |d| d.justify_end())
-                .child(div().size(px(14.)).rounded_full().bg(gpui::white()))
+            self.toggle(key, label, checked)
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.invoke(method(section), json!([{(key):!checked}]), cx);
                     cx.notify()
@@ -110,7 +134,7 @@ impl Desktop {
         for i in 0..39 {
             let opacity = 0.08 + (1. - ((i - 19) as f32).abs() / 20.) * 0.32;
             shapes.push_str(&format!(
-                r#"<path opacity="{opacity}" d="M-50 {} C160 {} 263 {} 387 {} S670 {} 820 {}"/>"#,
+                r#"<path stroke-opacity="{opacity}" d="M-50 {} C160 {} 263 {} 387 {} S670 {} 820 {}"/>"#,
                 105 + i * 5,
                 335 - i * 3,
                 218 - i * 10,
@@ -120,8 +144,12 @@ impl Desktop {
             ));
         }
         let svg = art(format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="750" height="202" viewBox="0 0 750 202" preserveAspectRatio="none" stroke="{}" fill="none">{shapes}</svg>"#,
-            hex(t.accent_light)
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="404" viewBox="0 0 750 202" preserveAspectRatio="none">
+            <defs><radialGradient id="glow" cx=".5" cy="1" r=".8"><stop stop-color="{accent}" stop-opacity=".14"/><stop offset="1" stop-color="{accent}" stop-opacity="0"/></radialGradient>
+            <linearGradient id="line" gradientUnits="userSpaceOnUse" x1="0" y1="35" x2="750" y2="167"><stop offset=".2" stop-color="{ink}" stop-opacity="0"/><stop offset=".8" stop-color="{ink}"/></linearGradient></defs>
+            <rect width="750" height="202" fill="url(#glow)"/><g stroke="url(#line)" fill="none">{shapes}</g></svg>"##,
+            accent = hex(t.accent),
+            ink = hex(t.accent_text())
         ));
         row()
             .relative()
@@ -156,30 +184,57 @@ impl Desktop {
             }
         }
         let t = self.theme;
+        let narrow = self.page_width() <= STACK_BREAKPOINT;
         let mut nav = col()
             .gap_0()
-            .w(px(208.))
             .flex_none()
-            .h_full()
-            .border_r_1()
-            .border_color(t.border)
-            .pr_3()
-            .child(bold("Settings").text_size(px(25.)).m_2());
+            .when(narrow, |d| d.flex_row().flex_wrap().w_full().items_center())
+            .when(!narrow, |d| {
+                d.w(px(NAV_WIDTH))
+                    .h_full()
+                    .border_r_1()
+                    .border_color(t.border)
+                    .pr_3()
+            })
+            .child(
+                bold("Settings")
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(25.))
+                    .line_height(px(30.))
+                    .m_2()
+                    .when(narrow, |d| d.w_full()),
+            );
         let mut content = col()
             .id(self.section)
             .flex_1()
             .min_w_0()
             .h_full()
             .overflow_y_scroll()
-            .child(bold(self.section).text_size(px(22.)).my_1());
+            .child(
+                bold(self.section)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(22.))
+                    .line_height(px(33.))
+                    .my_1()
+                    .flex_none(),
+            );
         for (label, name, group, caption) in SECTIONS {
             let active = self.section == label;
-            if !group.is_empty() {
-                nav = nav.child(self.muted(group).mt_6().mx_2().mb_1().text_size(px(10.)));
+            if !group.is_empty() && !narrow {
+                nav = nav.child(
+                    self.muted(group)
+                        .mt_6()
+                        .mx_2()
+                        .mb_1()
+                        .text_size(px(10.))
+                        .line_height(px(15.))
+                        .text_color(t.muted),
+                );
             }
             nav = nav.child(
                 row()
                     .id(format!("section-{label}"))
+                    .aria_selected(active)
                     .focusable()
                     .tab_stop(true)
                     .role(Role::Button)
@@ -189,16 +244,24 @@ impl Desktop {
                     .px_2()
                     .rounded_md()
                     .gap_3()
-                    .text_color(if active { t.accent_light } else { t.secondary })
+                    .text_color(if active { t.accent_text() } else { t.secondary })
                     .child(icon(
                         name,
                         16.,
-                        if active { t.accent_light } else { t.secondary },
+                        if active { t.accent_text() } else { t.secondary },
                     ))
                     .child(label)
-                    .when(active, |d| d.bg(t.accent.opacity(0.14)))
-                    .hover(move |d| d.bg(t.hover))
-                    .focus_visible(move |s| s.border_1().border_color(t.accent_light))
+                    .when(active, |d| {
+                        d.bg(t.accent.opacity(0.14)).shadow(vec![
+                            gpui::BoxShadow::new(px(0.), px(0.), t.accent_light.opacity(0.28))
+                                .spread_radius(px(1.))
+                                .inset(),
+                        ])
+                    })
+                    .when(!active, |d| {
+                        d.hover(move |d| d.bg(t.input.opacity(0.45)).text_color(t.text))
+                    })
+                    .focus_visible(move |s| s.shadow(t.focus_ring()))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.section = label;
                         s.dismiss();
@@ -208,47 +271,35 @@ impl Desktop {
             if active && !caption.is_empty() {
                 content = content.child(
                     self.hero()
-                        .child(icon(name, 32., t.accent_light))
+                        .child(icon(name, 32., t.accent_text()))
                         .child(bold(caption).text_size(px(15.))),
                 );
             }
         }
-        let version = env!("CARGO_PKG_VERSION");
-        nav = nav.child(
-            row()
-                .mt_auto()
-                .pt_4()
-                .border_t_1()
-                .border_color(t.border)
-                .child(img("relay.svg").size(px(32.)))
-                .child(
-                    col()
-                        .gap_0()
-                        .child("LudyRudy")
-                        .child(self.muted(format!("Version {version}"))),
-                ),
-        );
+        let version = VERSION;
+        nav = nav.when(!narrow, |d| {
+            d.child(
+                row()
+                    .mt_auto()
+                    .px_2()
+                    .pt_4()
+                    .border_t_1()
+                    .border_color(t.border)
+                    .child(img("relay.svg").size(px(32.)))
+                    .child(
+                        col()
+                            .gap_0()
+                            .line_height(px(16.5))
+                            .child("LudyRudy")
+                            .child(self.muted(format!("Version {version}")).text_size(px(11.))),
+                    ),
+            )
+        });
         content = content.child(match self.section {
             "Appearance" => self.appearance(cx),
             "Daemon & Security" => self.daemon_preferences(cx),
             "Notifications" => self.notification_settings(cx),
-            "Updates" => self
-                .preferences("Updates")
-                .child(self.options_row(
-                    "updates",
-                    "channel",
-                    "Channel",
-                    &[("stable", "Stable"), ("nightly", "Nightly")],
-                    cx,
-                ))
-                .child(
-                    self.muted("This standalone build does not have an application update feed."),
-                )
-                .child(
-                    self.button("releases", "View releases", false, cx, |_, cx| {
-                        cx.open_url("https://github.com/Cujuju/LudyRudy/releases")
-                    }),
-                ),
+            "Updates" => self.update_preferences(cx),
             "About" => self
                 .preferences("About LudyRudy")
                 .child(self.property("Version", version))
@@ -262,6 +313,9 @@ impl Desktop {
                 .preferences("Window behavior")
                 .when(!self.demo && profile::login::supported(), |d| {
                     d.child(self.setting("general", "launchAtLogin", "Launch at login", cx))
+                        .when(cfg!(target_os="macos") && self.data["settings"]["general"]["launchAtLogin"] == true, |d| {
+                            d.child(self.muted("If macOS requests approval, allow LudyRudy in System Settings → General → Login Items."))
+                        })
                 })
                 .child(self.setting("general", "startMinimized", "Start minimized", cx))
                 .child(self.setting("general", "closeToTray", "Close to tray", cx))
@@ -269,8 +323,9 @@ impl Desktop {
         });
         row()
             .size_full()
+            .when(narrow, |d| d.flex_col())
             .items_start()
-            .gap_3()
+            .gap(px(CARD_GAP))
             .child(nav)
             .child(content)
             .into_any_element()

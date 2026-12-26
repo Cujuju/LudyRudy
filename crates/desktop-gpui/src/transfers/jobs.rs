@@ -16,7 +16,7 @@ impl Desktop {
             "running" => self.theme.accent_light,
             _ => self.theme.secondary,
         };
-        self.muted(format!(
+        self.transfer_chip(format!(
             "{}{}",
             sentence(state),
             if run["dryRun"] == true {
@@ -26,57 +26,74 @@ impl Desktop {
             }
         ))
         .text_color(color)
-        .px_2()
-        .py_1()
-        .rounded_full()
-        .bg(color.opacity(0.12))
+        .when(matches!(state, "finished" | "running"), |d| {
+            d.bg(color.opacity(0.12)).border_color(color.opacity(0.38))
+        })
     }
     fn job_row(&self, job: &Value, cx: &mut Context<Self>) -> Div {
         let id = text(&job["id"]);
         let latest = list(&self.data["runs"]).iter().find(|r| r["jobId"] == id);
         let running = latest.filter(|r| r["finishedAt"].is_null());
-        let mut header = row()
+        let mut heading = row()
+            .flex_1()
+            .min_w_0()
             .flex_wrap()
-            .child(bold(text(&job["name"])))
-            .child(self.muted(sentence(string(&job["mode"]))));
+            .child(bold(text(&job["name"])).font_weight(FontWeight::BOLD))
+            .child(self.transfer_chip(sentence(string(&job["mode"]))));
         if job["enabled"] != true {
-            header = header.child(self.muted("Disabled"));
+            heading = heading.child(self.transfer_chip("Disabled"));
         }
-        let key = format!("options-{id}");
+        let mut header = row().child(heading);
         if running.is_none() {
-            let toggle = key.clone();
-            header = header.child(
-                self.button(key.clone(), "•••", false, cx, move |s, _| {
-                    s.view["dropdown"] = if s.view["dropdown"] == toggle {
-                        Value::Null
-                    } else {
-                        json!(toggle)
-                    };
-                })
-                .ml_auto(),
-            );
-        }
-        let mut card = self.card().p_3().gap_2().child(header);
-        if self.view["dropdown"] == key && running.is_none() {
             let edit = job.clone();
-            card = card.child(
-                row()
-                    .child(
-                        self.button(format!("edit-{id}"), "Edit", false, cx, move |s, _| {
-                            s.open_job(edit.clone())
-                        }),
-                    )
-                    .child(self.confirm_action(
-                        format!("delete-{id}"),
-                        "Delete job",
-                        "Delete this saved job?",
-                        "deleteJob",
-                        json!([id]),
-                        cx,
-                    )),
-            );
+            header = header.child(self.menu_trigger(
+                format!("options-{id}"),
+                format!("Options for {}", string(&job["name"])),
+                cx,
+                |cx| {
+                    col()
+                        .p_2()
+                        .bg(self.theme.raised)
+                        .rounded_md()
+                        .child(
+                            self.button(format!("edit-{id}"), "Edit", false, cx, move |s, _| {
+                                s.open_job(edit.clone())
+                            }),
+                        )
+                        .child(self.confirm_action(
+                            format!("delete-{id}"),
+                            "Delete job",
+                            "Delete this saved job?",
+                            "deleteJob",
+                            json!([id]),
+                            cx,
+                        ))
+                },
+            ));
         }
-        card = card.child(latest.map_or_else(|| self.muted("Never run"), |r| self.run_badge(r)));
+        let status = latest.map_or_else(
+            || div().text_color(self.theme.secondary).child("Never run"),
+            |r| self.run_badge(r),
+        );
+        let mut card = self
+            .card()
+            .p_3()
+            .gap_2()
+            .flex_none()
+            .when(running.is_some(), |d| {
+                d.border_color(self.theme.accent_light)
+            })
+            .child(col().gap_1().child(header).child(row().child(status)));
+        let path = |key: &str| {
+            col()
+                .gap_0()
+                .child(
+                    self.muted(sentence(key))
+                        .text_size(px(11.))
+                        .line_height(px(16.5)),
+                )
+                .child(bold(text(&job[key])).font_family(MONO))
+        };
         card = card.child(
             col()
                 .px_3()
@@ -86,20 +103,24 @@ impl Desktop {
                 .border_color(self.theme.border)
                 .rounded_md()
                 .bg(self.theme.sunken)
-                .child(self.muted("Source"))
-                .child(bold(text(&job["source"])))
-                .child(self.muted("Destination"))
-                .child(bold(text(&job["destination"]))),
+                .child(path("source"))
+                .child(path("destination")),
         );
         let mut actions = row().flex_wrap().gap_1();
+        let connected = self.data["daemon"]["state"] == "running"
+            && !self.data["daemon"]["sessionId"].is_null();
         if let Some(run) = running {
-            actions = actions.child(self.command(
-                format!("stop-{id}"),
-                "Stop",
-                "stopJob",
-                json!([run["runId"]]),
-                cx,
-            ));
+            if !connected || self.pending.contains("stopJob") {
+                actions = actions.child(self.unavailable_action("Stop"));
+            } else {
+                actions = actions.child(self.command(
+                    format!("stop-{id}"),
+                    "Stop",
+                    "stopJob",
+                    json!([run["runId"]]),
+                    cx,
+                ));
+            }
         } else if self.data["daemon"]["configId"].is_null() {
             card = card.child(self.muted("Connect to rclone to run this job."));
         } else if job["configId"].is_null() || job["configId"] != self.data["daemon"]["configId"] {
@@ -109,68 +130,119 @@ impl Desktop {
             } else {
                 "Saved for another rclone configuration"
             }));
-            actions = actions.child(self.confirm_action(
-                format!("bind-{id}"),
-                "Bind to this configuration",
-                "Move this job to the current rclone configuration?",
-                "bindProfile",
-                json!(["job", id]),
-                cx,
-            ));
-        } else if job["enabled"] == true && self.data["daemon"]["state"] == "running" {
+            actions = actions.child(if unbound {
+                self.command(
+                    format!("bind-{id}"),
+                    "Bind to this configuration",
+                    "bindProfile",
+                    json!(["job", id]),
+                    cx,
+                )
+            } else {
+                self.confirm_action(
+                    format!("bind-{id}"),
+                    "Bind to this configuration",
+                    "Move this job to the current rclone configuration?",
+                    "bindProfile",
+                    json!(["job", id]),
+                    cx,
+                )
+            });
+        } else if job["enabled"] == true && connected && !self.pending.contains("runJob") {
             let args = json!([id,{"dryRun":false}]);
             actions = actions
-                .child(self.command(
-                    format!("dry-{id}"),
-                    "Run dry run",
-                    "runJob",
-                    json!([id,{"dryRun":true}]),
-                    cx,
-                ))
-                .child(if job["mode"] == "sync" {
-                    self.confirm_action(
-                        format!("run-{id}"),
-                        "Run now",
-                        "Run this sync? It can delete files from the destination.",
+                .child(
+                    self.command(
+                        format!("dry-{id}"),
+                        "Run dry run",
                         "runJob",
-                        args,
+                        json!([id,{"dryRun":true}]),
                         cx,
                     )
-                } else {
-                    self.command(format!("run-{id}"), "Run now", "runJob", args, cx)
-                });
+                    .px_2(),
+                )
+                .child(
+                    if job["mode"] == "sync" {
+                        self.confirm_action(
+                            format!("run-{id}"),
+                            "Run now",
+                            "Run this sync? It can delete files from the destination.",
+                            "runJob",
+                            args,
+                            cx,
+                        )
+                        .bg(gpui::transparent_black())
+                        .border_color(gpui::transparent_black())
+                        .text_color(self.theme.red_light)
+                    } else {
+                        self.command(format!("run-{id}"), "Run now", "runJob", args, cx)
+                    }
+                    .px_2(),
+                );
+        } else {
+            actions = actions
+                .child(self.unavailable_action("Run dry run"))
+                .child(self.unavailable_action("Run now"));
         }
         let count = list(&job["excludes"]).len();
-        card.child(actions).child(self.muted(format!(
-            "{count} exclude{}{}",
-            if count == 1 { "" } else { "s" },
-            if job["dryRunDefault"] == true {
-                " / Dry run by default"
-            } else {
-                ""
-            }
-        )))
+        card.child(
+            actions.child(
+                self.muted(format!(
+                    "{count} exclude{}{}",
+                    if count == 1 { "" } else { "s" },
+                    if job["dryRunDefault"] == true {
+                        " / Dry run by default"
+                    } else {
+                        ""
+                    }
+                ))
+                .text_size(px(11.))
+                .line_height(px(16.5)),
+            ),
+        )
     }
-    pub(super) fn saved_jobs(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn saved_jobs(&self, stacked: bool, cx: &mut Context<Self>) -> Div {
         let jobs = list(&self.data["settings"]["jobs"]);
         let mut pane = self
             .card()
             .flex_none()
             .w(px(INSPECTOR_WIDTH))
             .p_3()
+            .gap_3()
             .bg(self.theme.sunken)
             .child(
                 row()
                     .justify_between()
-                    .child(bold("Sync and copy jobs").text_size(px(15.)))
-                    .child(self.button("new-job", "+ New job", true, cx, |s, _| {
-                        s.open_job(Value::Null)
-                    })),
+                    .child(
+                        bold("Sync and copy jobs")
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(15.)),
+                    )
+                    .child(
+                        self.icon_button("new-job", "plus", "New job", true, cx, |s, _| {
+                            s.open_job(Value::Null)
+                        }),
+                    ),
             );
         if jobs.is_empty() {
             pane = pane.child(self.muted("No saved jobs."));
         }
-        pane.children(jobs.iter().map(|job| self.job_row(job, cx)))
+        if !stacked {
+            return pane.children(jobs.iter().map(|job| self.job_row(job, cx)));
+        }
+        for pair in jobs.chunks(2) {
+            let mut line = row().items_stretch().gap_3();
+            for job in pair {
+                line = line.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.job_row(job, cx).h_full()),
+                );
+            }
+            pane = pane.child(line.when(pair.len() == 1, |d| d.child(div().flex_1())));
+        }
+        pane
     }
     pub(crate) fn open_job(&mut self, job: Value) {
         let default = json!({"mode":"copy","enabled":true,"dryRunDefault":true});

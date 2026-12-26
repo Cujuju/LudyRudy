@@ -22,7 +22,13 @@ impl Desktop {
                 .iter()
                 .any(|r| r["name"] == remote)
         {
-            return div().child(label).into_any_element();
+            return div()
+                .min_w_0()
+                .when(source, |d| {
+                    d.font_family(MONO).font_weight(FontWeight::SEMIBOLD)
+                })
+                .child(label)
+                .into_any_element();
         }
         let path = string(&target["path"]);
         let (parent, query) = route_path(path, source);
@@ -33,7 +39,17 @@ impl Desktop {
             .role(Role::Link)
             .focusable()
             .tab_stop(true)
-            .aria_label(label.clone())
+            .aria_label(format!(
+                "{} {label}",
+                if source {
+                    "Find source file in Browser"
+                } else {
+                    "Browse destination folder"
+                }
+            ))
+            .min_w_0()
+            .font_family(MONO)
+            .when(source, |d| d.font_weight(FontWeight::SEMIBOLD))
             .focus_visible(|s| s.underline())
             .text_color(self.theme.accent_light)
             .cursor_pointer()
@@ -49,7 +65,7 @@ impl Desktop {
             if runs.is_empty() {
                 card = card.child(self.muted("No job runs yet.").p_4());
             }
-            for run in runs {
+            for (i, run) in runs.iter().enumerate() {
                 let name = list(&self.data["settings"]["jobs"])
                     .iter()
                     .find(|j| j["id"] == run["jobId"])
@@ -64,7 +80,7 @@ impl Desktop {
                         .px_4()
                         .py_2()
                         .gap_1()
-                        .border_b_1()
+                        .when(i + 1 < runs.len(), |d| d.border_b_1())
                         .border_color(self.theme.border)
                         .child(
                             row()
@@ -82,12 +98,16 @@ impl Desktop {
                 );
             }
         } else {
+            if self.data["daemon"]["state"] != "running" || self.data["stats"].is_null() {
+                return card.child(
+                    self.muted("Connect to rclone to view completed transfers.")
+                        .p_4(),
+                );
+            }
             let items = list(self.answer("completedTransfers"));
             if items.is_empty() {
                 let label = if self.pending.contains("completedTransfers") {
                     "Loading history…"
-                } else if self.data["stats"].is_null() {
-                    "Connect to rclone to view completed transfers."
                 } else {
                     "No completed transfers."
                 };
@@ -112,12 +132,23 @@ impl Desktop {
                     "Transferred"
                 };
                 let destination = &item["destination"];
+                let folder = destination["display"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Unrecorded");
+                let key = |name: &'static str| {
+                    div()
+                        .flex_none()
+                        .w(px(30.))
+                        .text_color(self.theme.secondary)
+                        .child(name)
+                };
                 card = card.child(
                     col()
                         .px_4()
                         .py_2()
                         .gap_1()
-                        .border_b_1()
+                        .when(i + 1 < items.len(), |d| d.border_b_1())
                         .border_color(self.theme.border)
                         .child(
                             row()
@@ -130,27 +161,31 @@ impl Desktop {
                                     cx,
                                 ))
                                 .child(
-                                    self.muted(label)
+                                    div()
+                                        .text_color(self.theme.secondary)
+                                        .child(label)
                                         .when(failed, |s| s.text_color(self.theme.red_light)),
                                 ),
                         )
+                        .child(row().child(key("From")).child(location(&item["source"])))
                         .child(
                             row()
-                                .child(self.muted("From").w(px(40.)))
-                                .child(location(&item["source"])),
-                        )
-                        .child(
-                            row()
-                                .child(self.muted("To").w(px(40.)))
+                                .child(key("To"))
                                 .child(self.route_link(
                                     i,
                                     destination,
-                                    location(destination),
+                                    folder.to_owned(),
                                     false,
                                     cx,
-                                )),
+                                ))
+                                .when_some(
+                                    destination["currentMount"]
+                                        .as_str()
+                                        .filter(|p| !p.is_empty()),
+                                    |d, point| d.child(format!("· Current mount {point}")),
+                                ),
                         )
-                        .child(self.muted(format!(
+                        .child(div().text_color(self.theme.secondary).child(format!(
                             "{} of {} · {} · {}",
                             size(&item["bytes"]),
                             size(&item["size"]),

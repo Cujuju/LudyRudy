@@ -1,0 +1,64 @@
+name: Build the native LudyRudy installers
+description: Verify the Rust workspace and package its GPUI executable on the current platform
+runs:
+  using: composite
+  steps:
+    - name: Install GPUI Linux build and runtime libraries
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libasound2-dev libfontconfig-dev libssl-dev libwayland-dev libxkbcommon-x11-dev libxcb-xkb-dev libvulkan-dev mesa-vulkan-drivers libx11-xcb-dev
+    - name: Set up the Rust toolchain
+      shell: bash
+      run: |
+        rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          rustup target add --toolchain 1.100.1 x86_64-apple-darwin aarch64-apple-darwin
+        fi
+    - name: Check Rust and run native tests
+      shell: bash
+      working-directory: desktop
+      env:
+        CARGO_PROFILE_DEV_DEBUG: '0'
+      run: |
+        cargo +1.100.1 fmt --all --check
+        cargo +1.100.1 clippy --workspace --locked --all-targets -- -D warnings
+        cargo +1.100.1 test --locked --workspace
+    - name: Build native installers
+      shell: bash
+      working-directory: desktop
+      run: pnpm package:native
+    - name: Verify signed update round trip with the existing publisher
+      working-directory: desktop
+      shell: bash
+      env:
+        CARGO_PROFILE_DEV_DEBUG: '0'
+      run: cargo +1.100.1 test --locked -p ludyrudy-core --lib round_trip_packaged_application -- --ignored
+    - name: Smoke test the packaged Linux desktop
+      if: runner.os == 'Linux'
+      shell: bash
+      working-directory: desktop
+      run: |
+        dbus-run-session -- xvfb-run -a timeout 90s dist/linux-unpacked/ludyrudy --smoke
+    - name: Smoke test the packaged macOS desktop
+      if: runner.os == 'macOS'
+      shell: bash
+      working-directory: desktop
+      run: dist/mac-arm64/LudyRudy.app/Contents/MacOS/LudyRudy --smoke
+    - name: Verify the installed Windows payload
+      if: runner.os == 'Windows'
+      shell: pwsh
+      working-directory: desktop
+      run: |
+        $installer = Get-Item -Path (Join-Path (Get-Location) 'dist/LudyRudy-Setup-*.exe')
+        $dir = Join-Path $env:RUNNER_TEMP 'LudyRudy-native'
+        $result = Start-Process -FilePath $installer.FullName -ArgumentList '/S','/currentuser',"/D=$dir" -PassThru -Wait -WindowStyle Hidden
+        if ($result.ExitCode) { throw "NSIS returned $($result.ExitCode)" }
+        $installed = Join-Path $dir 'LudyRudy.exe'
+        $built = Join-Path (Get-Location) 'target/release/ludyrudy-gpui.exe'
+        if ((Get-FileHash $installed).Hash -ne (Get-FileHash $built).Hash) { throw 'Unexpected desktop executable' }
+        $seed = Join-Path $dir 'update-seed.bin'
+        if ((Get-FileHash $seed).Hash -ne (Get-FileHash $installer.FullName).Hash) { throw 'Missing or incorrect update seed' }
+        $bundled = Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object Name -In 'app.asar','chrome_elf.dll','rclone.exe'
+        if ($bundled) { throw "Unexpected installer content $bundled" }

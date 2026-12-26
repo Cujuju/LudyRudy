@@ -25,6 +25,17 @@ pub use profiles::offline;
 type Reply<T = Value> = Result<T, String>;
 pub(crate) const INVENTORY_INTERVAL: Duration = Duration::from_secs(30);
 
+pub async fn quota(client: &Client, remote: &Value, windows: bool) -> Reply {
+    let name = paths::remote(remote, windows)?;
+    let q = client
+        .call("operations/about", json!({"fs":format!("{name}:")}))
+        .await?;
+    Ok(json!({
+        "total": q["total"], "used": q["used"], "free": q["free"],
+        "trashed": q["trashed"], "other": q["other"]
+    }))
+}
+
 fn string(value: &Value) -> Reply<&str> {
     value.as_str().ok_or_else(|| "Expected text.".into())
 }
@@ -185,16 +196,7 @@ impl Operations {
             "browse" => browse(&self.client, first).await,
             "mkdir" | "deleteFile" | "purge" | "moveFile" | "moveDirectory" | "uploadFiles"
             | "downloadFile" => self.files(method, &args).await,
-            "quota" => {
-                let name = paths::remote(first, self.windows())?;
-                let q = self
-                    .client
-                    .call("operations/about", json!({"fs":format!("{name}:")}))
-                    .await?;
-                Ok(
-                    json!({"total":q["total"],"used":q["used"],"free":q["free"],"trashed":q["trashed"],"other":q["other"]}),
-                )
-            }
+            "quota" => quota(&self.client, first, self.windows()).await,
             "completedTransfers" => {
                 transfers::history(&self.client, self.windows(), &self.mounts).await
             }
