@@ -14,7 +14,7 @@ const darkThemes = THEMES.filter(({ scheme }) => scheme === 'dark').length;
 /** Large works, in the order they hang. */
 export const ROOMS: readonly Room[] = [
   {
-    id: 'mounts', title: 'Mounts', hang: 'full', Art: DashboardPlate,
+    id: 'mounts', title: 'Mounts', hang: 'left', Art: DashboardPlate,
     statement: 'Open a remote or a vault as a drive. The Dashboard traces each drive to the storage behind it, with live speed and recent job runs.',
     features: [
       'Mount to any folder, or pick a free drive letter on Windows',
@@ -86,7 +86,7 @@ export const ROOMS: readonly Room[] = [
     ],
   },
   {
-    id: 'themes', title: 'Themes', hang: 'full', Art: Homage,
+    id: 'themes', title: 'Themes', hang: 'left', Art: Homage,
     statement: 'Choose a theme. This page changes with it, as the app does.',
     features: [
       `${darkThemes} dark themes and ${THEMES.length - darkThemes} light`,
