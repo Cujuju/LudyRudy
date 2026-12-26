@@ -2,6 +2,7 @@ mod feedback;
 mod sidebar;
 #[cfg(test)]
 mod tests;
+mod tile;
 mod titlebar;
 use super::*;
 use gpui::{ClickEvent, KeyDownEvent, WindowAppearance, linear_color_stop, linear_gradient, white};

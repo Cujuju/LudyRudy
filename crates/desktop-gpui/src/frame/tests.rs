@@ -1,4 +1,33 @@
 use super::*;
+
+#[gpui::test]
+fn sidebar_styles_keep_navigation_stable_on_hover(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| tokio_bridge::init(cx).unwrap());
+    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    for theme in ["tonal", "light"] {
+        for style in ["glass", "neon-ink", "relay", "tiles"] {
+            app.update(cx, |s, cx| {
+                s.data["settings"]["general"]["theme"] = json!(theme);
+                s.data["settings"]["general"]["sidebarIcons"] = json!(style);
+                s.data["settings"]["general"]["sidebarCollapsed"] = json!(true);
+                cx.notify();
+            });
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            let bounds = cx.debug_bounds("Storage").unwrap();
+            cx.update(|w, cx| {
+                w.simulate_mouse_move(bounds.center(), cx);
+                w.draw(cx).clear(cx);
+            });
+            assert_eq!(cx.debug_bounds("Storage"), Some(bounds));
+            cx.simulate_click(bounds.center(), Default::default());
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            app.update(cx, |s, _| assert_eq!(s.page, "Storage"));
+            assert_eq!(cx.debug_bounds("Storage"), Some(bounds));
+            let home = cx.debug_bounds("Dashboard").unwrap();
+            cx.simulate_click(home.center(), Default::default());
+        }
+    }
+}
 #[test]
 fn inventory_warnings_are_scoped_to_visible_data() {
     let keys = |page| {

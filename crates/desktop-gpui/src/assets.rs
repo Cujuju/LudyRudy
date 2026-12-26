@@ -4,6 +4,9 @@ pub struct Assets;
 static ICONS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("icons.json")).expect("embedded Lucide and Relay icons")
 });
+pub(crate) fn glyph(name: &str) -> &'static str {
+    &ICONS[name]
+}
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let bytes: &'static [u8] = match path {
