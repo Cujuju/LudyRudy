@@ -52,7 +52,9 @@ The opt-in integration checks use temporary directories. Set `RCLONE_CONTRACT_BI
 cargo +1.100 test -p ludyrudy-core --locked -- --ignored
 ```
 
-The package test replaces a temporary app bundle or AppImage on Unix. On Windows the native CI action uses the reconstructed installer to update a disposable per-user installation. It checks the executable, a replaced license and the seed for the next update. The local Rust test does not run NSIS.
+The read-only mount test needs WinFsp or FUSE. It mounts a temporary alias, replaces it outside LudyRudy and checks that the old mount ID cannot unmount the replacement. The OAuth test runs real rclone against a loopback provider with disposable credentials. It needs the rclone callback port and does not contact a cloud account.
+
+The package test replaces a temporary app bundle or AppImage on Unix. Set `LUDYRUDY_TEST_PREVIOUS_PAYLOAD` to an absolute path to a previous installer, AppImage or bundle to exercise reconstruction across versions. On Windows, pull request CI builds the Electron reference as version 0.0.0, installs it on a disposable runner, applies the reconstructed native installer and verifies the executable and update seed. It also checks that Electron files are gone. The local Rust test does not run NSIS.
 
 On a Windows desktop with a GPU, this test opens all three notification styles over a hidden main window and checks the native bounds, visibility, and foreground window.
 
@@ -72,5 +74,5 @@ cargo +1.100 run --locked -p ludyrudy-gpui --features captures -- --smoke
 - Windows captures still differ in typography, gradients and icon effects. The reference set covers five pages in Tonal and Light. It does not cover every theme, focus state, drawer or modal.
 - Desktop notices use a separate GPUI popup, system delivery, or both. Tray cards use fixed heights. Long text, animation timing, click-through gaps, and mixed-DPI displays still need comparison with Electron. Wayland sessions use system delivery.
 - Native text composition and multiline selection have GPUI tests. Input methods on live platforms still need validation. Browser restores one folder across launches and keeps other folder positions in memory.
-- CI tests same-version replacement of a disposable Windows installation and replacement of temporary Unix payloads. Live upgrades between releases, launch at login and live mount and OAuth integrations need platform validation. The Windows login entry applies to the native executable. macOS uses SMAppService. On Linux the app minimizes to the taskbar.
+- Published release upgrades, launch at login and cloud-provider consent still need platform validation. Managed alias mounts use the identity observed after creation. If that observation fails or the app attaches to an existing daemon, rclone may report the resolved filesystem as an external mount. The Windows login entry applies to the native executable. macOS uses SMAppService. On Linux the app minimizes to the taskbar.
 - As in Electron, the installer relaunch uses the default launch arguments. With a custom profile or command-line endpoint, use install-on-quit and start the updated app with the original arguments. An installer launch failure triggers reconnection only if rclone was connected. Reconnection cannot resume interrupted transfers automatically.

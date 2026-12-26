@@ -154,6 +154,9 @@ impl Operations {
         };
         if let Some(id) = mount {
             self.retries.remove(text(id));
+            if method == "deleteMountProfile" {
+                self.managed_mounts.remove(text(id));
+            }
             self.refreshed = None;
         }
         Ok(profile)

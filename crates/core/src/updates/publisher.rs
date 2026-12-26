@@ -33,7 +33,26 @@ fn round_trip_packaged_application() {
     index.verify(dest.path()).unwrap();
     let mut seeded = pack::Index::parse(&bytes).unwrap();
     let mut cache = tempfile::tempfile().unwrap();
-    assert!(seeded.seed(&rebuilt, &mut cache).unwrap().is_empty());
+    if let Some(previous) = std::env::var_os("LUDYRUDY_TEST_PREVIOUS_PAYLOAD") {
+        use std::io::{Read, Seek, SeekFrom};
+        let previous = std::path::Path::new(&previous);
+        assert!(previous.exists());
+        let ranges = seeded.seed(previous, &mut cache).unwrap();
+        assert!(!ranges.is_empty(), "Expected a different previous version");
+        let mut published = fs::File::open(&pack).unwrap();
+        for range in ranges {
+            let start = SeekFrom::Start(range.start);
+            published.seek(start).unwrap();
+            cache.seek(start).unwrap();
+            let length = range.end - range.start;
+            assert_eq!(
+                std::io::copy(&mut (&mut published).take(length), &mut cache).unwrap(),
+                length
+            );
+        }
+    } else {
+        assert!(seeded.seed(&rebuilt, &mut cache).unwrap().is_empty());
+    }
     let installed = tempfile::tempdir().unwrap();
     let copy = tempfile::tempdir_in(installed.path()).unwrap();
     let staged = seeded.rebuild(copy.path(), cache).unwrap();

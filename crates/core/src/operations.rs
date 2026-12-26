@@ -105,6 +105,7 @@ pub struct Operations {
     retries: HashMap<String, mounts::Retry>,
     prompts: HashMap<String, remotes::Prompt>,
     mount_key: Uuid,
+    managed_mounts: HashMap<String, mounts::ManagedMount>,
     demo: bool,
 }
 
@@ -131,6 +132,7 @@ impl Operations {
             retries,
             prompts: HashMap::new(),
             mount_key: Uuid::new_v4(),
+            managed_mounts: HashMap::new(),
         }
     }
     fn windows(&self) -> bool {

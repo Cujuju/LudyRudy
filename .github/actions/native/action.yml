@@ -29,13 +29,24 @@ runs:
       shell: bash
       working-directory: desktop
       run: pnpm package:native
+    - name: Build a lower-version Electron installer for migration testing
+      if: runner.os == 'Windows' && github.event_name == 'pull_request'
+      shell: bash
+      working-directory: desktop
+      run: |
+        pnpm build
+        pnpm exec electron-builder --config electron-builder.ts --publish never --config.extraMetadata.version=0.0.0 --config.directories.output=target/electron-upgrade
     - name: Verify signed update round trip with the existing publisher
       working-directory: desktop
       shell: bash
       env:
         CARGO_PROFILE_DEV_DEBUG: '0'
         LUDYRUDY_TEST_INSTALLER: ${{ runner.temp }}/reconstructed-setup.exe
-      run: cargo +1.100.1 test --locked -p ludyrudy-core --lib round_trip_packaged_application -- --ignored
+      run: |
+        if [[ "$RUNNER_OS" == Windows && "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          export LUDYRUDY_TEST_PREVIOUS_PAYLOAD="$(cygpath -aw target/electron-upgrade/LudyRudy-Setup-0.0.0.exe)"
+        fi
+        cargo +1.100.1 test --locked -p ludyrudy-core --lib round_trip_packaged_application -- --ignored
     - name: Smoke test the packaged Linux desktop
       if: runner.os == 'Linux'
       shell: bash
@@ -54,8 +65,17 @@ runs:
       run: |
         $installer = Get-Item -Path (Join-Path (Get-Location) 'dist/LudyRudy-Setup-*.exe')
         $dir = Join-Path $env:RUNNER_TEMP 'LudyRudy-native'
-        $result = Start-Process -FilePath $installer.FullName -ArgumentList '/S','/currentuser',"/D=$dir" -PassThru -Wait -WindowStyle Hidden
+        $update = Join-Path $env:RUNNER_TEMP 'reconstructed-setup.exe'
+        if ((Get-FileHash $update).Hash -ne (Get-FileHash $installer.FullName).Hash) { throw 'Rebuilt installer mismatch' }
+        $migrate = $env:GITHUB_EVENT_NAME -eq 'pull_request'
+        $initial = if ($migrate) { Get-Item 'target/electron-upgrade/LudyRudy-Setup-0.0.0.exe' } else { $installer }
+        $result = Start-Process -FilePath $initial.FullName -ArgumentList '/S','/currentuser',"/D=$dir" -PassThru -Wait -WindowStyle Hidden
         if ($result.ExitCode) { throw "NSIS returned $($result.ExitCode)" }
+        if ($migrate) {
+          if (!(Test-Path -LiteralPath (Join-Path $dir 'resources/app.asar'))) { throw 'Missing Electron application before upgrade' }
+          $result = Start-Process -FilePath $update -ArgumentList '--updated','/S' -PassThru -Wait -WindowStyle Hidden
+          if ($result.ExitCode) { throw "Electron migration returned $($result.ExitCode)" }
+        }
         $installed = Join-Path $dir 'LudyRudy.exe'
         $built = Join-Path (Get-Location) 'target/release/ludyrudy-gpui.exe'
         if ((Get-FileHash $installed).Hash -ne (Get-FileHash $built).Hash) { throw 'Unexpected desktop executable' }
@@ -63,8 +83,6 @@ runs:
         if ((Get-FileHash $seed).Hash -ne (Get-FileHash $installer.FullName).Hash) { throw 'Missing or incorrect update seed' }
         $bundled = Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object Name -In 'app.asar','chrome_elf.dll','rclone.exe'
         if ($bundled) { throw "Unexpected installer content $bundled" }
-        $update = Join-Path $env:RUNNER_TEMP 'reconstructed-setup.exe'
-        if ((Get-FileHash $update).Hash -ne (Get-FileHash $installer.FullName).Hash) { throw 'Rebuilt installer mismatch' }
         # A no-op installer must fail this check. Only change the disposable runner installation.
         $notice = Join-Path $dir 'licenses/LudyRudy.txt'
         $noticeHash = (Get-FileHash $notice).Hash

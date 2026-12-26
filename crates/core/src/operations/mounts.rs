@@ -2,6 +2,12 @@ use super::*;
 use sha2::{Digest, Sha256};
 pub(super) mod options;
 
+// rclone reports the resolved filesystem for aliases, not the requested remote.
+pub(super) struct ManagedMount {
+    identity: Value,
+    source: String,
+}
+
 const DELAYS: [u64; 6] = [2, 4, 8, 16, 20, 20];
 const WINDOW: Duration = Duration::from_secs(90);
 
@@ -116,7 +122,15 @@ impl Operations {
             if let Ok(path) = point(&row, self.windows()) {
                 let mut owners = list(&self.settings["mounts"]).iter().filter(|p| {
                     p["configId"] == self.status["configId"]
-                        && source(p, self.windows()).is_ok_and(|s| s == fs)
+                        && source(p, self.windows()).is_ok_and(|s| {
+                            s == fs
+                                || self
+                                    .managed_mounts
+                                    .get(text(&p["id"]))
+                                    .is_some_and(|created| {
+                                        created.identity == row["id"] && created.source == s
+                                    })
+                        })
                         && point(p, self.windows())
                             .is_ok_and(|v| same_point(&v, &path, self.managed()))
                 });
@@ -188,7 +202,24 @@ impl Operations {
             return Err("This mount type is unavailable in the daemon.".into());
         }
         self.verify().await?;
+        let requested = string(&params["fs"])?.to_owned();
         let reply = self.client.call("mount/mount", params).await?;
+        if self.managed()
+            && let Ok(observed) = self.observe_mounts().await
+            && let Some(created) = list(&observed).iter().find(|m| {
+                m["profileId"].is_null()
+                    && !text(&m["mountedOn"]).is_empty()
+                    && point(m, self.windows()).is_ok_and(|v| same_point(&v, &path, true))
+            })
+        {
+            self.managed_mounts.insert(
+                text(id).to_owned(),
+                ManagedMount {
+                    identity: created["id"].clone(),
+                    source: requested,
+                },
+            );
+        }
         self.events
             .push(Event::MountReady(text(&p["name"]).to_owned()));
         Ok(reply.get("mountPoint").cloned().unwrap_or(json!(path)))
@@ -273,15 +304,20 @@ impl Operations {
                 }
                 self.retries.remove(text(&m["profileId"]));
                 self.refreshed = None;
-                self.client
+                let result = self
+                    .client
                     .call("mount/unmount", json!({"mountPoint":m["mountPoint"]}))
-                    .await
+                    .await?;
+                self.managed_mounts.remove(text(&m["profileId"]));
+                Ok(result)
             }
             "unmountAll" => {
                 self.verify().await?;
                 self.retries.clear();
                 self.refreshed = None;
-                self.client.call("mount/unmountall", json!({})).await
+                let result = self.client.call("mount/unmountall", json!({})).await?;
+                self.managed_mounts.clear();
+                Ok(result)
             }
             "listVfs" => {
                 let reply = self.client.call("vfs/list", json!({})).await?;
