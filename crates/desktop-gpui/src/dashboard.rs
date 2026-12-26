@@ -5,6 +5,8 @@ use super::*;
 use crate::storage::controls::{bold, text, time};
 use crate::storage::provider_name;
 
+const COMPACT_WIDTH: f32 = 750.;
+
 fn storage_provider<'a>(mut remote: &'a Value, remotes: &'a [Value]) -> &'a str {
     let mut seen = HashSet::new();
     while remote["isCrypt"] == true {
@@ -59,22 +61,36 @@ impl Desktop {
         let t = self.theme;
         self.card()
             .id(label)
+            .debug_selector(|| label.into())
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .child(
                 row()
                     .justify_between()
-                    .h(px(36.))
+                    .min_h(px(36.))
+                    .py_1()
+                    .gap_3()
+                    .when(self.page_width() <= COMPACT_WIDTH, |d| {
+                        d.flex_wrap().gap_1()
+                    })
                     .flex_none()
                     .px_4()
                     .border_b_1()
                     .border_color(t.border)
-                    .child(bold(label).font_weight(FontWeight::BOLD).text_size(px(15.)))
+                    .child(
+                        bold(label)
+                            .flex_none()
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(15.)),
+                    )
                     .when_some(page, |h, p| {
                         h.child(
                             div()
                                 .id(format!("go-{p}"))
+                                .debug_selector(|| format!("go-{p}"))
+                                .flex_none()
+                                .hover(|d| d.underline())
                                 .role(Role::Button)
                                 .aria_label(format!("View {}", p.to_lowercase()))
                                 .focusable()
@@ -102,15 +118,22 @@ impl Desktop {
         }
         let mut activity = self.dash_section("Transfer activity", Some("Transfers"), cx);
         let transfers = list(&self.data["stats"]["transferring"]);
-        for item in transfers {
+        for (index, item) in transfers.iter().enumerate() {
             activity = activity.child(
                 col()
+                    .debug_selector(move || format!("activity-{index}"))
+                    .flex_none()
+                    .when(index + 1 < transfers.len(), |d| {
+                        d.border_b_1().border_color(t.border)
+                    })
                     .px_4()
                     .py_2()
                     .gap_1()
                     .child(
                         row().child(icon("activity", 15., t.accent_light)).child(
                             bold(text(&item["name"]))
+                                .min_w_0()
+                                .font_weight(FontWeight::BOLD)
                                 .when(cfg!(windows), |d| d.font_family("Consolas")),
                         ),
                     )
@@ -120,19 +143,22 @@ impl Desktop {
                         crate::storage::controls::size(&item["bytes"])
                     )))
                     .child(self.bar(
+                        ("progress", index),
+                        text(&item["name"]),
                         item["bytes"].as_f64().unwrap_or_default(),
                         item["size"].as_f64().unwrap_or_default(),
                     )),
             );
         }
         if transfers.is_empty() {
-            activity = activity.child(self.muted("No active transfers.").p_4())
+            activity = activity.child(self.muted("No active transfers.").px_4().py_3())
         }
         let mut storage = self.dash_section("Remotes and storage", Some("Storage"), cx);
         if remotes.is_empty() {
             storage = storage.child(if self.data["daemon"]["state"] == "running" {
                 row()
-                    .p_4()
+                    .px_4()
+                    .py_3()
                     .flex_wrap()
                     .child(self.muted(if self.data["stale"]["remotes"].is_null() {
                         "No remotes connected yet."
@@ -160,15 +186,20 @@ impl Desktop {
         let mut runs = self.dash_section("Recent job runs", None, cx);
         let recent = list(&self.data["runs"]);
         if recent.is_empty() {
-            runs = runs.child(self.muted("No job runs yet.").p_4());
+            runs = runs.child(self.muted("No job runs yet.").px_4().py_3());
         }
-        for run in recent.iter().take(3) {
+        let recent = &recent[..recent.len().min(3)];
+        for (index, run) in recent.iter().enumerate() {
             let job = list(&self.data["settings"]["jobs"])
                 .iter()
                 .find(|j| j["id"] == run["jobId"]);
             runs = runs.child(
                 row()
                     .flex_wrap()
+                    .flex_none()
+                    .when(index + 1 < recent.len(), |d| {
+                        d.border_b_1().border_color(t.border)
+                    })
                     .px_4()
                     .py_1()
                     .text_size(px(12.))

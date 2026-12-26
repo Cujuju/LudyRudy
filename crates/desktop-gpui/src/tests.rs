@@ -58,6 +58,55 @@ fn drive_bay_tracks_page_width_and_profile_identity(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn dashboard_progress_at_minimum_size(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    cx.simulate_accessibility_activation();
+    app.update(cx, |s, cx| {
+        s.data["settings"]["general"]["sidebarCollapsed"] = json!(false);
+        s.data["stats"]["transferring"] = json!([
+            {"name":"sample-file","bytes":15,"size":10},
+            {"name":"sample-file","bytes":5,"size":0},
+            {"name":"third","bytes":5,"size":20}
+        ]);
+        cx.notify();
+    });
+    let tree = cx.update(|w, cx| {
+        w.resize(gpui::size(
+            px(window_state::MIN_WIDTH),
+            px(window_state::MIN_HEIGHT),
+        ));
+        w.bounds_changed(cx);
+        w.draw(cx).clear(cx);
+        w.debug_a11y_tree_json().unwrap()
+    });
+    let tree: Value = serde_json::from_str(&tree).unwrap();
+    let bars: Vec<_> = tree["nodes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|node| &node["aria"])
+        .filter(|aria| aria["role"] == "ProgressIndicator")
+        .collect();
+    assert_eq!(bars.len(), 3);
+    for (name, value, maximum) in [
+        ("sample-file", 10., 10.),
+        ("sample-file", 0., 1.),
+        ("third", 5., 20.),
+    ] {
+        assert!(bars.iter().any(|bar| bar["label"] == name
+            && bar["numeric_value"] == value
+            && bar["min_numeric_value"] == 0.
+            && bar["max_numeric_value"] == maximum));
+    }
+    let panel = cx.debug_bounds("Transfer activity").unwrap();
+    let link = cx.debug_bounds("go-Transfers").unwrap();
+    let first = cx.debug_bounds("activity-0").unwrap();
+    let second = cx.debug_bounds("activity-1").unwrap();
+    assert!(link.right() <= panel.right() && link.bottom() <= first.top());
+    assert!(first.bottom() <= second.top() && second.bottom() > panel.bottom());
+}
+
+#[gpui::test]
 fn drawer_confines_focus_and_escape_restores_it(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(Desktop::fixture);
     let original = cx.update(|w, cx| w.focused(cx).unwrap());

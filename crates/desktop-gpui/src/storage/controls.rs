@@ -369,13 +369,23 @@ impl Desktop {
             },
         )
     }
-    pub(crate) fn bar(&self, amount: f64, total: f64) -> Div {
-        let fraction = if total > 0. {
-            (amount / total).clamp(0., 1.)
-        } else {
-            0.
-        };
+    pub(crate) fn bar(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: impl Into<SharedString>,
+        amount: f64,
+        total: f64,
+    ) -> Stateful<Div> {
+        let maximum = if total > 0. { total } else { 1. };
+        let value = amount.clamp(0., total.max(0.));
         div()
+            .id(id)
+            .role(Role::ProgressIndicator)
+            .aria_label(label)
+            .aria_min_numeric_value(0.)
+            .aria_max_numeric_value(maximum)
+            .aria_numeric_value(value)
+            .flex_none()
             .w_full()
             .h(px(5.))
             .rounded_full()
@@ -385,7 +395,7 @@ impl Desktop {
                     .h_full()
                     .rounded_full()
                     .bg(self.theme.accent_light)
-                    .w(relative(fraction as f32)),
+                    .w(relative((value / maximum) as f32)),
             )
     }
     pub(crate) fn quota_summary(&self) -> Div {
@@ -402,6 +412,8 @@ impl Desktop {
             .gap_1()
             .child(self.muted(format!("{} used of {}", size(used), size(total))))
             .child(self.bar(
+                "quota-progress",
+                "Storage used",
                 used.as_f64().unwrap_or_default(),
                 total.as_f64().unwrap_or_default(),
             ))

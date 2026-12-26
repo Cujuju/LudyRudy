@@ -226,6 +226,8 @@ impl Desktop {
             .text_size(px(12.))
             .child(
                 self.bar(
+                    "browser-quota-progress",
+                    "Storage used",
                     used.as_f64().unwrap_or_default(),
                     total.as_f64().unwrap_or_default(),
                 )

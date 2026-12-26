@@ -148,7 +148,7 @@ impl Desktop {
             json!([id])
         };
         let encrypted = r.r["isCrypt"] == true;
-        let compact = self.page_width() <= map::COMPACT_BAY_WIDTH;
+        let compact = self.page_width() <= COMPACT_WIDTH;
         self.card()
             .id("mount-details")
             .debug_selector(|| "mount-details".into())

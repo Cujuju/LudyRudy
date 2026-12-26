@@ -1,6 +1,5 @@
 use super::*;
 const HOST_BREAKPOINT: f32 = 900.;
-pub(super) const COMPACT_BAY_WIDTH: f32 = 750.;
 const BRANCH: f32 = 0.09;
 const LINK: f32 = 0.29;
 const RING: f32 = 3.;
@@ -52,7 +51,7 @@ impl Desktop {
     pub(in crate::dashboard) fn drive_bay(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let host_visible = self.page_width() > HOST_BREAKPOINT;
-        let compact = self.page_width() <= COMPACT_BAY_WIDTH;
+        let compact = self.page_width() <= COMPACT_WIDTH;
         let route_width = if host_visible { 1. - BRANCH } else { 1. };
         let mounts = list(&self.data["mounts"]);
         let remotes = list(&self.data["remotes"]);

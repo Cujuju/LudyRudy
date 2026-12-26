@@ -184,7 +184,7 @@ impl Desktop {
         if active.is_empty() {
             card = card.child(self.muted("No active transfers.").p_4());
         }
-        for item in active {
+        for (index, item) in active.iter().enumerate() {
             card = card.child(
                 col()
                     .px_4()
@@ -203,6 +203,8 @@ impl Desktop {
                             }),
                     )
                     .child(self.bar(
+                        ("progress", index),
+                        text(&item["name"]),
                         item["bytes"].as_f64().unwrap_or_default(),
                         item["size"].as_f64().unwrap_or_default(),
                     ))

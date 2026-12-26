@@ -39,7 +39,7 @@ impl Quota {
 }
 
 impl Desktop {
-    fn quota_values(&self, quota: &Value) -> Div {
+    fn quota_values(&self, name: &str, quota: &Value) -> Div {
         if let (Some(used), Some(total)) = (
             quota["used"].as_f64(),
             quota["total"].as_f64().filter(|v| *v > 0.),
@@ -55,7 +55,12 @@ impl Desktop {
                         .child(format!("{} used", bytes(used)))
                         .child(format!("{} total", bytes(total))),
                 )
-                .child(self.bar(used, total))
+                .child(self.bar(
+                    format!("quota-progress-{name}"),
+                    format!("{name} storage used"),
+                    used,
+                    total,
+                ))
         } else {
             self.muted(
                 quota["free"]
@@ -111,7 +116,7 @@ impl Desktop {
             line = line.child(self.muted(provider_name(kind).to_owned()));
         }
         if let Some(Ok(value)) = &quota.result {
-            return line.child(self.quota_values(value));
+            return line.child(self.quota_values(&name, value));
         }
         if quota.pending.is_some() {
             return line.child(self.muted("Loading…").ml_auto());
@@ -133,7 +138,7 @@ impl Desktop {
                 .cursor_pointer()
                 .text_color(t.accent_light)
                 .focus_visible(move |d| d.shadow(t.focus_ring()))
-                .hover(move |d| d.text_color(t.text))
+                .hover(|d| d.underline())
                 .child("Check quota")
                 .on_click(
                     cx.listener(move |s, _, _, cx| state.update(cx, |q, cx| q.check(s, &name, cx))),
