@@ -1,5 +1,11 @@
 use super::*;
 
+// Chromium keeps `/` attached to the following segment, while ICU line breaking allows a
+// break after it. A word joiner (U+2060) keeps wrapped paths on Electron's break points.
+fn path_label(path: &str) -> String {
+    path.replace('/', "/\u{2060}")
+}
+
 fn sentence(s: &str) -> String {
     let mut chars = s.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -94,7 +100,7 @@ impl Desktop {
                         .line_height(px(16.5)),
                 )
                 .child(
-                    bold(text(&job[key]))
+                    bold(path_label(&text(&job[key])))
                         .min_w_0()
                         .whitespace_normal()
                         .font_family(MONO),
