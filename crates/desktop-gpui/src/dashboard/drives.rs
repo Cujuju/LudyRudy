@@ -48,6 +48,7 @@ fn host(t: Theme) -> Img {
         .w(px(115.)).h(px(84.))
 }
 struct Route<'a> {
+    key: String,
     p: &'a Value,
     m: &'a Value,
     r: &'a Value,
@@ -78,6 +79,11 @@ impl<'a> Route<'a> {
             format!("{remote}:{path}")
         };
         Self {
+            key: if p.is_null() {
+                format!("external:{}", string(&m["id"]))
+            } else {
+                format!("profile:{}", string(&p["id"]))
+            },
             p,
             m,
             r,
@@ -142,18 +148,25 @@ impl Desktop {
             json!([id])
         };
         let encrypted = r.r["isCrypt"] == true;
+        let compact = self.page_width() <= map::COMPACT_BAY_WIDTH;
         self.card()
             .id("mount-details")
+            .debug_selector(|| "mount-details".into())
             .overflow_y_scroll()
             .flex_none()
             .bg(t.sunken)
-            .w(px(290.))
+            .w(relative(0.36))
+            .max_w(px(crate::storage::controls::INSPECTOR_WIDTH))
             .p_3()
             .gap_1()
-            .child(section_heading("MOUNT DETAILS", t.secondary))
+            .child(
+                section_heading("MOUNT DETAILS", t.secondary)
+                    .debug_selector(|| format!("details-{}", r.key)),
+            )
             .child(self.mount_summary(r, cx))
             .child(
                 row()
+                    .when(compact, |d| d.flex_col().items_start().gap_1())
                     .justify_between()
                     .border_t_1()
                     .border_color(t.border)
@@ -192,6 +205,7 @@ impl Desktop {
             )
             .child(
                 row()
+                    .when(compact, |d| d.flex_col().items_start().gap_1())
                     .justify_between()
                     .child(
                         col().gap_0().child(self.muted("Access")).child(
@@ -216,7 +230,7 @@ impl Desktop {
                         d.child(
                             col()
                                 .gap_0()
-                                .items_end()
+                                .when(!compact, |d| d.items_end())
                                 .text_size(px(10.))
                                 .line_height(px(15.))
                                 .text_color(t.secondary)
@@ -231,6 +245,7 @@ impl Desktop {
             )
             .child(
                 row()
+                    .when(compact, |d| d.flex_col().items_start().gap_1())
                     .justify_between()
                     .p_1()
                     .border_t_1()

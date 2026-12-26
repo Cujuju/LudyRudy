@@ -1,45 +1,59 @@
 use super::*;
-const COMPACT_BAY_WIDTH: f32 = 750.;
+const HOST_BREAKPOINT: f32 = 900.;
+pub(super) const COMPACT_BAY_WIDTH: f32 = 750.;
+const BRANCH: f32 = 0.09;
+const LINK: f32 = 0.29;
+const RING: f32 = 3.;
+const NODE_HEIGHT: f32 = 64.;
+const ROUTE_PADDING: f32 = 8.;
 fn connector(index: usize, len: usize, t: Theme) -> Div {
     let first = index == 0;
     let last = index + 1 == len;
     let color = t.accent.opacity(0.52);
-    div().w(relative(0.09)).h_full().relative().child(
-        div()
-            .absolute()
-            .right_0()
-            .w(relative(0.5))
-            .border_color(color)
-            .when(len == 1, |d| d.top(relative(0.5)).border_t_1())
-            .when(first && !last, |d| {
-                d.bottom_0()
-                    .h(relative(0.5))
-                    .border_t_1()
-                    .border_l_1()
-                    .rounded_tl(px(16.))
-            })
-            .when(last && !first, |d| {
-                d.top_0()
-                    .h(relative(0.5))
-                    .border_b_1()
-                    .border_l_1()
-                    .rounded_bl(px(16.))
-            })
-            .when(!first && !last, |d| {
-                d.top_0().h_full().border_l_1().child(
-                    div()
-                        .absolute()
-                        .top(relative(0.5))
-                        .w_full()
-                        .h_px()
-                        .bg(color),
-                )
-            }),
-    )
+    div()
+        .debug_selector(move || format!("branch-{index}"))
+        .w(relative(BRANCH))
+        .h_full()
+        .relative()
+        .child(
+            div()
+                .absolute()
+                .right_0()
+                .w(relative(0.5))
+                .border_color(color)
+                .when(len == 1, |d| d.top(relative(0.5)).border_t_1())
+                .when(first && !last, |d| {
+                    d.bottom_0()
+                        .h(relative(0.5))
+                        .border_t_1()
+                        .border_l_1()
+                        .rounded_tl(px(16.))
+                })
+                .when(last && !first, |d| {
+                    d.top_0()
+                        .h(relative(0.5))
+                        .border_b_1()
+                        .border_l_1()
+                        .rounded_bl(px(16.))
+                })
+                .when(!first && !last, |d| {
+                    d.top_0().h_full().border_l_1().child(
+                        div()
+                            .absolute()
+                            .top(relative(0.5))
+                            .w_full()
+                            .h_px()
+                            .bg(color),
+                    )
+                }),
+        )
 }
 impl Desktop {
     pub(in crate::dashboard) fn drive_bay(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        let host_visible = self.page_width() > HOST_BREAKPOINT;
+        let compact = self.page_width() <= COMPACT_BAY_WIDTH;
+        let route_width = if host_visible { 1. - BRANCH } else { 1. };
         let mounts = list(&self.data["mounts"]);
         let remotes = list(&self.data["remotes"]);
         let profiles = list(&self.data["settings"]["mounts"]);
@@ -62,22 +76,33 @@ impl Desktop {
                     .map(|m| Route::new(&Value::Null, m, remotes)),
             )
             .collect::<Vec<_>>();
-        let selected = self.view["drive"].as_u64().unwrap_or_default() as usize;
-        let selected = selected.min(routes.len().saturating_sub(1));
-        let mut rows = col().flex_1().min_w_0().gap_0().relative().child(
-            div()
-                .absolute()
-                .top(relative(0.5))
-                .w(relative(0.045))
-                .h_px()
-                .bg(t.accent_light),
-        );
+        let selected = routes
+            .iter()
+            .position(|r| self.view["drive"] == r.key)
+            .unwrap_or_default();
+        let mut rows = col()
+            .flex_1()
+            .min_w_0()
+            .gap_0()
+            .relative()
+            .when(host_visible, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(relative(0.5))
+                        .w(relative(BRANCH / 2.))
+                        .h_px()
+                        .bg(t.accent_light),
+                )
+            });
         for (index, r) in routes.iter().enumerate() {
+            let key = r.key.clone();
             let node = || {
                 row()
                     .flex_1()
                     .min_w_0()
-                    .h(px(64.))
+                    .min_h(px(NODE_HEIGHT))
+                    .when(compact, |d| d.flex_col().items_start())
                     .p_2()
                     .bg(t.surface)
                     .border_1()
@@ -85,7 +110,7 @@ impl Desktop {
                     .when(selected == index, |d| {
                         d.shadow(vec![
                             gpui::BoxShadow::new(px(0.), px(0.), t.accent.opacity(0.12))
-                                .spread_radius(px(3.)),
+                                .spread_radius(px(RING)),
                         ])
                     })
                     .border_color(if selected == index {
@@ -93,74 +118,92 @@ impl Desktop {
                     } else {
                         t.border_strong
                     })
+                    .when(selected != index, |d| {
+                        d.group_hover(r.key.clone(), |s| s.border_color(t.accent.opacity(0.52)))
+                    })
             };
             let encrypted = r.r["isCrypt"] == true;
+            let state = r.m["status"].as_str().unwrap_or("Saved");
             let cap = if r.p.is_null() {
-                "External".into()
+                state.into()
             } else {
-                format!(
-                    "{} · {}",
-                    if r.active() { "mounted" } else { "Saved" },
-                    string(&r.p["vfsCacheMode"])
-                )
+                format!("{state} · {}", string(&r.p["vfsCacheMode"]))
             };
-            let (_, speed) = r.activity(&self.data);
-            let status = if !r.active() {
-                "Offline".into()
-            } else if speed > 0. {
+            let (count, speed) = r.activity(&self.data);
+            let status = if count > 0 {
                 format!("{}/s", bytes(speed))
+            } else if !r.active() {
+                "Offline".into()
             } else {
                 "Idle".into()
             };
             rows = rows.child(
                 row()
-                    .id(("drive", index))
+                    .id(key.clone())
+                    .group(key.clone())
                     .debug_selector(move || format!("drive-{index}"))
                     .flex_none()
-                    .h(px(80.))
+                    .when(host_visible, |d| d.h(px(NODE_HEIGHT + 2. * ROUTE_PADDING)))
+                    .when(!host_visible, |d| d.py(px(ROUTE_PADDING)))
                     .cursor_pointer()
                     .gap_0()
                     .relative()
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.view["drive"] = json!(index);
+                        s.view["drive"] = json!(key);
                         cx.notify()
                     }))
                     .role(Role::Button)
+                    .aria_toggled((selected == index).into())
                     .aria_label(r.name.clone())
                     .focusable()
                     .tab_stop(true)
                     .focus_visible(move |s| s.bg(t.accent.opacity(0.12)))
-                    .hover(move |s| s.bg(t.hover))
                     .child(
                         div()
                             .absolute()
                             .right_0()
-                            .w(relative(0.91))
+                            .w(relative(route_width))
                             .h_px()
                             .bg(t.accent.opacity(0.52)),
                     )
-                    .child(connector(index, routes.len(), t))
+                    .when(host_visible, |d| d.child(connector(index, routes.len(), t)))
                     .child(
                         node().child(drive(r.color(t), 40., t)).child(
                             col()
+                                .when(compact, |d| d.w_full())
                                 .min_w_0()
                                 .gap_1()
-                                .child(bold(r.name.clone()).truncate())
-                                .child(self.muted(cap)),
+                                .child(
+                                    bold(r.name.clone())
+                                        .font_weight(FontWeight::BOLD)
+                                        .truncate(),
+                                )
+                                .child(self.muted(cap).text_size(px(11.)).line_height(px(16.5))),
                         ),
                     )
                     .child(
                         col()
-                            .w(relative(0.91 * 0.29))
+                            .w(relative(route_width * LINK))
                             .items_center()
                             .relative()
                             .gap_1()
                             .child(
                                 row()
-                                    .p_1()
+                                    .gap_1()
+                                    .p(px(6.))
                                     .rounded_full()
                                     .border_1()
-                                    .border_color(t.border_strong)
+                                    .border_color(if encrypted {
+                                        t.accent.opacity(0.52)
+                                    } else {
+                                        t.border
+                                    })
+                                    .text_color(if encrypted {
+                                        t.accent_light
+                                    } else {
+                                        t.secondary
+                                    })
+                                    .line_height(px(16.5))
                                     .bg(t.sunken)
                                     .text_size(px(11.))
                                     .child(icon(
@@ -170,19 +213,42 @@ impl Desktop {
                                             "arrow-left-right"
                                         },
                                         13.,
-                                        t.accent_light,
+                                        if encrypted {
+                                            t.accent_light
+                                        } else {
+                                            t.secondary
+                                        },
                                     ))
                                     .child(if encrypted { "Encrypted" } else { "Direct" }),
                             )
-                            .child(self.muted(status).absolute().top(px(32.))),
+                            .child(
+                                self.muted(status)
+                                    .text_size(px(11.))
+                                    .line_height(px(16.5))
+                                    .absolute()
+                                    .top(px(34.)),
+                            ),
                     )
                     .child(
                         node().flex_grow(1.05).child(self.logo(&r.kind, 16.)).child(
                             col()
+                                .when(compact, |d| d.w_full())
                                 .min_w_0()
                                 .gap_1()
-                                .child(bold(r.target.clone()).truncate())
-                                .child(self.muted(provider_name(&r.kind).to_owned())),
+                                .child(
+                                    bold(r.target.clone())
+                                        .font_weight(FontWeight::BOLD)
+                                        .truncate(),
+                                )
+                                .child(
+                                    self.muted(if r.r.is_null() {
+                                        "Unavailable".to_owned()
+                                    } else {
+                                        provider_name(&r.kind).to_owned()
+                                    })
+                                    .text_size(px(11.))
+                                    .line_height(px(16.5)),
+                                ),
                         ),
                     ),
             );
@@ -191,15 +257,11 @@ impl Desktop {
             row()
                 .h(px(38.))
                 .child(
-                    display_text(
-                        "drive-bay-heading",
-                        "Active drive bay",
-                        self.page_width() <= COMPACT_BAY_WIDTH,
-                    )
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .font_weight(FontWeight(650.))
-                    .mr_auto(),
+                    display_text("drive-bay-heading", "Active drive bay", compact)
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .font_weight(FontWeight(650.))
+                        .mr_auto(),
                 )
                 .child(
                     self.command("bay-refresh", "", "refresh", json!([]), cx)
@@ -216,10 +278,18 @@ impl Desktop {
                 ),
         );
         if routes.is_empty() {
-            bay = bay.child(self.muted("No saved mount profiles.").p_4())
+            let message = if self.data["daemon"]["state"] != "running" || !remotes.is_empty() {
+                "No saved mount profiles."
+            } else if !self.data["stale"]["remotes"].is_null() {
+                "The remote list could not be loaded."
+            } else {
+                "Connect a remote before creating a mount profile."
+            };
+            bay = bay.child(self.muted(message).p_4())
         } else {
             let d = &self.data["daemon"];
             let name = daemon_host(d);
+            let mounted = mounts.iter().filter(|m| m["status"] == "mounted").count();
             bay = bay.child(
                 row()
                     .id("drive-map")
@@ -227,18 +297,23 @@ impl Desktop {
                     .gap_0()
                     .min_h_0()
                     .flex_1()
-                    .my(px(-8.))
+                    .my(px(-ROUTE_PADDING))
+                    .mx(px(-RING))
+                    .px(px(RING))
                     .overflow_y_scroll()
-                    .when(routes.len() > 3, |d| d.items_start())
-                    .child(
-                        col()
-                            .w(relative(0.18))
-                            .gap_0()
-                            .items_center()
-                            .child(host(t))
-                            .child(bold(name))
-                            .child(self.muted(format!("{} mounted", mounts.len()))),
-                    )
+                    .when(!host_visible || routes.len() > 3, |d| d.items_start())
+                    .when(host_visible, |d| {
+                        d.child(
+                            col()
+                                .debug_selector(|| "drive-host".into())
+                                .w(relative(0.18))
+                                .gap_0()
+                                .items_center()
+                                .child(host(t))
+                                .child(bold(name))
+                                .child(self.muted(format!("{mounted} mounted")).text_size(px(11.))),
+                        )
+                    })
                     .child(rows),
             );
         }
