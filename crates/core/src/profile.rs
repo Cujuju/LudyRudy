@@ -4,10 +4,12 @@ mod encryption;
 mod lease;
 pub mod login;
 mod settings;
+mod views;
 pub use encryption::set_password;
 pub(crate) use encryption::{ConfigAccess, apply_password, encrypted, password};
 pub(crate) use lease::{Lease, canonical};
 pub use settings::defaults;
+pub use views::{ViewFile, ViewState, Viewport};
 
 use serde_json::Value;
 use std::{

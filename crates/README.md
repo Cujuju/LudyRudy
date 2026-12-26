@@ -24,6 +24,8 @@ Managed startup locates rclone or downloads a stable release, verifies its SHA-2
 
 For attachment, add `--rclone-endpoint=<url>` after the Cargo argument separator. Supply Basic credentials in `LUDYRUDY_RCLONE_AUTH` through the process environment. Authenticated non-loopback connections require HTTPS. Detaching leaves the external daemon running.
 
+The native profile stores the last page, setup guide dismissal, Browser columns and the last loaded folder's scroll position in `gpui-view.json`. Folder restoration requires the same rclone configuration and a matching remote. The file contains the remote name and folder path in plain text. Filters, provider IDs and credentials stay out of the file. Demo runs use a disposable profile.
+
 ## Workspace
 
 - [core](core) owns the RC transport, managed process and installation, OAuth, profile and OS credentials, inventory, mounts, file operations, jobs, and fixtures. It has no GPUI dependency.
@@ -67,5 +69,5 @@ cargo +1.100 run --locked -p ludyrudy-gpui --features captures -- --smoke
 
 - Windows captures still differ in typography, gradients and icon effects. The reference set covers five pages in Tonal and Light. It does not cover every theme, focus state, drawer or modal.
 - Desktop notices use a separate GPUI popup, system delivery, or both. Tray cards use fixed heights. Long text, animation timing, click-through gaps, and mixed-DPI displays still need comparison with Electron. Wayland sessions use system delivery.
-- Native text composition has GPUI tests. Multiline pointer positioning and input methods on live platforms still need validation. Folder scroll positions are session-local.
+- Native text composition and multiline selection have GPUI tests. Input methods on live platforms still need validation. Browser restores one folder across launches and keeps other folder positions in memory.
 - End-to-end updates over an installed app, launch at login and live mount and OAuth integrations need platform validation. The Windows login entry applies to the native executable. macOS uses SMAppService. On Linux the app minimizes to the taskbar.

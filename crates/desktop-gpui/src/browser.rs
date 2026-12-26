@@ -11,6 +11,8 @@ mod grid;
 mod listing;
 mod state;
 mod table;
+mod viewport;
+pub(crate) use viewport::Views;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +23,9 @@ const FOLDER_LIMIT: usize = 4;
 pub(crate) struct BrowserState {
     cache: cache::Cache,
     scroll: gpui::UniformListScrollHandle,
+    temporary_scroll: gpui::UniformListScrollHandle,
+    scope: Option<String>,
+    has_listing: bool,
     dir: Value,
     trail: Vec<Value>,
     listing: Listing,

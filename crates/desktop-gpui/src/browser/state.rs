@@ -28,24 +28,23 @@ impl Desktop {
             let columns = self.browser_state.listing.columns;
             let previous = &self.browser_state.session;
             let same_config = previous[1].is_string() && previous[1] == session[1];
-            let previous_dir = if same_config {
-                self.browser_state.dir.clone()
-            } else {
-                Value::Null
-            };
+            let previous_dir = same_config.then(|| self.browser_state.dir.clone());
+            let scroll = std::mem::take(&mut self.browser_state.scroll);
             if !same_config && self.page == "Browser" {
                 self.fields.remove("filter");
             }
             self.stop_browser_reads();
             self.browser_state = BrowserState {
+                scope: profile::Viewport::scope(string(&session[1])),
                 session,
                 ..Default::default()
             };
             self.browser_state.listing.columns = columns;
-            if !previous_dir.is_null() {
+            if let Some(previous_dir) = previous_dir.filter(Value::is_object) {
                 self.browser_state.open_directory(
                     json!({"remote":previous_dir["remote"],"path":previous_dir["path"]}),
                 );
+                self.browser_state.scroll = scroll;
             }
             for key in ["browse", "quota", "completedTransfers"] {
                 self.tasks.remove(key);
@@ -67,6 +66,7 @@ impl Desktop {
             return;
         }
         if self.page == "Browser" {
+            self.restore_browser_location();
             let remotes = list(&self.data["remotes"]);
             if !remotes
                 .iter()
@@ -89,7 +89,7 @@ impl Desktop {
             let query = self.browser_state.filter.to_lowercase();
             let listing = &mut self.browser_state.listing;
             if query != listing.query {
-                self.browser_state.scroll = Default::default();
+                self.browser_state.temporary_scroll = Default::default();
                 listing.query = query;
                 listing.selected = None;
                 listing.show_folders = false;

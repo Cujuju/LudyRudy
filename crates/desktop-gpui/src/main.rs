@@ -64,6 +64,7 @@ struct Desktop {
     results: HashMap<&'static str, Value>,
     error: Option<String>,
     browser_state: browser::BrowserState,
+    views: browser::Views,
     tasks: HashMap<&'static str, Task<()>>,
     focus: FocusHandle,
     drawer_focus: FocusHandle,
@@ -111,6 +112,7 @@ impl Desktop {
             results: HashMap::new(),
             error: None,
             browser_state: Default::default(),
+            views: Default::default(),
             tasks: HashMap::new(),
             focus,
             drawer_focus: cx.focus_handle().tab_stop(false),
@@ -159,6 +161,14 @@ impl Desktop {
         #[cfg(windows)]
         platform::observe_minimize(window, cx);
         if !demo {
+            if let Ok(directory) = profile::dir() {
+                app.restore_views(profile::ViewFile::new(directory));
+                cx.on_app_quit(|s, _| {
+                    s.flush_views();
+                    std::future::ready(())
+                })
+                .detach();
+            }
             Self::observe_position(window, cx);
         }
         let weak = cx.weak_entity();
@@ -206,6 +216,7 @@ impl Desktop {
     }
 
     fn close(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.flush_views();
         self.persist_position(w);
         if cfg!(target_os = "macos")
             || (self.tray.is_some() && self.data["settings"]["general"]["closeToTray"] == true)
@@ -226,6 +237,7 @@ impl Desktop {
             return;
         }
         self.quitting = true;
+        self.flush_views();
         // GPUI gives quit observers only 200 ms. Let rclone finish unmounting before quitting.
         let engine = self.engine.clone();
         let staged = if install {

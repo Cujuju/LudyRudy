@@ -65,6 +65,7 @@ impl Render for Desktop {
         );
         let t = self.theme;
         self.prepare_views(cx);
+        self.remember_views(cx);
         if old_theme != self.theme.id {
             self.deliver(Vec::new(), cx);
         }

@@ -108,6 +108,7 @@ impl Desktop {
                         false,
                         cx,
                         |s, _| {
+                            s.browser_state.temporary_scroll = Default::default();
                             let l = &mut s.browser_state.listing;
                             l.show_folders = !l.show_folders;
                             l.selected = None;
@@ -281,7 +282,7 @@ impl Desktop {
                 })
                 .collect()
         })
-        .track_scroll(&self.browser_state.scroll)
+        .track_scroll(self.browser_state.table_scroll())
         .flex_1()
         .w_full();
         pane.child(table_viewport(table_width(columns), header, list))

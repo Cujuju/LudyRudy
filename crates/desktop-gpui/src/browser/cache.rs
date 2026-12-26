@@ -102,6 +102,7 @@ impl Cache {
 
 impl BrowserState {
     pub(super) fn remember_listing(&mut self, items: Value) {
+        self.has_listing = true;
         self.listing.load(items);
         self.cache.put(self.dir.clone(), self.listing.all.clone());
     }
@@ -111,16 +112,19 @@ impl BrowserState {
             .insert(self.quota_remote.clone(), (Instant::now(), quota));
     }
     pub(super) fn visit(&mut self, dir: Value) {
-        if !self.dir.is_null() && self.listing.query.is_empty() && !self.listing.show_folders {
+        if self.has_listing {
             self.cache.remember_scroll(&self.dir, &self.scroll);
         }
         self.scroll = self.cache.scroll(&dir);
+        self.temporary_scroll = Default::default();
         self.dir = dir;
         self.listing.selected = None;
         self.listing.query.clear();
         self.listing.show_folders = false;
         self.listing.page = 0;
-        let (rows, fresh) = self.cache.get(&self.dir).unwrap_or_default();
+        let cached = self.cache.get(&self.dir);
+        self.has_listing = cached.is_some();
+        let (rows, fresh) = cached.unwrap_or_default();
         self.listing.all = rows;
         self.listing.rebuild();
         self.loaded = fresh;

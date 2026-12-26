@@ -25,6 +25,11 @@ pub use profiles::offline;
 type Reply<T = Value> = Result<T, String>;
 pub(crate) const INVENTORY_INTERVAL: Duration = Duration::from_secs(30);
 
+pub(crate) fn valid_directory(remote: &str, path: &str, windows: bool) -> bool {
+    paths::valid(remote, windows)
+        && paths::relative(path, true, windows).is_ok_and(|canonical| canonical == path)
+}
+
 pub async fn quota(client: &Client, remote: &Value, windows: bool) -> Reply {
     let name = paths::remote(remote, windows)?;
     let q = client

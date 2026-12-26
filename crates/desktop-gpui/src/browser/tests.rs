@@ -1,5 +1,124 @@
 use super::*;
 
+fn loaded_directory(s: &mut Desktop, count: usize) {
+    let files: Vec<_> = (0..count)
+        .map(|n| json!({"name":format!("report-{n}.pdf")}))
+        .collect();
+    s.browser_state.remember_listing(Value::Array(files));
+    s.browser_state.loaded = true;
+    s.browser_state.quota_remote = "gdrive".into();
+}
+
+#[gpui::test]
+fn browser_restart_restores_loaded_directory_columns_and_pixel_offset(
+    cx: &mut gpui::TestAppContext,
+) {
+    let profile = tempfile::tempdir().unwrap();
+    let file = || profile::ViewFile::new(profile.path().into());
+    let location = json!({"remote":"gdrive","path":"Reports/2026"});
+    const TOP: f32 = 317.5;
+    {
+        let (view, cx) = cx.add_window_view(Desktop::fixture);
+        view.update(cx, |s, cx| {
+            s.restore_views(file());
+            s.browse_to("gdrive", "Reports/2026", "", cx);
+            s.browser_state.dir["id"] = json!("session-only");
+            s.browser_state.listing.columns =
+                Some([true, true, false, true, false, true, false, false]);
+            s.view["guideDismissed"] = json!(true);
+            loaded_directory(s, 100);
+        });
+        let position = cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let browser = &view.read(cx).browser_state;
+            browser.scroll.0.borrow().base_handle.bounds().center()
+        });
+        cx.simulate_mouse_move(position, None, Default::default());
+        cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), -px(TOP))),
+            ..Default::default()
+        });
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        view.update(cx, |s, cx| {
+            assert_eq!(
+                s.browser_state.scroll.0.borrow().base_handle.offset().y,
+                -px(TOP)
+            );
+            s.fields.insert("filter".into(), "report-4".into());
+            s.prepare_views(cx);
+            assert_eq!(
+                s.browser_state
+                    .table_scroll()
+                    .0
+                    .borrow()
+                    .base_handle
+                    .offset()
+                    .y,
+                px(0.)
+            );
+            s.flush_views();
+        });
+    }
+    let saved = file().load();
+    assert_eq!(saved.page, "Browser");
+    assert_eq!(saved.viewport.unwrap().top, TOP);
+    assert_eq!(saved.columns.unwrap(), ["type", "modTime", "id"]);
+    assert!(saved.guide_dismissed);
+    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    view.update(cx, |s, _| {
+        s.restore_views(file());
+        s.sync_browser_session();
+        s.restore_browser_location();
+        assert_eq!(s.page, "Browser");
+        assert_eq!(s.browser_state.dir, location);
+        assert_eq!(s.browser_state.trail.len(), 2);
+        assert!(s.value("filter").is_empty());
+        assert_eq!(
+            s.browser_state.listing.columns(),
+            [true, true, false, true, false, true, false, false]
+        );
+        // Render the empty loading list before the first RC response.
+        s.browser_state.loaded = true;
+        s.browser_state.quota_remote = "gdrive".into();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    view.update(cx, |s, cx| {
+        loaded_directory(s, 100);
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    view.update(cx, |s, cx| {
+        assert_eq!(
+            s.browser_state
+                .table_scroll()
+                .0
+                .borrow()
+                .base_handle
+                .offset()
+                .y,
+            -px(TOP)
+        );
+        s.data["remoteRevision"] = json!(87);
+        s.sync_browser_session();
+        assert_eq!(
+            s.browser_state.scroll.0.borrow().base_handle.offset().y,
+            -px(TOP)
+        );
+        s.browse_to("gdrive", "Explicit", "report", cx);
+        s.restore_browser_location();
+        assert_eq!(s.browser_state.dir["path"], "Explicit");
+        s.after_failed_invoke("browse");
+        s.flush_views();
+        assert_eq!(file().load().viewport.unwrap().path, "Reports/2026");
+        s.data["daemon"]["configId"] = json!("another-config");
+        s.sync_browser_session();
+        s.restore_browser_location();
+        assert!(s.browser_state.dir.is_null());
+        s.navigate("Dashboard", cx);
+    });
+}
+
 #[gpui::test]
 fn attached_note_wraps_inside_inspector(cx: &mut gpui::TestAppContext) {
     let (app, cx) = cx.add_window_view(Desktop::fixture);
