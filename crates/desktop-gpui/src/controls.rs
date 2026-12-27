@@ -9,7 +9,7 @@ pub(crate) use form::{
     ACCENT_BORDER, ACCENT_SUBTLE, AMBER_BORDER, AMBER_SUBTLE, Addon, GREEN_BORDER, GREEN_SUBTLE,
     LINE, sentence,
 };
-pub(crate) use select::{Choice, SelectState};
+pub(crate) use select::{Choice, Chosen, SelectState};
 pub(crate) const MONO: &str = if cfg!(windows) {
     "Consolas"
 } else if cfg!(target_os = "macos") {
@@ -256,17 +256,31 @@ impl Desktop {
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
+        self.icon_sized(id, icon_name, 18., label, cx, action)
+    }
+    pub(crate) fn icon_sized(
+        &self,
+        id: impl Into<SharedString>,
+        icon_name: &str,
+        glyph: f32,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
         let t = self.theme;
         self.pressable(id, label.into(), t.focus_ring(), cx, action)
             .size(px(ICON_BUTTON_SIZE))
             .border_color(gpui::transparent_black())
             .bg(gpui::transparent_black())
             .hover(move |s| s.bg(t.input.opacity(NAV_HOVER_SHARE)))
-            .child(icon(icon_name, 18., t.secondary))
+            .child(icon(icon_name, glyph, t.secondary))
     }
 
     // Electron `.banner`: amber notice, or red feedback for errors.
     pub(crate) fn banner(&self, message: impl Into<SharedString>, error: bool) -> Div {
+        self.banner_frame(error).child(message.into())
+    }
+    pub(crate) fn banner_frame(&self, error: bool) -> Div {
         let t = self.theme;
         let (tone, border, fill) = if error {
             (t.red, 0.45, 0.16)
@@ -281,6 +295,5 @@ impl Desktop {
             .border_color(tone.opacity(border))
             .bg(tone.opacity(fill))
             .when(error, |d| d.text_color(t.red_light))
-            .child(message.into())
     }
 }

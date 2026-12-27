@@ -178,18 +178,15 @@ impl Desktop {
             | "runJob" | "unmountAll" | "deleteFile" | "purge") => self.confirmation(method, cx),
             _ => return None,
         };
-        let modal = if self.view["record"]["picker"].is_object() {
+        Some(drawer)
+    }
+    /// The modal above a drawer. Unlike the drawer, it covers the title bar.
+    pub(crate) fn modal_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.panel?;
+        if self.view["record"]["picker"].is_object() {
             Some(self.picker_dialog(cx))
         } else {
             (self.view["catalog"] == true).then(|| self.provider_catalog(cx))
-        };
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .child(drawer)
-                .children(modal)
-                .into_any_element(),
-        )
+        }
     }
 }

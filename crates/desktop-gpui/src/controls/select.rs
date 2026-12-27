@@ -24,6 +24,20 @@ impl Choice {
     }
 }
 
+/// The chosen value, and the text shown when no choice matches it.
+pub(crate) struct Chosen<'a> {
+    pub value: &'a str,
+    pub placeholder: &'a str,
+}
+impl<'a> From<&'a str> for Chosen<'a> {
+    fn from(value: &'a str) -> Self {
+        Self {
+            value,
+            placeholder: "",
+        }
+    }
+}
+
 /// Trigger bounds from the last frame, plus the open list's scroll position.
 #[derive(Default)]
 pub(crate) struct SelectState {
@@ -59,19 +73,19 @@ impl Desktop {
         }
     }
     /// A select whose choice is handled by `action`. The trigger keeps keyboard focus while open.
-    pub(crate) fn select(
+    pub(crate) fn select<'a>(
         &self,
         key: &str,
         label: &str,
-        current: &str,
-        placeholder: &str,
+        current: impl Into<Chosen<'a>>,
         choices: Vec<Choice>,
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &str, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let t = self.theme;
+        let Chosen { value, placeholder } = current.into();
         let open = self.view["dropdown"] == key;
-        let selected = choices.iter().position(|c| c.value == current);
+        let selected = choices.iter().position(|c| c.value == value);
         let highlighted = self.view["dropdownIndex"]
             .as_u64()
             .map(|i| i as usize)
@@ -279,8 +293,10 @@ impl Desktop {
         self.select(
             key,
             label,
-            self.value(key),
-            placeholder,
+            Chosen {
+                value: self.value(key),
+                placeholder,
+            },
             choices,
             cx,
             move |s, value, _| {

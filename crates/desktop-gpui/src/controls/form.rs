@@ -65,6 +65,16 @@ pub(crate) fn sentence(s: &str) -> String {
     })
 }
 
+/// The quiet `:focus-within` outline of input groups and search fields.
+pub(super) fn group_focus<E: Styled>(control: E, t: Theme) -> E {
+    control
+        .border_color(t.accent.opacity(ACCENT_BORDER))
+        .shadow(vec![
+            gpui::BoxShadow::new(px(0.), px(0.), t.accent.opacity(ACCENT_SUBTLE))
+                .spread_radius(px(FOCUS_WIDTH)),
+        ])
+}
+
 impl Desktop {
     /// Body-size secondary copy (`p.secondary`).
     pub(crate) fn secondary(&self, text: impl Into<SharedString>) -> Div {
@@ -120,19 +130,10 @@ impl Desktop {
             .h(px(CONTROL_HEIGHT))
             .rounded(px(6.))
             .border_1()
-            .border_color(if focused {
-                t.accent.opacity(ACCENT_BORDER)
-            } else {
-                t.border_strong
-            })
+            .border_color(t.border_strong)
             .bg(t.input)
             .overflow_hidden()
-            .when(focused, |d| {
-                d.shadow(vec![
-                    gpui::BoxShadow::new(px(0.), px(0.), t.accent.opacity(ACCENT_SUBTLE))
-                        .spread_radius(px(FOCUS_WIDTH)),
-                ])
-            })
+            .when(focused, |d| group_focus(d, t))
             .child(
                 input
                     .min_h(px(INNER_HEIGHT))

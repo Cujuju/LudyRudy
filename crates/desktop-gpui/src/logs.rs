@@ -195,7 +195,6 @@ impl Desktop {
                 "log-source",
                 "Source",
                 string(&self.view["source"]),
-                "",
                 vec![
                     Choice::new("", "All sources"),
                     Choice::new("rclone", "rclone"),
@@ -317,11 +316,14 @@ impl Desktop {
                 .bg(t.green.opacity(GREEN_SUBTLE))
                 .border_color(t.green.opacity(GREEN_BORDER))
                 .child("Visible logs copied.")
-                .child(
-                    self.icon_only("dismiss-copied", "x", "Dismiss message", cx, |s, _| {
-                        s.view["logsCopied"] = Value::Null
-                    }),
-                )
+                .child(self.icon_sized(
+                    "dismiss-copied",
+                    "x",
+                    14.,
+                    "Dismiss message",
+                    cx,
+                    |s, _| s.view["logsCopied"] = Value::Null,
+                ))
         });
         col()
             .size_full()

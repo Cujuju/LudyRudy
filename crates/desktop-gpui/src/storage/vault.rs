@@ -63,7 +63,6 @@ impl Desktop {
                 "template",
                 "Template vault",
                 self.value("template"),
-                "",
                 templates,
                 cx,
                 |s, name, _| {

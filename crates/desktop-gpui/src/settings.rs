@@ -92,7 +92,7 @@ impl Desktop {
             .map(|&(v, name)| Choice::new(v, name))
             .collect();
         let current = string(&self.data["settings"][section][key]);
-        let control = self.select(key, label, current, "", choices, cx, move |s, value, cx| {
+        let control = self.select(key, label, current, choices, cx, move |s, value, cx| {
             s.invoke(method(section), json!([{(key):value}]), cx)
         });
         self.setting_row(label, control).into_any_element()

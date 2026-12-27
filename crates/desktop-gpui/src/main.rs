@@ -209,6 +209,7 @@ impl Desktop {
 
     fn dismiss(&mut self) {
         self.panel = None;
+        self.modal_return = None;
         self.fields.clear();
         self.input = Default::default();
         self.view["record"] = Value::Null;

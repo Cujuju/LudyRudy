@@ -1,3 +1,4 @@
+use super::form::group_focus;
 use super::*;
 mod layout;
 mod native;
@@ -146,7 +147,13 @@ impl Desktop {
             .bg(t.input)
             .border_1()
             .border_color(t.border_strong)
-            .when(focused, |d| d.shadow(t.focus_ring()))
+            .when(focused, |d| {
+                if search {
+                    group_focus(d, t)
+                } else {
+                    d.shadow(t.focus_ring())
+                }
+            })
             .overflow_hidden()
             .whitespace_nowrap()
             .cursor_text()

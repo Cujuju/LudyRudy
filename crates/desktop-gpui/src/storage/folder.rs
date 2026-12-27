@@ -172,9 +172,10 @@ impl Desktop {
             .border_b_1()
             .border_color(t.border)
             .child(crumbs)
-            .child(self.icon_only(
+            .child(self.icon_sized(
                 "folder-refresh",
                 "refresh-cw",
+                14.,
                 "Refresh folders",
                 cx,
                 move |s, cx| s.picker_load(&refresh, cx),
@@ -281,6 +282,7 @@ impl Desktop {
             .py(px(6.))
             .rounded(px(4.))
             .border_color(gpui::transparent_black())
+            .group("folder")
             .hover(move |d| d.bg(t.hover))
             .child(icon("folder", 15., t.accent_light))
             .child(
@@ -288,6 +290,7 @@ impl Desktop {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .min_h(px(LINE))
                     .font_family(MONO)
                     .child(name),
             )
@@ -295,12 +298,15 @@ impl Desktop {
                 d.child(self.chip("Duplicate name").text_color(t.red_light))
             })
             .when(bucket_root, |d| d.child(self.chip("Share / bucket")))
-            .child(icon("chevron-right", 14., t.muted.opacity(0.65)))
+            .child(
+                icon("chevron-right", 14., t.muted.opacity(0.65))
+                    .group_hover("folder", move |d| d.text_color(t.text)),
+            )
         }))
     }
     fn picker_notice(&self, message: impl Into<SharedString>) -> Div {
         div().flex_none().px_3().py_2().child(
-            self.banner("", false)
+            self.banner_frame(false)
                 .flex()
                 .items_center()
                 .gap_2()

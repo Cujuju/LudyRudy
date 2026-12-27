@@ -99,6 +99,7 @@ impl Render for Desktop {
             .min_h_0()
             .child(self.sidebar(cx))
             .child(content.child(page));
+        let mut modal = None;
         if self.panel == Some("bandwidthLimit") {
             if self.previous_focus.is_none()
                 && let Some(field) = self.field_handles.borrow().get("rate")
@@ -113,10 +114,10 @@ impl Render for Desktop {
                     Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
                 window.focus(&self.drawer_focus, cx);
             }
+            modal = self.modal_overlay(cx);
             self.sync_modal_focus(window, cx);
             body = body.child(overlay);
         } else if let Some(previous) = self.previous_focus.take() {
-            self.modal_return = None;
             window.focus(&previous, cx);
         }
         col()
@@ -124,6 +125,7 @@ impl Render for Desktop {
             .role(Role::Application)
             .aria_label("LudyRudy")
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .gap_0()
             .text_size(px(13.))
@@ -152,5 +154,6 @@ impl Render for Desktop {
             }))
             .child(self.titlebar(window, cx))
             .child(body)
+            .children(modal)
     }
 }

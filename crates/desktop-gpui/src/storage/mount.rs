@@ -218,8 +218,10 @@ impl Desktop {
             .child(self.select(
                 "advanced",
                 "Advanced options",
-                "",
-                "Add a mount or VFS option…",
+                Chosen {
+                    value: "",
+                    placeholder: "Add a mount or VFS option…",
+                },
                 choices,
                 cx,
                 |s, flag, _| {
@@ -265,7 +267,6 @@ impl Desktop {
                 key,
                 label,
                 if custom { CUSTOM } else { value },
-                "",
                 choices,
                 cx,
                 move |s, value, _| {
@@ -322,8 +323,10 @@ impl Desktop {
                 self.select(
                     "driveLetter",
                     "Drive letter",
-                    if is_drive { letter } else { "" },
-                    "Drive",
+                    Chosen {
+                        value: if is_drive { letter } else { "" },
+                        placeholder: "Drive",
+                    },
                     choices,
                     cx,
                     |s, drive, _| {

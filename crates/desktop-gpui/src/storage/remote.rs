@@ -285,7 +285,7 @@ impl Desktop {
             .bg(t.accent.opacity(if selected { 0.14 } else { 0. }))
             .hover(move |d| d.bg(t.hover))
             .child(self.logo(kind, 14.))
-            .child(bold(name.to_owned()).flex_none())
+            .child(bold(name.to_owned()).min_h(px(LINE)).flex_none())
             .when(help.to_lowercase() != name.to_lowercase(), |d| {
                 d.child(
                     self.secondary(help.to_owned())
