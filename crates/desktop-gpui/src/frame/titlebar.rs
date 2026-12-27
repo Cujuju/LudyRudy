@@ -124,6 +124,7 @@ impl Desktop {
             let busy = installing
                 || state == "starting"
                 || self.pending.iter().any(|m| m.ends_with("Daemon"));
+            let tint = t.icon_tint();
             bar = bar.child(
                 row()
                     .id(label)
@@ -136,7 +137,9 @@ impl Desktop {
                     .ml_1()
                     .justify_center()
                     .rounded_md()
-                    .hover(move |s| s.bg(t.input.opacity(0.45)))
+                    .when(!busy, |d| {
+                        d.group(BUTTON_GROUP).hover(move |s| s.bg(tint.fill))
+                    })
                     .focus_visible(move |s| s.shadow(t.focus_ring()))
                     .when(busy, |d| d.opacity(0.55))
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -150,9 +153,12 @@ impl Desktop {
                             .size(px(12.))
                             .rounded(px(2.))
                             .bg(if busy { t.disabled } else { t.secondary })
+                            .when(!busy, |d| {
+                                d.group_hover(BUTTON_GROUP, move |s| s.bg(tint.hover))
+                            })
                             .into_any_element()
                     } else {
-                        icon(name, 15., t.secondary).into_any_element()
+                        tint.icon(name, 15.).into_any_element()
                     }),
             );
         }

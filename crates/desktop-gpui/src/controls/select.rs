@@ -255,8 +255,6 @@ impl Desktop {
             .flex_col()
             .w(target.size.width.max(px(MENU_MIN_WIDTH)))
             .max_h(px(MENU_MAX_HEIGHT))
-            .overflow_y_scroll()
-            .track_scroll(&self.select.scroll)
             .py_1()
             .rounded(px(6.))
             .border_1()
@@ -276,7 +274,7 @@ impl Desktop {
                 .anchor(Anchor::TopLeft)
                 .attach(target, Anchor::BottomLeft)
                 .offset(gpui::point(px(0.), px(MENU_GAP)))
-                .child(menu),
+                .child(self.scroll(menu).handle(&self.select.scroll)),
         ));
         trigger
     }

@@ -1,14 +1,18 @@
+mod button;
 mod dialog;
 mod field;
 mod form;
+mod scrollbar;
 mod select;
 mod typography;
 use super::*;
+pub(crate) use button::{BUTTON_GROUP, Tint};
 pub(crate) use field::Selection;
 pub(crate) use form::{
     ACCENT_BORDER, ACCENT_SUBTLE, AMBER_BORDER, AMBER_SUBTLE, Addon, GREEN_BORDER, GREEN_SUBTLE,
-    LINE, sentence,
+    LINE, line, sentence,
 };
+pub(crate) use scrollbar::Scroll;
 pub(crate) use select::{Choice, Chosen, SelectState};
 pub(crate) const MONO: &str = if cfg!(windows) {
     "Consolas"
@@ -21,7 +25,6 @@ pub(crate) use typography::{
     display_text, panel_heading, section_heading, settings_heading, sidebar_group, title,
 };
 // tokens.css values shared by controls.
-const ICON_BUTTON_SIZE: f32 = 36.;
 pub(crate) const TOGGLE_HEIGHT: f32 = 20.;
 // --color-nav-hover: surface-input at 45%.
 pub(crate) const NAV_HOVER_SHARE: f32 = 0.45;
@@ -125,157 +128,6 @@ impl Desktop {
             .border_color(self.theme.border)
             .bg(self.theme.surface)
     }
-    // Shared focus, keyboard and accessibility behaviour. Callers add one hover style.
-    pub(crate) fn pressable(
-        &self,
-        id: impl Into<SharedString>,
-        label: SharedString,
-        ring: Vec<gpui::BoxShadow>,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        row()
-            .id(id.into())
-            .focusable()
-            .tab_stop(true)
-            .role(Role::Button)
-            .aria_label(label)
-            .justify_center()
-            .flex_none()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .border_1()
-            .focus_visible(move |s| s.shadow(ring))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                action(s, cx);
-                cx.notify()
-            }))
-    }
-    pub(crate) fn button(
-        &self,
-        id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
-        primary: bool,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        let t = self.theme;
-        let label = label.into();
-        let control = self.pressable(id, label.clone(), t.focus_ring(), cx, action);
-        self.button_face(control, label, primary)
-            .hover(move |s| s.bg(if primary { t.accent_hover() } else { t.hover }))
-    }
-    fn button_face<E: Styled + ParentElement + gpui::prelude::FluentBuilder>(
-        &self,
-        control: E,
-        label: SharedString,
-        primary: bool,
-    ) -> E {
-        let t = self.theme;
-        control
-            .h(px(32.))
-            .px_3()
-            .border_color(if primary { t.accent } else { t.border_strong })
-            .bg(if primary { t.accent } else { t.input })
-            .text_color(if primary { t.on_accent } else { t.text })
-            .when(primary, |b| b.font_weight(FontWeight::SEMIBOLD))
-            .when(!label.is_empty(), |b| b.child(label))
-    }
-    /// A button that dims, ignores clicks and leaves the tab order while `enabled` is false.
-    pub(crate) fn button_when(
-        &self,
-        enabled: bool,
-        id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
-        primary: bool,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        if enabled {
-            return self.button(id, label, primary, cx, action);
-        }
-        let label = label.into();
-        let control = row()
-            .id(id.into())
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .justify_center()
-            .flex_none()
-            .rounded(px(6.))
-            .border_1()
-            .opacity(DISABLED_OPACITY)
-            .cursor_default();
-        self.button_face(control, label, primary)
-    }
-
-    /// `.button.quiet`: no border or fill until hovered.
-    pub(crate) fn quiet_button(
-        &self,
-        id: impl Into<SharedString>,
-        icon_name: Option<&str>,
-        label: &'static str,
-        enabled: bool,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        let t = self.theme;
-        self.button_when(enabled, id, "", false, cx, action)
-            .aria_label(label)
-            .border_color(gpui::transparent_black())
-            .bg(gpui::transparent_black())
-            .text_color(t.secondary)
-            .when_some(icon_name, |b, name| b.child(icon(name, 14., t.secondary)))
-            .child(label)
-    }
-
-    pub(crate) fn icon_button(
-        &self,
-        id: impl Into<SharedString>,
-        icon_name: &str,
-        label: impl Into<SharedString>,
-        primary: bool,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        let color = if primary {
-            self.theme.on_accent
-        } else {
-            self.theme.text
-        };
-        self.button(id, label, primary, cx, action)
-            .flex_row_reverse()
-            .child(icon(icon_name, 14., color))
-    }
-
-    // Electron `.icon-button`: transparent, secondary glyph, nav-hover fill on hover.
-    pub(crate) fn icon_only(
-        &self,
-        id: impl Into<SharedString>,
-        icon_name: &str,
-        label: impl Into<SharedString>,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        self.icon_sized(id, icon_name, 18., label, cx, action)
-    }
-    pub(crate) fn icon_sized(
-        &self,
-        id: impl Into<SharedString>,
-        icon_name: &str,
-        glyph: f32,
-        label: impl Into<SharedString>,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        let t = self.theme;
-        self.pressable(id, label.into(), t.focus_ring(), cx, action)
-            .size(px(ICON_BUTTON_SIZE))
-            .border_color(gpui::transparent_black())
-            .bg(gpui::transparent_black())
-            .hover(move |s| s.bg(t.input.opacity(NAV_HOVER_SHARE)))
-            .child(icon(icon_name, glyph, t.secondary))
-    }
-
     // Electron `.banner`: amber notice, or red feedback for errors.
     pub(crate) fn banner(&self, message: impl Into<SharedString>, error: bool) -> Div {
         self.banner_frame(error).child(message.into())

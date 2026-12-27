@@ -315,10 +315,21 @@ impl Desktop {
         if !self.fields.contains_key("confirmRemoval") {
             return row()
                 .child(
-                    self.quiet_button("remove-password", None, LABEL, idle, cx, |s, _| {
-                        s.fields.insert("confirmRemoval".into(), String::new());
-                    })
-                    .text_color(t.red_light),
+                    self.bare_button(
+                        "remove-password",
+                        LABEL,
+                        t.danger_tint(),
+                        cx,
+                        move |s, _| {
+                            if idle {
+                                s.fields.insert("confirmRemoval".into(), String::new());
+                            }
+                        },
+                    )
+                    .h(px(32.))
+                    .px_3()
+                    .when(!idle, |d| d.opacity(DISABLED_OPACITY).cursor_default())
+                    .child(LABEL),
                 )
                 .into_any_element();
         }

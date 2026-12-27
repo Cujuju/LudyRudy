@@ -1,7 +1,7 @@
 use super::*;
 use ludyrudy_core::operations;
 
-fn path_valid(path: &str) -> bool {
+pub(super) fn path_valid(path: &str) -> bool {
     !path.starts_with('/') && !path.contains(['\\', '\0']) && !path.split('/').any(|s| s == "..")
 }
 fn new_folder(base: &str, leaf: &str) -> Option<String> {
@@ -14,6 +14,10 @@ fn new_folder(base: &str, leaf: &str) -> Option<String> {
     } else {
         format!("{base}/{name}")
     })
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
 }
 
 impl Desktop {
@@ -72,6 +76,7 @@ impl Desktop {
         }
         picker["path"] = json!(path);
         picker["creating"] = json!(false);
+        picker["loadError"] = Value::Null;
         let dir = json!({"remote":picker["remote"],"path":path});
         self.view["record"]["picker"] = picker;
         self.fields.remove("folderFilter");
@@ -99,7 +104,10 @@ impl Desktop {
                     Ok(items) => {
                         s.results.insert("folder-list", items);
                     }
-                    Err(e) => s.error = Some(ludyrudy_core::log::redact(&e)),
+                    Err(e) => {
+                        s.view["record"]["picker"]["loadError"] =
+                            json!(ludyrudy_core::log::redact(&e))
+                    }
                 }
                 cx.notify();
             });
@@ -216,7 +224,7 @@ impl Desktop {
                 s.fields.remove("newFolder");
             }))
     }
-    fn picker_list(&self, bucket_root: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn picker_list(&self, bucket_root: bool, cx: &mut Context<Self>) -> Scroll {
         const MIN_HEIGHT: f32 = 200.;
         let t = self.theme;
         let picker = &self.view["record"]["picker"];
@@ -235,7 +243,6 @@ impl Desktop {
             .flex_col()
             .flex_1()
             .min_h(px(MIN_HEIGHT))
-            .overflow_y_scroll()
             .p(px(6.))
             .gap(px(1.));
         let note = if self.tasks.contains_key("folder-list") {
@@ -251,10 +258,13 @@ impl Desktop {
         } else {
             Some("No subfolders here.")
         };
+        if let Some(message) = picker["loadError"].as_str() {
+            body = body.child(self.picker_failure(message, string(&picker["path"]), cx));
+        }
         if let Some(note) = note {
             body = body.child(self.secondary(note).px_4().py_3());
         }
-        body.children(folders.into_iter().enumerate().map(|(i, folder)| {
+        self.scroll(body.children(folders.into_iter().enumerate().map(|(i, folder)| {
             let target = text(&folder["path"]);
             let name = string(&folder["name"]).to_owned();
             let duplicate = counts[name.as_str()] > 1;
@@ -286,13 +296,11 @@ impl Desktop {
             .hover(move |d| d.bg(t.hover))
             .child(icon("folder", 15., t.accent_light))
             .child(
-                div()
+                line(LINE, name)
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .min_h(px(LINE))
-                    .font_family(MONO)
-                    .child(name),
+                    .font_family(MONO),
             )
             .when(duplicate, |d| {
                 d.child(self.chip("Duplicate name").text_color(t.red_light))
@@ -302,7 +310,25 @@ impl Desktop {
                 icon("chevron-right", 14., t.muted.opacity(0.65))
                     .group_hover("folder", move |d| d.text_color(t.text)),
             )
-        }))
+        })))
+    }
+    /// Why the folder could not be listed, with ways to recover.
+    fn picker_failure(&self, message: &str, path: &str, cx: &mut Context<Self>) -> Div {
+        let mut targets = vec![("picker-retry", "Retry", path.to_owned())];
+        if !path.is_empty() {
+            targets.push(("picker-up", "Go up", parent(path).to_owned()));
+            targets.push(("picker-top", "Go to root", String::new()));
+        }
+        let actions = targets.into_iter().map(|(id, label, target)| {
+            self.button(id, label, false, cx, move |s, cx| {
+                s.picker_load(&target, cx)
+            })
+        });
+        col()
+            .gap_2()
+            .p_3()
+            .child(self.banner(message.to_owned(), true))
+            .child(row().children(actions))
     }
     fn picker_notice(&self, message: impl Into<SharedString>) -> Div {
         div().flex_none().px_3().py_2().child(
@@ -324,8 +350,12 @@ impl Desktop {
         let picker = &self.view["record"]["picker"];
         let path = string(&picker["path"]);
         let remote = string(&picker["remote"]);
-        let blocked = path.is_empty() && self.answer("remoteFeatures")["requiresBucket"] != false;
-        let bucket_root = blocked && !self.pending.contains("remoteFeatures");
+        let needs_bucket = &self.answer("remoteFeatures")["requiresBucket"];
+        let blocked = path.is_empty() && *needs_bucket != false;
+        let bucket_root = blocked && *needs_bucket == true;
+        // Without this answer the root can't be selected, so offer to ask again.
+        let unknown_root =
+            blocked && needs_bucket.is_null() && !self.pending.contains("remoteFeatures");
         let kind = list(&self.data["remotes"])
             .iter()
             .find(|r| r["name"] == remote)
@@ -364,6 +394,26 @@ impl Desktop {
                     .px_3()
                     .py_2()
                     .child(self.banner(error, true))
+                    .into_any_element(),
+            );
+        }
+        if unknown_root {
+            let name = remote.to_owned();
+            content.push(
+                row()
+                    .flex_none()
+                    .px_3()
+                    .py_2()
+                    .child(self.button(
+                        "features-retry",
+                        "Retry checking this remote",
+                        false,
+                        cx,
+                        move |s, cx| {
+                            s.error = None;
+                            s.invoke("remoteFeatures", json!([name]), cx);
+                        },
+                    ))
                     .into_any_element(),
             );
         }
@@ -445,6 +495,8 @@ mod tests {
     #[test]
     fn new_folders_stay_beneath_parent() {
         assert_eq!(new_folder("foo", " bar ").as_deref(), Some("foo/bar"));
+        assert_eq!(parent("foo/bar"), "foo");
+        assert_eq!(parent("foo"), "");
         for invalid in ["", ".", "..", "a/b", "a\\b", "\0"] {
             assert!(new_folder("parent", invalid).is_none());
         }

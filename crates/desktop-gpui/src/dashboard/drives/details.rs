@@ -47,7 +47,6 @@ impl Desktop {
         self.card()
             .id("mount-details")
             .debug_selector(|| "mount-details".into())
-            .overflow_y_scroll()
             .flex_none()
             .bg(t.sunken)
             .w(relative(0.36))

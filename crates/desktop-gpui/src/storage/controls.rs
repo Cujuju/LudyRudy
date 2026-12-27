@@ -34,6 +34,22 @@ pub(crate) fn lines(v: &str) -> Vec<&str> {
     v.lines().map(str::trim).filter(|l| !l.is_empty()).collect()
 }
 
+/// Ask `question` before running `method`.
+pub(crate) fn confirm(
+    label: &'static str,
+    question: impl Into<String>,
+    method: &'static str,
+    args: Value,
+) -> impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static {
+    let question = question.into();
+    move |s, _| {
+        s.edit_panel(
+            method,
+            json!({"label":label,"question":question,"args":args}),
+        )
+    }
+}
+
 impl Desktop {
     pub(crate) fn stack_inspector(&self) -> bool {
         const STACK_AT: f32 = 900.;
@@ -76,13 +92,7 @@ impl Desktop {
             } else {
                 t.secondary
             })
-            .hover(move |d| {
-                if selected {
-                    d
-                } else {
-                    d.bg(t.hover).text_color(t.text)
-                }
-            })
+            .hover(move |d| d.bg(t.hover).text_color(t.text))
             .when(!label.is_empty(), |d| d.child(label))
     }
     pub(crate) fn muted(&self, label: impl Into<SharedString>) -> Div {
@@ -104,13 +114,18 @@ impl Desktop {
             .p_3()
             .bg(self.theme.sunken)
             .when(!self.stack_inspector(), |d| {
-                d.w(px(INSPECTOR_WIDTH))
-                    .h_full()
-                    .overflow_y_scroll()
-                    .border_l_1()
+                d.w(px(INSPECTOR_WIDTH)).h_full().border_l_1()
             })
             .when(self.stack_inspector(), |d| d.w_full().border_t_1())
             .border_color(self.theme.border)
+    }
+    /// Finish [`Self::sidebar_details`]. Stacked details scroll with their page.
+    pub(crate) fn inspector(&self, pane: Stateful<Div>) -> AnyElement {
+        if self.stack_inspector() {
+            pane.into_any_element()
+        } else {
+            self.scroll(pane).into_any_element()
+        }
     }
     pub(crate) fn value(&self, key: &str) -> &str {
         self.fields.get(key).map(String::as_str).unwrap_or_default()
@@ -166,13 +181,7 @@ impl Desktop {
         args: Value,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let question = question.into();
-        self.button(id, label, false, cx, move |s, _| {
-            s.edit_panel(
-                method,
-                json!({"label":label,"question":question,"args":args}),
-            );
-        })
+        self.button(id, label, false, cx, confirm(label, question, method, args))
     }
     pub(crate) fn confirmation(&self, method: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let record = &self.view["record"];

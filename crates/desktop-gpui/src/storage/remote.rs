@@ -1,7 +1,21 @@
-use super::*;
+use super::{folder::path_valid, *};
 use ludyrudy_core::operations::valid_remote_name;
 
 pub(crate) const CATALOG_FILTER: &str = "providerSearch";
+
+// The vault drawer's target keys, shared so both forms use the same picker.
+const TARGET_REMOTE: &str = "targetRemote";
+const TARGET_PATH: &str = "targetPath";
+
+/// Split a crypt `remote` value into a configured remote and path, or `None` to edit it as text.
+fn crypt_target(raw: &str, remotes: &[Value], own_name: &str) -> Option<(String, String)> {
+    if raw.is_empty() {
+        return Some(Default::default());
+    }
+    let (remote, path) = raw.split_once(':')?;
+    (remote != own_name && remotes.iter().any(|r| r["name"] == remote) && path_valid(path))
+        .then(|| (remote.to_owned(), path.to_owned()))
+}
 
 fn matches_variant(filter: &str, variant: &str) -> bool {
     if filter.is_empty() || variant.is_empty() {
@@ -29,6 +43,7 @@ fn normalized(value: &Value, opt: &Value) -> String {
 impl Desktop {
     pub(crate) fn open_remote(&mut self, remote: Value, cx: &mut Context<Self>) {
         let editing = !remote.is_null();
+        self.load_drive_tip();
         let record = if editing {
             json!({"name":remote["name"],"type":remote["type"]})
         } else {
@@ -54,7 +69,7 @@ impl Desktop {
             .find(|p| p["name"] == self.value("type"))
             .unwrap_or(&Value::Null)
     }
-    pub(super) fn select_provider(&mut self, kind: &str) {
+    pub(crate) fn select_provider(&mut self, kind: &str) {
         self.fields.retain(|k, _| !k.starts_with("param."));
         self.fields.insert("type".into(), kind.into());
         self.fields.remove(CATALOG_FILTER);
@@ -73,6 +88,45 @@ impl Desktop {
             })
             .collect();
         self.fields.extend(pairs);
+        self.fields.remove(TARGET_REMOTE);
+        self.fields.remove(TARGET_PATH);
+        self.view["cryptTarget"] = json!(false);
+        if kind == "crypt" {
+            let own_name = if self.panel == Some("updateRemote") {
+                self.value("name")
+            } else {
+                ""
+            };
+            let remotes = list(&self.data["remotes"]);
+            if let Some((remote, path)) =
+                crypt_target(self.value("param.remote"), remotes, own_name)
+            {
+                self.fields.insert(TARGET_REMOTE.into(), remote);
+                self.fields.insert(TARGET_PATH.into(), path);
+                self.view["cryptTarget"] = json!(true);
+            }
+        }
+    }
+    /// The form's value for a provider option.
+    fn option_value(&self, name: &str) -> String {
+        if name == "remote" && self.view["cryptTarget"] == true {
+            let remote = self.value(TARGET_REMOTE);
+            return if remote.is_empty() {
+                String::new()
+            } else {
+                format!("{remote}:{}", self.value(TARGET_PATH))
+            };
+        }
+        self.value(&format!("param.{name}")).to_owned()
+    }
+    /// Whether to suggest a personal client ID. A saved ID is not sent to the form.
+    fn uses_shared_drive_client(&self) -> bool {
+        self.value("type") == "drive"
+            && self.value("param.client_id").trim().is_empty()
+            && (self.panel != Some("updateRemote")
+                || list(&self.data["remotes"])
+                    .iter()
+                    .any(|r| r["name"] == self.value("name") && r["usesSharedClient"] == true))
     }
     fn visible_options(&self) -> impl Iterator<Item = &Value> {
         let variant = self.value("param.provider");
@@ -86,7 +140,7 @@ impl Desktop {
         let mut params = json!({});
         for option in self.visible_options() {
             let name = string(&option["name"]);
-            let value = self.value(&format!("param.{name}"));
+            let value = self.option_value(name);
             let initial = normalized(&self.answer("remoteEditor")["values"][name], option);
             if value == initial || value.is_empty() && option["sensitive"] == true {
                 continue;
@@ -107,10 +161,8 @@ impl Desktop {
         }
         let invalid = self.visible_options().find_map(|option| {
             let name = string(&option["name"]);
-            (!editing
-                && option["required"] == true
-                && self.value(&format!("param.{name}")).is_empty())
-            .then(|| format!("{name} is required."))
+            (!editing && option["required"] == true && self.option_value(name).is_empty())
+                .then(|| format!("{name} is required."))
         });
         if let Some(message) = invalid {
             self.error = Some(message);
@@ -285,7 +337,7 @@ impl Desktop {
             .bg(t.accent.opacity(if selected { 0.14 } else { 0. }))
             .hover(move |d| d.bg(t.hover))
             .child(self.logo(kind, 14.))
-            .child(bold(name.to_owned()).min_h(px(LINE)).flex_none())
+            .child(line(LINE, bold(name.to_owned())).flex_none())
             .when(help.to_lowercase() != name.to_lowercase(), |d| {
                 d.child(
                     self.secondary(help.to_owned())
@@ -295,18 +347,19 @@ impl Desktop {
                 )
             })
         });
-        let list = div()
-            .id("provider-catalog")
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p(px(6.))
-            .gap(px(1.))
-            .children(rows)
-            .when(empty, |d| {
-                d.child(self.secondary("No matching providers.").px_4().py_3())
-            });
+        let list = self.scroll(
+            div()
+                .id("provider-catalog")
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .p(px(6.))
+                .gap(px(1.))
+                .children(rows)
+                .when(empty, |d| {
+                    d.child(self.secondary("No matching providers.").px_4().py_3())
+                }),
+        );
         let search = div()
             .flex()
             .flex_none()
@@ -419,10 +472,12 @@ impl Desktop {
                 || !self.visible_options().any(|o| {
                     o["required"] == true
                         && !list(&o["choices"]).is_empty()
-                        && self
-                            .value(&format!("param.{}", string(&o["name"])))
-                            .is_empty()
+                        && self.option_value(string(&o["name"])).is_empty()
                 }))
+            && (editing
+                || self.value("type") != "crypt"
+                || !self.option_value("remote").trim().is_empty())
+            && (self.view["cryptTarget"] != true || path_valid(self.value(TARGET_PATH)))
     }
     pub(crate) fn remote_editor(&self, cx: &mut Context<Self>) -> AnyElement {
         const DESCRIPTION: &str = "Configure a storage provider for rclone.";
@@ -467,7 +522,22 @@ impl Desktop {
             if endpoint && matches!(string(&option["name"]), "user" | "host" | "port") {
                 continue;
             }
-            form = form.child(self.provider_option(option, cx));
+            form = if self.view["cryptTarget"] == true && option["name"] == "remote" {
+                form.child(self.remote_select(
+                    TARGET_REMOTE,
+                    "Storage remote",
+                    "Choose a remote",
+                    cx,
+                ))
+                .child(self.remote_path(
+                    TARGET_REMOTE,
+                    TARGET_PATH,
+                    "Storage subfolder",
+                    cx,
+                ))
+            } else {
+                form.child(self.provider_option(option, cx))
+            };
         }
         if !advanced.is_empty() {
             form = form.child(self.disclosure("advanced", "Advanced options", cx, |cx| {
@@ -475,6 +545,9 @@ impl Desktop {
                     .pt_1()
                     .children(advanced.into_iter().map(|o| self.provider_option(o, cx)))
             }));
+        }
+        if self.uses_shared_drive_client() && !self.drive_tip_dismissed() {
+            form = form.child(self.drive_tip(cx));
         }
         self.editor(
             title,
@@ -490,6 +563,24 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn crypt_targets_split_only_for_configured_remotes() {
+        let remotes = [json!({"name":"gdrive"}), json!({"name":"vault"})];
+        let split = |raw| crypt_target(raw, &remotes, "vault");
+        let pair = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
+        assert_eq!(split(""), pair("", ""));
+        assert_eq!(split("gdrive:a/b"), pair("gdrive", "a/b"));
+        assert_eq!(split("gdrive:"), pair("gdrive", ""));
+        for raw in [
+            "vault:a",
+            "missing:a",
+            "/local/path",
+            ":s3:bucket",
+            "gdrive:/a",
+        ] {
+            assert_eq!(split(raw), None, "{raw}");
+        }
+    }
     #[test]
     fn provider_exclusion_filters() {
         assert!(matches_variant("!AWS,Minio", "Ceph"));

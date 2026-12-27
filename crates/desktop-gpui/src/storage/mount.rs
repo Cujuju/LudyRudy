@@ -115,8 +115,11 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         let remotes = list(&self.data["remotes"]);
+        // A remote cannot be its own target.
+        let edited = (self.panel == Some("updateRemote")).then(|| self.value("name"));
         let mut choices: Vec<_> = remotes
             .iter()
+            .filter(|r| r["name"].as_str() != edited)
             .map(|r| {
                 let name = string(&r["name"]);
                 let label = if r["isCrypt"] == true {

@@ -30,6 +30,7 @@ impl Desktop {
             .border_0()
             .bg(gpui::transparent_black())
             .pl_0()
+            .pr(px(5.))
             .max_w(px(235.))
             .child(self.logo(kind, 20.))
             .child(bold(remote.clone()).truncate())
@@ -46,24 +47,10 @@ impl Desktop {
             crumbs = crumbs
                 .child(icon("chevron-right", 13., self.theme.secondary))
                 .child(
-                    div()
-                        .id(("crumb", i))
-                        .focusable()
-                        .tab_stop(true)
-                        .role(Role::Button)
-                        .aria_label(label.to_owned())
-                        .focus_visible(|s| s.underline())
-                        .cursor_pointer()
-                        .text_color(if i == b.trail.len() {
-                            self.theme.text
-                        } else {
-                            self.theme.accent_light
-                        })
-                        .child(label.to_owned())
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.change_dir(crumb.clone());
-                            cx.notify();
-                        })),
+                    self.text_button(format!("crumb-{i}"), label.to_owned(), cx, move |s, _| {
+                        s.change_dir(crumb.clone())
+                    })
+                    .when(i == b.trail.len(), |d| d.text_color(self.theme.text)),
                 );
         }
         let tools = row()
@@ -85,15 +72,17 @@ impl Desktop {
                     l.show_folders = false;
                 })
                 .aria_label(if grid { "Grid view" } else { "List view" })
-                .child(icon(
-                    id,
-                    16.,
-                    if grid == b.listing.grid {
-                        self.theme.accent_light
-                    } else {
-                        self.theme.text
-                    },
-                )),
+                .child(
+                    Tint {
+                        rest: if grid == b.listing.grid {
+                            self.theme.accent_light
+                        } else {
+                            self.theme.secondary
+                        },
+                        ..self.theme.quiet()
+                    }
+                    .icon(id, 16.),
+                ),
             );
         }
         let mut body = col()
@@ -130,18 +119,23 @@ impl Desktop {
         body
     }
 
-    pub(super) fn load_drive_tip(&mut self) {
-        if self.page == "Browser" && self.view[DISMISSED].is_null() {
+    pub(crate) fn load_drive_tip(&mut self) {
+        if self.view[DISMISSED].is_null() {
             self.view[DISMISSED] =
                 json!(!self.demo && profile::dir().is_ok_and(|p| p.join(DISMISSED).is_file()));
         }
     }
-    pub(super) fn show_drive_tip(&self, remote: &Value) -> bool {
-        self.view[DISMISSED] != true && shared_client(remote, list(&self.data["remotes"]))
+    pub(crate) fn drive_tip_dismissed(&self) -> bool {
+        self.view[DISMISSED] == true
     }
-    pub(super) fn drive_tip(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn show_drive_tip(&self, remote: &Value) -> bool {
+        !self.drive_tip_dismissed() && shared_client(remote, list(&self.data["remotes"]))
+    }
+    pub(crate) fn drive_tip(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let opened = self.view["driveTipOpen"] == true;
+        let fill = t.page_fill(t.amber.opacity(0.13));
+        const DISMISS: &str = "Dismiss Google Drive client tip";
         let summary = "Drive’s shared client ID can slow folder listings.";
         let details = col()
             .flex_1()
@@ -156,16 +150,16 @@ impl Desktop {
                     .role(Role::Button)
                     .aria_label(summary)
                     .aria_expanded(opened)
-                    .focus_visible(|s| s.underline())
+                    .focus_visible(move |s| s.shadow(t.focus_ring_on(fill)))
                     .cursor_pointer()
                     .gap_1()
                     .child(icon(
                         if opened {
-                            "chevron-down"
+                            "disclosure-open"
                         } else {
-                            "chevron-right"
+                            "disclosure-closed"
                         },
-                        13.,
+                        8.,
                         t.secondary,
                     ))
                     .child(div().flex_1().child(summary))
@@ -185,21 +179,18 @@ impl Desktop {
             .border_1()
             .border_color(t.amber.opacity(0.38))
             .rounded_md()
-            .bg(t.page_fill(t.amber.opacity(0.13)))
+            .bg(fill)
             .child(icon("circle-exclamation-point", 15., t.amber))
             .child(details)
             .child(
-                self.button("client-guide", "Create a client ID", false, cx, |_, cx| {
+                self.text_button("client-guide", "Create a client ID", cx, |_, cx| {
                     cx.open_url(CLIENT_ID_GUIDE)
                 })
-                .bg(gpui::transparent_black())
-                .border_0()
-                .px_0()
-                .text_color(t.accent_light)
+                .gap_1()
                 .child(icon("external-link", 13., t.accent_light)),
             )
             .child(
-                self.button("dismiss-drive-tip", "", false, cx, |s, _| {
+                self.icon_sized("dismiss-drive-tip", "x", 16., DISMISS, cx, |s, _| {
                     s.view[DISMISSED] = json!(true);
                     if !s.demo
                         && let Err(e) = profile::dir().and_then(|p| {
@@ -209,12 +200,7 @@ impl Desktop {
                         s.error = Some(format!("Could not save Google Drive tip preference. {e}"));
                     }
                 })
-                .aria_label("Dismiss Google Drive client tip")
-                .size(px(32.))
-                .px_0()
-                .border_0()
-                .bg(gpui::transparent_black())
-                .child(icon("x", 16., t.secondary)),
+                .size(px(32.)),
             )
     }
     pub(super) fn browser_quota(&self) -> Div {

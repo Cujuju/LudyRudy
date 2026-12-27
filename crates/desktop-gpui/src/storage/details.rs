@@ -18,7 +18,6 @@ impl Desktop {
         )
     }
     fn storage_quota(&self, name: &str, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
         let target = self.quota_target(name);
         let requested = self.view["storageQuota"] == target;
         if requested && !self.answer("quota").is_null() {
@@ -26,10 +25,9 @@ impl Desktop {
         }
         let loading = requested && self.pending.contains("quota");
         row().child(
-            self.button(
+            self.text_button(
                 "check-quota",
                 if loading { "Loading…" } else { "Check quota" },
-                false,
                 cx,
                 move |s, cx| {
                     if !loading {
@@ -40,13 +38,9 @@ impl Desktop {
                     }
                 },
             )
-            .text_color(t.accent_light)
             .debug_selector(|| "storage-check-quota".into())
             .text_size(px(12.))
-            .px_0()
-            .h(px(20.))
-            .border_0()
-            .bg(t.sunken),
+            .h(px(20.)),
         )
     }
     pub(super) fn storage_details(
@@ -55,7 +49,7 @@ impl Desktop {
         node: &Node,
         route: Option<&Route>,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         let t = self.theme;
         let name = node.name().to_owned();
         let path = route.map_or("", Route::path).to_owned();
@@ -286,6 +280,6 @@ impl Desktop {
                 .flex_1(),
             );
         }
-        pane.child(actions).child(add)
+        self.inspector(pane.child(actions).child(add))
     }
 }

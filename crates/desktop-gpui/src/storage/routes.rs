@@ -216,8 +216,9 @@ impl Desktop {
                 .aria_label(name.clone())
                 .focusable()
                 .tab_stop(true)
+                .rounded(px(6.))
                 .focus_visible(move |b| b.shadow(t.focus_ring()))
-                .hover(move |b| b.text_color(t.accent_light).underline());
+                .hover(|b| b.underline());
             if index == 0 {
                 chip = chip
                     .child(
@@ -229,7 +230,12 @@ impl Desktop {
                             .child(self.logo(kind, 20.)),
                     )
                     .child(bold(name.clone()).text_size(px(15.)))
-                    .child(self.muted(format!("· {}", provider_name(kind))));
+                    .child(
+                        self.muted(format!("· {}", provider_name(kind)))
+                            // Hovering underlines only the name; an inherited underline cannot be removed.
+                            .underline()
+                            .text_decoration_color(gpui::transparent_black()),
+                    );
             } else {
                 chip = chip
                     .text_color(t.accent_text())

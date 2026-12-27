@@ -125,12 +125,7 @@ impl Desktop {
                     .flex_1()
                     .min_w_0()
                     .gap(px(2.))
-                    .child(
-                        div()
-                            .min_h(px(LINE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(step.title),
-                    )
+                    .child(line(LINE, step.title).font_weight(FontWeight::SEMIBOLD))
                     .child(self.secondary(step.detail).max_w(px(DETAIL_WIDTH))),
             )
             .when_some(step.action, |d, (action, label)| {
@@ -202,14 +197,15 @@ impl Desktop {
         let copy = div()
             .when(!mounting_only, |d| {
                 d.child(
-                    div()
-                        .min_h(px(LINE))
-                        .font_weight(FontWeight::BOLD)
-                        .child(if warning {
+                    line(
+                        LINE,
+                        if warning {
                             "Local setup"
                         } else {
                             "Local prerequisites ready"
-                        }),
+                        },
+                    )
+                    .font_weight(FontWeight::BOLD),
                 )
             })
             .child(self.secondary(format!("{}.", facts.join(". "))));

@@ -161,7 +161,8 @@ impl Desktop {
                     .aria_label(r.name.clone())
                     .focusable()
                     .tab_stop(true)
-                    .focus_visible(move |s| s.bg(t.accent.opacity(0.12)))
+                    .rounded(px(6.))
+                    .focus_visible(move |s| s.shadow(t.inner_focus_ring()))
                     .child(
                         div()
                             .absolute()
@@ -300,7 +301,6 @@ impl Desktop {
                 .gap_0()
                 .size_full()
                 .px(px(RING))
-                .overflow_y_scroll()
                 .when(!host_visible || routes.len() > 3, |d| d.items_start())
                 .when(host_visible, |d| {
                     d.child(
@@ -323,7 +323,7 @@ impl Desktop {
                     .my(px(-ROUTE_PADDING))
                     .mx(px(-RING))
                     .child(glow::background(t, window, cx))
-                    .child(map),
+                    .child(self.scroll(map)),
             );
         }
         row()
@@ -332,7 +332,7 @@ impl Desktop {
             .flex_none()
             .child(bay)
             .when_some(routes.get(selected), |d, r| {
-                d.child(self.drive_details(r, cx))
+                d.child(self.scroll(self.drive_details(r, cx)))
             })
     }
 }

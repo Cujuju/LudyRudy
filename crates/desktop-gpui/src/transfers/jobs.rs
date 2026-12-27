@@ -169,17 +169,20 @@ impl Desktop {
                 )
                 .child(
                     if job["mode"] == "sync" {
-                        self.confirm_action(
+                        self.bare_button(
                             format!("run-{id}"),
                             "Run now",
-                            "Run this sync? It can delete files from the destination.",
-                            "runJob",
-                            args,
+                            self.theme.danger_tint(),
                             cx,
+                            crate::storage::controls::confirm(
+                                "Run now",
+                                "Run this sync? It can delete files from the destination.",
+                                "runJob",
+                                args,
+                            ),
                         )
-                        .bg(gpui::transparent_black())
-                        .border_color(gpui::transparent_black())
-                        .text_color(self.theme.red_light)
+                        .child("Run now")
+                        .h(px(32.))
                     } else {
                         self.command(format!("run-{id}"), "Run now", "runJob", args, cx)
                     }

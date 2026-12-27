@@ -31,12 +31,15 @@ fn table_width(columns: [bool; 8]) -> f32 {
     minimum
 }
 fn cell(key: &str) -> Div {
+    column(key).truncate()
+}
+/// A cell that does not clip, so focus rings show.
+fn column(key: &str) -> Div {
     match key {
         "name" => div().flex_1().min_w(px(NAME_MIN)),
         "modTime" => div().flex_none().px_2().w(px(MODIFIED_WIDTH)),
         _ => div().flex_none().px_2().w(px(METADATA_WIDTH)),
     }
-    .truncate()
 }
 impl Desktop {
     fn column_menu(&self, cx: &mut Context<Self>) -> Div {
@@ -75,14 +78,12 @@ impl Desktop {
             let mut shelf = row()
                 .mt_4()
                 .child(
-                    self.button("folders", "", false, cx, |s, _| {
+                    self.text_button("folders", "", cx, |s, _| {
                         let l = &mut s.browser_state.listing;
                         l.collapsed = !l.collapsed;
                     })
                     .aria_label("Folders")
-                    .bg(gpui::transparent_black())
-                    .border_0()
-                    .px_0()
+                    .text_color(t.text)
                     .h(px(SHELF_HEADING_HEIGHT))
                     .child(icon(
                         if l.collapsed {
@@ -143,7 +144,7 @@ impl Desktop {
         }
         pane = pane.child(
             line.child(
-                self.button("columns", "", false, cx, |s, _| {
+                self.text_button("columns", "", cx, |s, _| {
                     s.view["dropdown"] = if s.view["dropdown"] == "columns" {
                         Value::Null
                     } else {
@@ -151,9 +152,6 @@ impl Desktop {
                     };
                 })
                 .aria_label("Columns")
-                .bg(gpui::transparent_black())
-                .border_0()
-                .px_0()
                 .h(px(22.))
                 .text_color(t.secondary)
                 .text_size(px(12.))
@@ -187,37 +185,38 @@ impl Desktop {
                 "arrow-up"
             };
             header = header.child(
-                cell(key)
-                    .id(("sort", i))
-                    .focusable()
-                    .tab_stop(true)
-                    .role(Role::Button)
-                    .aria_label(label)
-                    .cursor_pointer()
-                    .focus_visible(|s| s.underline())
-                    .when(i == l.sort, |d| d.text_color(t.text))
-                    .hover(move |s| s.text_color(t.text))
-                    .group(key)
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(div().min_w_0().truncate().child(label))
-                    .child(
-                        div()
-                            .flex_none()
-                            .when(i != l.sort, |d| {
-                                d.opacity(0.).group_hover(key, |s| s.opacity(1.))
-                            })
-                            .child(icon(
-                                arrow,
-                                13.,
-                                if i == l.sort { t.accent_light } else { t.text },
-                            )),
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.browser_state.listing.choose_sort(i);
-                        cx.notify();
-                    })),
+                column(key).flex().items_center().child(
+                    row()
+                        .min_w_0()
+                        .id(("sort", i))
+                        .focusable()
+                        .tab_stop(true)
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .cursor_pointer()
+                        .focus_visible(move |s| s.shadow(t.focus_ring_on(t.sunken)))
+                        .when(i == l.sort, |d| d.text_color(t.text))
+                        .hover(move |s| s.text_color(t.text))
+                        .group(key)
+                        .gap_1()
+                        .child(div().min_w_0().truncate().child(label))
+                        .child(
+                            div()
+                                .flex_none()
+                                .when(i != l.sort, |d| {
+                                    d.opacity(0.).group_hover(key, |s| s.opacity(1.))
+                                })
+                                .child(icon(
+                                    arrow,
+                                    13.,
+                                    if i == l.sort { t.accent_light } else { t.text },
+                                )),
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.browser_state.listing.choose_sort(i);
+                            cx.notify();
+                        })),
+                ),
             );
         }
         let rows = l.rows().clone();
@@ -270,20 +269,23 @@ impl Desktop {
                             });
                         });
                     line = line.child(
-                        cell("name")
-                            .flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                row()
-                                    .size(px(28.))
-                                    .flex_none()
-                                    .justify_center()
-                                    .bg(t.input.opacity(0.45))
-                                    .rounded_md()
-                                    .child(entry.art(t, 20.)),
-                            )
-                            .child(bold(text(&entry.data["name"])).truncate()),
+                        cell("name").flex().items_center().child(
+                            row()
+                                .min_w_0()
+                                // Text follows the pointer only in elements with an id.
+                                .id(("file-name", i))
+                                .hover(move |s| s.text_color(t.accent_text()))
+                                .child(
+                                    row()
+                                        .size(px(28.))
+                                        .flex_none()
+                                        .justify_center()
+                                        .bg(t.input.opacity(0.45))
+                                        .rounded_md()
+                                        .child(entry.art(t, 20.)),
+                                )
+                                .child(bold(text(&entry.data["name"])).truncate()),
+                        ),
                     );
                     for (i, (key, _)) in COLUMNS.iter().enumerate().skip(1) {
                         if columns[i] {
@@ -302,24 +304,37 @@ impl Desktop {
         .track_scroll(self.browser_state.table_scroll())
         .flex_1()
         .w_full();
-        pane.child(table_viewport(table_width(columns), header, list))
+        let scroll = self.browser_state.table_scroll().0.borrow();
+        pane.child(table_viewport(
+            table_width(columns),
+            header,
+            list,
+            &scroll.base_handle,
+            t,
+        ))
     }
 }
-fn table_viewport(min: f32, header: Div, list: impl IntoElement) -> Stateful<Div> {
-    col()
+fn table_viewport(
+    min: f32,
+    header: Div,
+    list: impl IntoElement,
+    rows: &gpui::ScrollHandle,
+    t: Theme,
+) -> Scroll {
+    let table = col()
+        .id("metadata-table")
+        .gap_0()
+        .size_full()
+        .min_w(px(min))
+        .child(header.flex_none())
+        .child(list);
+    let viewport = col()
         .id("metadata-scroll")
         .flex_1()
         .min_h_0()
         .w_full()
-        .overflow_x_scroll()
-        .child(
-            col()
-                .gap_0()
-                .size_full()
-                .min_w(px(min))
-                .child(header.flex_none())
-                .child(list),
-        )
+        .child(Scroll::list(table, rows, t));
+    Scroll::new(viewport, gpui::Axis::Horizontal, t)
 }
 
 #[cfg(test)]
@@ -344,6 +359,8 @@ mod tests {
                 gpui::uniform_list("rows", 1, |_, _, _| vec![strip("file")])
                     .flex_1()
                     .w_full(),
+                &gpui::ScrollHandle::new(),
+                Theme::resolve("dark", false),
             ))
         }
     }

@@ -16,7 +16,32 @@ fn resource_compiler() -> PathBuf {
         .unwrap_or_else(|| "rc.exe".into())
 }
 
+fn git(args: &[&str]) -> Option<String> {
+    let output = Command::new("git").args(args).output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// The commit shown in Settings → About, matching `gitBuild` in appVersion.ts.
+fn build_id() -> String {
+    // The reflog changes on every commit and checkout.
+    if let Some(log) = git(&["rev-parse", "--git-path", "logs/HEAD"]) {
+        println!("cargo:rerun-if-changed={log}");
+    }
+    println!("cargo:rerun-if-changed=src");
+    let Some(hash) = git(&["rev-parse", "--short", "HEAD"]) else {
+        return "dev".into();
+    };
+    match git(&["status", "--porcelain"]) {
+        Some(changes) if !changes.is_empty() => format!("{hash} (modified)"),
+        _ => hash,
+    }
+}
+
 fn main() {
+    println!("cargo:rustc-env=LUDYRUDY_BUILD_ID={}", build_id());
     println!("cargo:rerun-if-env-changed=LUDYRUDY_BUILD_VERSION");
     println!("cargo:rerun-if-env-changed=RC");
     println!("cargo:rerun-if-changed=../../resources/icon.ico");

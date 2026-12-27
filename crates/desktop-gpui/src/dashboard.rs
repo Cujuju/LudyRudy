@@ -64,7 +64,6 @@ impl Desktop {
             .debug_selector(|| label.into())
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .child(
                 self.section_header(label)
                     .when(self.page_width() <= COMPACT_WIDTH, |d| {
@@ -88,9 +87,14 @@ impl Desktop {
         let t = self.theme;
         let mut page = col()
             .id("dashboard")
-            .size_full()
-            .gap_2()
-            .overflow_y_scroll();
+            .flex_1()
+            .min_h_0()
+            // Extend over the page margins, so the scrollbar sits at the window's edge.
+            .my(px(-frame::PAGE_MARGIN))
+            .mr(px(-frame::PAGE_MARGIN))
+            .py(px(frame::PAGE_MARGIN))
+            .pr(px(frame::PAGE_MARGIN))
+            .gap_2();
         let remotes = list(&self.data["remotes"]);
         if let Some(guide) = self.setup_guide(cx) {
             page = page.child(guide);
@@ -195,14 +199,15 @@ impl Desktop {
                     .child(self.muted(time(&run["startedAt"], true))),
             );
         }
-        page.child(self.drive_bay(window, cx))
+        page = page
+            .child(self.drive_bay(window, cx))
             .child(
                 row()
                     .flex_none()
                     .h((window.viewport_size().height * 0.16).clamp(px(112.), px(160.)))
                     .items_stretch()
                     .child(col().flex_1().min_w_0().child(self.graph()))
-                    .child(col().flex_1().min_w_0().child(activity)),
+                    .child(col().flex_1().min_w_0().child(self.scroll(activity))),
             )
             .when_some(self.prerequisites(false, cx), |d, b| d.child(b))
             .child(
@@ -210,9 +215,9 @@ impl Desktop {
                     .items_stretch()
                     .flex_1()
                     .min_h(px(96.))
-                    .child(storage)
-                    .child(runs),
-            )
-            .into_any_element()
+                    .child(self.scroll(storage))
+                    .child(self.scroll(runs)),
+            );
+        self.scroll(page).into_any_element()
     }
 }

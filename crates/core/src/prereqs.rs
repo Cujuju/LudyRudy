@@ -11,7 +11,8 @@ use tokio::time::timeout;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const INVALID_BINARY: &str = "The custom path does not point to an executable rclone binary.";
-pub(crate) const PLATFORM: &str = if cfg!(windows) {
+/// Named as in Node's `process.platform`.
+pub const PLATFORM: &str = if cfg!(windows) {
     "win32"
 } else if cfg!(target_os = "macos") {
     "darwin"

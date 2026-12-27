@@ -50,7 +50,10 @@ impl Desktop {
             .min_w_0()
             .font_family(MONO)
             .when(source, |d| d.font_weight(FontWeight::SEMIBOLD))
-            .focus_visible(|s| s.underline())
+            .focus_visible({
+                let ring = self.theme.focus_ring();
+                move |s| s.shadow(ring)
+            })
             .text_color(self.theme.accent_light)
             .cursor_pointer()
             .hover(|b| b.underline())

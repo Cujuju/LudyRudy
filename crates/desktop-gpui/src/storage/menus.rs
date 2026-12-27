@@ -105,8 +105,13 @@ impl Desktop {
         let label = label.into();
         let selector = label.clone();
         let open = self.view["dropdown"] == key;
+        let mut tint = t.icon_tint();
+        if label != "Mount options" {
+            (tint.rest, tint.hover) = (t.accent_light, t.accent_light);
+        }
         let trigger = row()
             .id(SharedString::from(key.clone()))
+            .group(BUTTON_GROUP)
             .h(px(24.))
             .w(px(32.))
             .justify_center()
@@ -118,17 +123,10 @@ impl Desktop {
             .aria_expanded(open)
             .debug_selector(move || selector.clone())
             .cursor_pointer()
-            .hover(move |b| b.bg(t.hover))
+            .when(open, |b| b.bg(tint.fill))
+            .hover(move |b| b.bg(tint.fill))
             .focus_visible(move |b| b.shadow(t.focus_ring()))
-            .child(icon(
-                "ellipsis",
-                16.,
-                if label == "Mount options" {
-                    t.secondary
-                } else {
-                    t.accent_light
-                },
-            ))
+            .child(tint.icon("ellipsis", 16.))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.view["dropdown"] = if open { Value::Null } else { json!(key) };
                 cx.notify()

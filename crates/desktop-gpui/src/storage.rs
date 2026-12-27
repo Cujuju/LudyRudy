@@ -101,7 +101,6 @@ impl Desktop {
             .h_full()
             .min_w_0()
             .flex_1()
-            .overflow_y_scroll()
             .py_3()
             // The pane clips its content, so it extends over the margins to show the selected card's glow.
             .ml(px(-crate::frame::PAGE_MARGIN))
@@ -168,17 +167,20 @@ impl Desktop {
             footer
         } else {
             footer.child(
-                self.confirm_action(
+                self.bare_button(
                     "unmount-all",
                     "Unmount all",
-                    "Unmount every active drive?",
-                    "unmountAll",
-                    json!([]),
+                    t.danger_tint(),
                     cx,
+                    controls::confirm(
+                        "Unmount all",
+                        "Unmount every active drive?",
+                        "unmountAll",
+                        json!([]),
+                    ),
                 )
-                .bg(t.sunken.opacity(0.))
-                .border_0()
-                .text_color(t.red_light)
+                .child("Unmount all")
+                .h(px(32.))
                 .px_1()
                 .ml_auto()
                 .text_size(px(12.)),
@@ -188,9 +190,9 @@ impl Desktop {
             if let Some((group, node, route)) = selected {
                 pane = pane.child(self.storage_details(&group[0], node, route, cx));
             }
-            return pane.into_any_element();
+            return self.scroll(pane).into_any_element();
         }
-        let mut page = row().gap_3().size_full().child(pane);
+        let mut page = row().gap_3().size_full().child(self.scroll(pane));
         if let Some((group, node, route)) = selected {
             page = page.child(self.storage_details(&group[0], node, route, cx));
         }

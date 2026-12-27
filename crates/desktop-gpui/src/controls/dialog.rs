@@ -158,13 +158,9 @@ impl Desktop {
                             .child(self.close_button("Close drawer", cx)),
                     )
                     .child(
-                        div()
-                            .id("drawer-body")
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px_5()
-                            .pt_4()
-                            .child(body),
+                        self.scroll(div().id("drawer-body").min_h_0().px_5().pt_4().child(body))
+                            // The body's own padding leaves room, so its controls stay in line with the footer.
+                            .overlay(),
                     )
                     .when_some(self.error.clone(), |d, e| {
                         d.child(div().flex_none().px_5().pt_3().child(self.banner(e, true)))

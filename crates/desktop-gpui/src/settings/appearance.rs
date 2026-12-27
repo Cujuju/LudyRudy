@@ -28,7 +28,12 @@ impl Desktop {
             files = files.child(
                 col()
                     .gap_1()
-                    .child(row().justify_between().child(bold(name)).child(speed))
+                    .child(
+                        row()
+                            .justify_between()
+                            .child(bold(name).font_family(MONO))
+                            .child(speed),
+                    )
                     .child(
                         div().h(px(5.)).rounded_full().bg(p.input).child(
                             div()
@@ -174,10 +179,8 @@ impl Desktop {
                                 .border_color(t.accent.opacity(0.52))
                                 .text_color(t.accent_light)
                         })
-                        .when(!active, |d| {
-                            d.hover(move |d| d.bg(t.hover).text_color(t.text))
-                        })
-                        .focus_visible(move |d| d.shadow(t.focus_ring()))
+                        .hover(move |d| d.bg(t.hover).text_color(t.text))
+                        .focus_visible(move |d| d.shadow(t.focus_ring_on(t.sunken)))
                         .child(label)
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if !active {

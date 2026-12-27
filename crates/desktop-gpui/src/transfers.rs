@@ -214,13 +214,10 @@ impl Desktop {
                 .border_0()
                 .into_any_element()
         } else {
-            self.button("reset", "", false, cx, |s, cx| {
+            self.quiet_button("reset", None, "", true, cx, |s, cx| {
                 s.invoke("resetStats", json!([]), cx)
             })
             .aria_label("Reset stats")
-            .bg(gpui::transparent_black())
-            .border_color(gpui::transparent_black())
-            .text_color(self.theme.secondary)
             .child(icon("rotate-ccw", 14., self.theme.accent_light))
             .child("Reset stats")
             .into_any_element()
@@ -265,16 +262,21 @@ impl Desktop {
                     .child(reset),
             )
             .child(self.history(jobs, cx));
-        row()
+        let page = row()
             .id("transfers-page")
-            .size_full()
+            .flex_1()
+            .min_h_0()
+            // Extend over the page margins, so the scrollbar sits at the window's edge.
+            .my(px(-frame::PAGE_MARGIN))
+            .mr(px(-frame::PAGE_MARGIN))
+            .py(px(frame::PAGE_MARGIN))
+            .pr(px(frame::PAGE_MARGIN))
             .gap_3()
             .items_start()
-            .overflow_y_scroll()
             .when(stacked, |d| d.flex_col())
             .child(main.when(stacked, |d| d.flex_none().w_full()))
-            .child(self.saved_jobs(stacked, cx).when(stacked, |d| d.w_full()))
-            .into_any_element()
+            .child(self.saved_jobs(stacked, cx).when(stacked, |d| d.w_full()));
+        self.scroll(page).into_any_element()
     }
 }
 #[cfg(test)]

@@ -217,8 +217,13 @@ impl Desktop {
             .id(self.section)
             .flex_1()
             .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
+            .min_h_0()
+            .when(!narrow, |d| d.self_stretch())
+            // Extend over the page margins, so the scrollbar sits at the window's edge.
+            .my(px(-frame::PAGE_MARGIN))
+            .mr(px(-frame::PAGE_MARGIN))
+            .py(px(frame::PAGE_MARGIN))
+            .pr(px(frame::PAGE_MARGIN))
             .child(settings_heading(self.section).my_1().flex_none());
         for (label, name, group, caption) in SECTIONS {
             let active = self.section == label;
@@ -245,11 +250,12 @@ impl Desktop {
                     .rounded_md()
                     .gap_3()
                     .text_color(if active { t.accent_text() } else { t.secondary })
-                    .child(icon(
-                        name,
-                        16.,
-                        if active { t.accent_text() } else { t.secondary },
-                    ))
+                    .group(BUTTON_GROUP)
+                    .child(if active {
+                        icon(name, 16., t.accent_text())
+                    } else {
+                        t.quiet().icon(name, 16.)
+                    })
                     .child(label)
                     .when(active, |d| {
                         d.bg(t.accent.opacity(0.14)).shadow(vec![
@@ -261,7 +267,7 @@ impl Desktop {
                     .when(!active, |d| {
                         d.hover(move |d| d.bg(t.input.opacity(0.45)).text_color(t.text))
                     })
-                    .focus_visible(move |s| s.shadow(t.focus_ring()))
+                    .focus_visible(move |s| s.shadow(t.focus_ring_on(t.background)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.section = label;
                         s.dismiss();
@@ -309,7 +315,7 @@ impl Desktop {
             .items_start()
             .gap(px(CARD_GAP))
             .child(nav)
-            .child(content)
+            .child(self.scroll(content))
             .into_any_element()
     }
     fn window_behavior(&self, cx: &mut Context<Self>) -> Div {
@@ -348,16 +354,23 @@ impl Desktop {
     fn about(&self) -> Div {
         // The renderer sizes this column to its widest label, "Platform".
         const LABEL_WIDTH: f32 = 51.;
+        // Named as in Node's `process.arch`, like `prereqs::PLATFORM`.
+        const ARCH: &str = match std::env::consts::ARCH.as_bytes() {
+            b"x86_64" => "x64",
+            b"aarch64" => "arm64",
+            _ => std::env::consts::ARCH,
+        };
         let rclone = self.data["daemon"]["version"]
             .as_str()
             .or(self.data["prereqs"]["rcloneVersion"].as_str())
             .unwrap_or("Unavailable");
         let rows = [
             ("Version", VERSION.to_owned(), true),
+            ("Build", env!("LUDYRUDY_BUILD_ID").to_owned(), true),
             ("rclone", rclone.to_owned(), true),
             (
                 "Platform",
-                format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH),
+                format!("{} / {}", ludyrudy_core::prereqs::PLATFORM, ARCH),
                 true,
             ),
             ("License", "MIT".to_owned(), false),

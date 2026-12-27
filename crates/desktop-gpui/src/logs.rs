@@ -272,16 +272,17 @@ impl Desktop {
             .min_h(px(MIN_HEIGHT))
             .child(heading)
             .child(
-                div()
-                    .id("log-lines")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.log_scroll)
-                    .children(lines)
-                    .children(empty),
+                self.scroll(
+                    div()
+                        .id("log-lines")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .children(lines)
+                        .children(empty),
+                )
+                .handle(&self.log_scroll),
             )
     }
 

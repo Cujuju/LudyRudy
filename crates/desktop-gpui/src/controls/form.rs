@@ -10,6 +10,19 @@ const HINT_SIZE: f32 = 13. / 1.2;
 const FOCUS_WIDTH: f32 = 2.;
 // GPUI rounds a line box down, while Chromium keeps the fractional height.
 pub(crate) const LINE: f32 = 19.5;
+
+/// One line of text in a box exactly `height` tall.
+///
+/// GPUI rounds every authored length to a device pixel but leaves proportional ones alone, so a
+/// strut with an aspect ratio is what holds a fractional height.
+pub(crate) fn line(height: f32, text: impl IntoElement) -> Div {
+    let strut = div().w_px().aspect_ratio(1. / height);
+    div()
+        .grid()
+        .grid_cols(1)
+        .child(strut.col_start(1).row_start(1))
+        .child(div().col_start(1).row_start(1).min_w_0().child(text))
+}
 // --color-accent-subtle and --color-accent-border.
 pub(crate) const ACCENT_SUBTLE: f32 = 0.14;
 pub(crate) const ACCENT_BORDER: f32 = 0.52;
@@ -76,27 +89,26 @@ pub(super) fn group_focus<E: Styled>(control: E, t: Theme) -> E {
 }
 
 impl Desktop {
+    /// A vertical scroll container with the app's scrollbar.
+    pub(crate) fn scroll(&self, container: Stateful<Div>) -> Scroll {
+        Scroll::new(container, gpui::Axis::Vertical, self.theme)
+    }
     /// Body-size secondary copy (`p.secondary`).
     pub(crate) fn secondary(&self, text: impl Into<SharedString>) -> Div {
-        div()
-            .min_h(px(LINE))
-            .text_color(self.theme.secondary)
-            .child(text.into())
+        line(LINE, text.into()).text_color(self.theme.secondary)
     }
     /// `small.field-hint` under a control.
     pub(crate) fn hint(&self, text: impl Into<SharedString>) -> Div {
-        div()
-            .min_h(px(HINT_SIZE * 1.5))
+        line(HINT_SIZE * 1.5, text.into())
             .text_size(px(HINT_SIZE))
             .line_height(relative(1.5))
             .text_color(self.theme.soft)
-            .child(text.into())
     }
     pub(crate) fn form_field(&self, label: impl Into<SharedString>) -> Div {
         col()
             .gap(px(FIELD_GAP))
             .min_w_0()
-            .child(div().min_h(px(LINE)).child(label.into()))
+            .child(line(LINE, label.into()))
     }
     pub(crate) fn labeled(
         &self,
@@ -196,7 +208,7 @@ impl Desktop {
             .border_0()
             .text_color(t.accent_light)
             .hover(|d| d.underline())
-            .child(label)
+            .when(!label.is_empty(), |d| d.child(label))
     }
     /// `.section-header` on a panel. Append trailing controls as children.
     pub(crate) fn section_header(&self, label: &'static str) -> Div {
@@ -222,12 +234,13 @@ impl Desktop {
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let t = self.theme;
+        let tint = t.icon_tint();
         self.pressable(id, label.into(), t.inner_focus_ring(), cx, action)
             .rounded_none()
             .border_0()
             .w(px(CONTROL_HEIGHT))
-            .hover(move |d| d.bg(t.input.opacity(NAV_HOVER_SHARE)))
-            .child(icon(glyph, size, t.secondary))
+            .hover(move |d| d.bg(tint.fill))
+            .child(tint.icon(glyph, size))
     }
     /// A password input with a reveal toggle, inside an input group.
     pub(crate) fn secret_group(
