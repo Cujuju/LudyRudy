@@ -19,7 +19,7 @@ const README: [(&str, &str); 5] = [
     ("transfers", "Transfers"),
     ("appearance", "Settings"),
 ];
-const SURFACES: [(&str, &str, Open); 12] = [
+const SURFACES: [(&str, &str, Open); 15] = [
     ("logs", "Logs", |_, _| ()),
     ("general", "Settings", |s, _| s.section = "General"),
     ("daemon", "Settings", |s, _| s.section = "Daemon & Security"),
@@ -48,7 +48,40 @@ const SURFACES: [(&str, &str, Open); 12] = [
         s.invoke("remoteFeatures", json!(["gdrive"]), cx);
         s.picker_load("", cx)
     }),
+    ("crypt-drawer", "Storage", |s, cx| {
+        open_provider(s, "crypt", cx)
+    }),
+    ("drive-drawer", "Storage", |s, cx| {
+        open_provider(s, "drive", cx)
+    }),
+    ("picker-error-drawer", "Storage", |s, cx| {
+        s.open_vault("gdrive", &Value::Null);
+        s.view["record"]["picker"] = json!({"key":"targetPath","remote":"gdrive"});
+        s.invoke("remoteFeatures", json!(["gdrive"]), cx);
+        s.picker_load("Photos/missing", cx)
+    }),
 ];
+/// Add remote, on one provider's form.
+fn open_provider(s: &mut Desktop, kind: &'static str, cx: &mut Context<Desktop>) {
+    s.open_remote(Value::Null, cx);
+    cx.spawn(async move |this, cx| {
+        loop {
+            let loaded = this.update(cx, |s, cx| {
+                let loaded = !s.answer("remoteEditor").is_null();
+                if loaded {
+                    s.select_provider(kind);
+                    cx.notify();
+                }
+                loaded
+            });
+            if loaded.unwrap_or(true) {
+                return;
+            }
+            cx.background_executor().timer(FRAME_WAIT).await;
+        }
+    })
+    .detach();
+}
 const THEMED: [(&str, &str); 4] = [
     ("dashboard", "Dashboard"),
     ("storage", "Storage"),
@@ -112,6 +145,37 @@ impl Session<'_> {
             })
             .map_err(|e| e.to_string())?;
         work.await.map_err(|e| e.to_string())?
+    }
+
+    /// Save two stacked test notices in `style`, on a transparent background.
+    async fn notices(&mut self, style: &'static str) -> Result<(), String> {
+        let patch = json!([{"style":style,"delivery":"overlay","durationMs":60_000}]);
+        self.handle
+            .update(self.cx, |app, _, cx| {
+                app.invoke("updateNotifications", patch, cx)
+            })
+            .map_err(|e| e.to_string())?;
+        self.cx.background_executor().timer(SURFACE_SETTLE).await;
+        for _ in 0..2 {
+            self.handle
+                .update(self.cx, |app, _, cx| app.preview_notice(cx))
+                .map_err(|e| e.to_string())?;
+            self.cx.background_executor().timer(SURFACE_SETTLE).await;
+        }
+        let window = self
+            .handle
+            .update(self.cx, |app, _, cx| app.notice_window(cx))
+            .map_err(|e| e.to_string())?
+            .ok_or("The notice window did not open")?;
+        window
+            .update(self.cx, |_, w, cx| {
+                w.draw(cx).clear(cx);
+                w.render_to_image()
+            })
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?
+            .save(self.dir.join(format!("notices-{style}.png")))
+            .map_err(|e| e.to_string())
     }
 
     async fn shot(
@@ -225,6 +289,10 @@ pub(super) async fn run(
                 .shot(&file, page, HEIGHT, SURFACE_SETTLE, reference, |_, _| ())
                 .await?;
         }
+    }
+    session.theme("tonal").await?;
+    for style in ["tray", "console"] {
+        session.notices(style).await?;
     }
     session.clear_mounts().await?;
     for (scheme, id) in [("dark", "tonal"), ("light", "light")] {
