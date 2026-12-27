@@ -116,7 +116,7 @@ impl Desktop {
                                     .font_weight(FontWeight::BOLD)
                                     .text_size(px(19.)),
                             )
-                            .child(self.muted(provider_name(kind).to_owned())),
+                            .child(self.secondary(provider_name(kind).to_owned())),
                     ),
             )
             .child(controls)

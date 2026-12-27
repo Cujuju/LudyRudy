@@ -2,33 +2,54 @@ use super::*;
 
 const ROUTE_HEIGHT: f32 = 86.;
 const DOT_TILE: f32 = 16.;
+// Between the CSS stops at 1px and 1.2px, matching the ink Chromium draws.
+const DOT_RADIUS: f32 = 1.17;
+// The card's 10px corners inside its 1px border.
+const ROUTE_RADIUS: f32 = 9.;
 // CSS radial-gradient(ellipse at center, surface, sunken 78%) uses farthest-corner:
 // 0.78 * 0.5 * sqrt(2) = 0.551543.
 const WELL_RADIUS: f32 = 0.78 * 0.5 * std::f32::consts::SQRT_2;
 
-fn backdrop(t: Theme, width: f32, scale: f32) -> Img {
-    let w = width.round().max(320.);
-    let x = ((w - DOT_TILE) / 2.).rem_euclid(DOT_TILE);
-    let y = ((ROUTE_HEIGHT - DOT_TILE) / 2.).rem_euclid(DOT_TILE);
+fn well(t: Theme, w: f32) -> String {
+    // The SVG renderer snaps pattern tiles to whole pixels, so the dot carries the fraction.
+    let place = |length: f32| {
+        let start = ((length - DOT_TILE) / 2.).rem_euclid(DOT_TILE);
+        (start.floor(), DOT_TILE / 2. + start.fract())
+    };
+    let ((x, cx), (y, cy)) = (place(w), place(ROUTE_HEIGHT));
     let sunken = hex(t.sunken);
     let surface = hex(t.surface);
     let border = hex(t.border);
-    art(
-        format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{ROUTE_HEIGHT}">
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{ROUTE_HEIGHT}">
     <defs><radialGradient id="well" r="{WELL_RADIUS}"><stop stop-color="{surface}"/><stop offset="1" stop-color="{sunken}"/></radialGradient>
-    <pattern id="dots" width="{DOT_TILE}" height="{DOT_TILE}" x="{x}" y="{y}" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1.1" fill="{border}" opacity="{}"/></pattern></defs>
+    <pattern id="dots" width="{DOT_TILE}" height="{DOT_TILE}" x="{x}" y="{y}" patternUnits="userSpaceOnUse"><circle cx="{cx}" cy="{cy}" r="{DOT_RADIUS}" fill="{border}" opacity="{}"/></pattern></defs>
     <rect width="100%" height="100%" fill="url(#well)"/><rect width="100%" height="100%" fill="url(#dots)"/></svg>"##,
-            t.border.a
-        ),
-        w,
-        ROUTE_HEIGHT,
-        scale,
+        t.border.a
+    )
+}
+/// The dotted well, drawn at the route's own width so its grid stays centered.
+fn backdrop(t: Theme) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let width: f32 = bounds.size.width.into();
+            let svg = well(t, width);
+            let scale = window.scale_factor();
+            let image = assets::rasterize_bytes(svg.as_bytes(), width, ROUTE_HEIGHT, scale, false);
+            let mut corners = gpui::Corners::all(px(0.));
+            corners.bottom_left = px(ROUTE_RADIUS);
+            corners.bottom_right = px(ROUTE_RADIUS);
+            if let Some(image) = image
+                && let Err(error) = window.paint_image(bounds, bounds, corners, image, 0, false)
+            {
+                log::warn!("Could not paint route backdrop. {error}");
+            }
+        },
     )
     .absolute()
     .inset_0()
     .size_full()
-    .object_fit(gpui::ObjectFit::Fill)
 }
 impl Desktop {
     fn route_line(
@@ -93,11 +114,6 @@ impl Desktop {
                     .border_1()
                     .border_color(t.accent.opacity(0.52))
             });
-        let route_w = if self.stack_inspector() {
-            self.page_width()
-        } else {
-            self.page_width() - INSPECTOR_WIDTH - crate::frame::PAGE_MARGIN
-        };
         row()
             .id(SharedString::from(key.clone()))
             .relative()
@@ -112,10 +128,20 @@ impl Desktop {
             .gap_3()
             .px_4()
             .py_3()
-            .child(backdrop(t, route_w, self.scale).rounded_b(px(9.)))
+            .group("route")
+            .child(backdrop(t))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_b(px(ROUTE_RADIUS))
+                    .border_1()
+                    .border_color(t.accent_light)
+                    .invisible()
+                    .group_hover("route", |s| s.visible()),
+            )
             .border_t_1()
             .border_color(t.border)
-            .hover(move |s| s.border_color(t.accent_light))
             .child(
                 row()
                     .flex_1()

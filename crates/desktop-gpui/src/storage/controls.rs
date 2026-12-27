@@ -94,7 +94,7 @@ impl Desktop {
     pub(crate) fn property(&self, label: &'static str, value: impl Into<SharedString>) -> Div {
         row()
             .justify_between()
-            .child(self.muted(label))
+            .child(self.secondary(label))
             .child(div().text_right().child(value.into()))
     }
     pub(crate) fn sidebar_details(&self, id: &'static str) -> Stateful<Div> {

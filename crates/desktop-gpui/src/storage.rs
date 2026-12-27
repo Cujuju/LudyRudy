@@ -103,7 +103,12 @@ impl Desktop {
             .flex_1()
             .overflow_y_scroll()
             .py_3()
-            .when(self.stack_inspector(), |d| d.pr_3())
+            // The pane clips its content, so it extends over the margins to show the selected card's glow.
+            .ml(px(-crate::frame::PAGE_MARGIN))
+            .px(px(crate::frame::PAGE_MARGIN))
+            .when(!self.stack_inspector(), |d| {
+                d.mr(px(-crate::frame::PAGE_MARGIN))
+            })
             .child(head)
             .child(
                 row()
@@ -173,7 +178,7 @@ impl Desktop {
                 )
                 .bg(t.sunken.opacity(0.))
                 .border_0()
-                .text_color(t.red)
+                .text_color(t.red_light)
                 .px_1()
                 .ml_auto()
                 .text_size(px(12.)),
