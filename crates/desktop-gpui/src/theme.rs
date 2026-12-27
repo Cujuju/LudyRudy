@@ -251,3 +251,68 @@ impl Theme {
         ]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `#rrggbb` or `rgba(r, g, b, a)` as 8-bit channels.
+    fn channels(css: &str) -> [u8; 4] {
+        if let Some(hex) = css.strip_prefix('#') {
+            let value = u32::from_str_radix(hex, 16).unwrap();
+            return (value << 8 | 0xff).to_be_bytes();
+        }
+        let parts: Vec<f32> = css
+            .trim_start_matches("rgba(")
+            .trim_end_matches(')')
+            .split(',')
+            .map(|v| v.trim().parse().unwrap())
+            .collect();
+        let alpha = (parts[3] * 255.).round();
+        [parts[0] as u8, parts[1] as u8, parts[2] as u8, alpha as u8]
+    }
+
+    #[test]
+    fn themes_match_the_renderer_palettes() {
+        let source = include_str!("../../../src/shared/themes.ts");
+        let blocks: Vec<_> = source.split("id: '").skip(1).collect();
+        let themes = Theme::all();
+        assert_eq!(blocks.len(), themes.len());
+        for t in themes {
+            let block = blocks
+                .iter()
+                .find(|b| b.starts_with(&format!("{}'", t.id)))
+                .unwrap();
+            assert!(block.contains(&format!("label: '{}'", t.label)));
+            assert_eq!(t.light, block.contains("scheme: 'light'"));
+            for (key, color) in [
+                ("background", t.background),
+                ("sunken", t.sunken),
+                ("surface", t.surface),
+                ("raised", t.raised),
+                ("input", t.input),
+                ("hover", t.hover),
+                ("border", t.border),
+                ("borderStrong", t.border_strong),
+                ("text", t.text),
+                ("soft", t.soft),
+                ("secondary", t.secondary),
+                ("muted", t.muted),
+                ("disabled", t.disabled),
+                ("accent", t.accent),
+                ("accentLight", t.accent_light),
+                ("onAccent", t.on_accent),
+                ("green", t.green),
+                ("amber", t.amber),
+                ("red", t.red),
+                ("redLight", t.red_light),
+            ] {
+                let (_, value) = block.split_once(&format!(" {key}: '")).unwrap();
+                let expected = channels(value.split('\'').next().unwrap());
+                let color = gpui::Rgba::from(color);
+                let actual = [color.r, color.g, color.b, color.a].map(|c| (c * 255.).round() as u8);
+                assert_eq!(actual, expected, "{} {key}", t.id);
+            }
+        }
+    }
+}
