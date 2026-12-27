@@ -19,7 +19,7 @@ const README: [(&str, &str); 5] = [
     ("transfers", "Transfers"),
     ("appearance", "Settings"),
 ];
-const SURFACES: [(&str, &str, Open); 10] = [
+const SURFACES: [(&str, &str, Open); 12] = [
     ("logs", "Logs", |_, _| ()),
     ("general", "Settings", |s, _| s.section = "General"),
     ("daemon", "Settings", |s, _| s.section = "Daemon & Security"),
@@ -38,6 +38,16 @@ const SURFACES: [(&str, &str, Open); 10] = [
         s.open_mount("", Value::Null, cx)
     }),
     ("job-drawer", "Transfers", |s, _| s.open_job(Value::Null)),
+    ("catalog-drawer", "Storage", |s, cx| {
+        s.open_remote(Value::Null, cx);
+        s.view["catalog"] = json!(true)
+    }),
+    ("picker-drawer", "Storage", |s, cx| {
+        s.open_vault("gdrive", &Value::Null);
+        s.view["record"]["picker"] = json!({"key":"targetPath","remote":"gdrive"});
+        s.invoke("remoteFeatures", json!(["gdrive"]), cx);
+        s.picker_load("", cx)
+    }),
 ];
 const THEMED: [(&str, &str); 4] = [
     ("dashboard", "Dashboard"),
@@ -80,6 +90,28 @@ impl Session<'_> {
             }
             self.cx.background_executor().timer(FRAME_WAIT).await;
         }
+    }
+
+    /// Remove every mount and mount profile, which brings back the setup guide.
+    async fn clear_mounts(&mut self) -> Result<(), String> {
+        let work = self
+            .handle
+            .update(self.cx, |app, _, cx| {
+                let engine = app.engine.clone();
+                let profiles = app.data["settings"]["mounts"].clone();
+                tokio_bridge::spawn(cx, async move {
+                    let mut engine = engine.lock().await;
+                    engine.invoke("unmountAll", json!([])).await?;
+                    for profile in list(&profiles) {
+                        engine
+                            .invoke("deleteMountProfile", json!([profile["id"]]))
+                            .await?;
+                    }
+                    Ok::<_, String>(())
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        work.await.map_err(|e| e.to_string())?
     }
 
     async fn shot(
@@ -193,6 +225,22 @@ pub(super) async fn run(
                 .shot(&file, page, HEIGHT, SURFACE_SETTLE, reference, |_, _| ())
                 .await?;
         }
+    }
+    session.clear_mounts().await?;
+    for (scheme, id) in [("dark", "tonal"), ("light", "light")] {
+        session.theme(id).await?;
+        let file = format!("onboarding-{scheme}.png");
+        let reference = Path::new(reference);
+        session
+            .shot(
+                &file,
+                "Dashboard",
+                HEIGHT,
+                SURFACE_SETTLE,
+                reference,
+                |_, _| (),
+            )
+            .await?;
     }
     Ok(())
 }
