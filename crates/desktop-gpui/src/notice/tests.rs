@@ -7,8 +7,10 @@ fn windows_popup_does_not_activate() {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::{cell::RefCell, rc::Rc};
     use windows::Win32::{
-        Foundation::{HWND, RECT},
-        UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect, IsWindowVisible},
+        Foundation::{HWND, POINT, RECT},
+        UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowRect, IsWindowVisible, WindowFromPoint,
+        },
     };
     let result = Rc::new(RefCell::new(Vec::new()));
     let observed = result.clone();
@@ -37,6 +39,14 @@ fn windows_popup_does_not_activate() {
                     cx.background_executor()
                         .timer(Duration::from_millis(300))
                         .await;
+                    // A second notice resizes the open window.
+                    main.update(cx, |s, _, cx| {
+                        s.deliver(vec![Event::JobCompleted("Second job".into())], cx)
+                    })
+                    .unwrap();
+                    cx.background_executor()
+                        .timer(Duration::from_millis(300))
+                        .await;
                     let popup = overlay.update(cx, |s, _| s.window);
                     if let Some((popup, expected)) = popup {
                         let ok = popup
@@ -62,7 +72,22 @@ fn windows_popup_does_not_activate() {
                                             == scaled(expected.size.width)
                                         && scaled(w.bounds().size.height)
                                             == scaled(expected.size.height)
+                                        && scaled(w.viewport_size().width)
+                                            == scaled(expected.size.width)
+                                        && scaled(w.viewport_size().height)
+                                            == scaled(expected.size.height)
                                         && GetForegroundWindow() != hwnd
+                                        && {
+                                            // The pointer is elsewhere, so a card lets clicks through too.
+                                            let center = POINT {
+                                                x: (rect.left + rect.right) / 2,
+                                                y: (rect.top + rect.bottom) / 2,
+                                            };
+                                            pointer::set_click_through(w, false);
+                                            let taken = WindowFromPoint(center) == hwnd;
+                                            pointer::set_click_through(w, true);
+                                            taken && WindowFromPoint(center) != hwnd
+                                        }
                                         && rect.left == scaled(expected.left())
                                         && rect.top == scaled(expected.top())
                                         && rect.right - rect.left == scaled(expected.size.width)
@@ -80,6 +105,37 @@ fn windows_popup_does_not_activate() {
             .detach();
         });
     assert_eq!(*result.borrow(), ["tray", "console", "drip"]);
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn gaps_between_cards_let_clicks_through(cx: &mut gpui::TestAppContext) {
+    let (desktop, cx) = cx.add_window_view(Desktop::fixture);
+    let notices = desktop.update(cx, |s, cx| {
+        s.deliver(
+            vec![
+                Event::JobFailed("one".into()),
+                Event::JobFailed("two".into()),
+            ],
+            cx,
+        );
+        s.notices.clone()
+    });
+    cx.run_until_parked();
+    let window = notices.update(cx, |s, _| s.window.unwrap().0);
+    window.update(cx, |_, w, cx| w.draw(cx).clear(cx)).unwrap();
+    notices.update(cx, |s, _| {
+        let mut cards = s.targets.borrow().clone();
+        cards.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+        let [first, second] = cards[..] else {
+            panic!("expected two cards, got {cards:?}")
+        };
+        assert_eq!(second.top() - first.bottom(), px(popup::GAP));
+        assert_eq!(first.left(), px(popup::SHADOW_ROOM));
+        let gap = gpui::point(first.center().x, first.bottom() + px(popup::GAP / 2.));
+        assert!(pointer::over(first.center(), &cards));
+        assert!(!pointer::over(gap, &cards));
+    });
 }
 
 #[gpui::test]
@@ -145,7 +201,10 @@ fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
         assert_eq!(s.items[0].body, "sticky");
         assert_eq!(s.items[1].body, "timed");
         assert_eq!(cx.windows().len(), 2);
-        assert_eq!(s.window.unwrap().1.size.width, px(320.));
+        assert_eq!(
+            s.window.unwrap().1.size.width,
+            px(320. + 2. * popup::SHADOW_ROOM)
+        );
         s.window.unwrap().0
     });
     let mut window = gpui::VisualTestContext::from_window(tray, cx);
@@ -162,7 +221,10 @@ fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
     let console = notices.update(cx, |s, _| {
-        assert_eq!(s.window.unwrap().1.size.width, px(400.));
+        assert_eq!(
+            s.window.unwrap().1.size.width,
+            px(popup::CONSOLE_WIDTH + 2. * popup::SHADOW_ROOM)
+        );
         s.window.unwrap().0
     });
     let mut window = gpui::VisualTestContext::from_window(console, cx);

@@ -1,10 +1,14 @@
-use super::popup::{GAP, HEADER, LINE, TRAY_MORE_HEIGHT};
+use super::popup::{
+    BODY_LINE_HEIGHT, GAP, HEADER, LINE, SHADOW_ROOM, TITLE_LINE_HEIGHT, TRAY_MORE_HEIGHT,
+};
 use super::*;
 use crate::storage::controls::bold;
 
 // Match @cujuju/electron-notices card life fade and timer bar styling.
 const LIFE_SOLID_SHARE: f32 = 0.6;
 const LIFE_END_OPACITY: f32 = 0.7;
+// Seven characters of 12px monospace text.
+const TAG_WIDTH: f32 = 50.;
 const DRIP_OPEN_RADIUS: f32 = 18.;
 const DRIP_CHIP_RADIUS: f32 = 13.;
 const DRIP_LIP_RADIUS: f32 = 4.;
@@ -75,15 +79,15 @@ impl Item {
                     .child(
                         bold(self.title)
                             .text_size(px(13.))
-                            .line_height(px(17.))
+                            .line_height(px(TITLE_LINE_HEIGHT))
                             .when(drip, |d| d.truncate()),
                     )
                     .when(!self.body.is_empty(), |d| {
                         d.child(
                             div()
                                 .text_color(t.secondary)
-                                .text_size(if drip { px(12.) } else { px(11.) })
-                                .line_height(px(15.))
+                                .text_size(px(if drip { 12. } else { 11. }))
+                                .line_height(px(if drip { 15. } else { BODY_LINE_HEIGHT }))
                                 .when(drip, |d| d.truncate())
                                 .child(self.body.clone()),
                         )
@@ -92,7 +96,44 @@ impl Item {
     }
 }
 
+// --notice-shadow, and the console's hard offset in --notice-backdrop.
+fn card_shadow() -> Vec<gpui::BoxShadow> {
+    [(2., 6., 0.5), (10., 24., 0.4)]
+        .map(|(y, blur, alpha)| {
+            gpui::BoxShadow::new(px(0.), px(y), gpui::black().opacity(alpha)).blur_radius(px(blur))
+        })
+        .into()
+}
+/// Cascadia Mono comes with Windows 11 and Windows Terminal, so older systems may lack it.
+fn console_font(cx: &App) -> &'static str {
+    const PREFERRED: &str = "Cascadia Mono";
+    static FONT: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        let installed = cx.text_system().all_font_names();
+        if installed.iter().any(|name| name == PREFERRED) {
+            PREFERRED
+        } else {
+            crate::controls::MONO
+        }
+    })
+}
+fn console_shadow() -> Vec<gpui::BoxShadow> {
+    const BACKDROP: u32 = 0x020617;
+    let color = Hsla::from(gpui::rgb(BACKDROP)).opacity(0.6);
+    vec![gpui::BoxShadow::new(px(4.), px(4.), color)]
+}
+
 impl Overlay {
+    /// Mark the parent as taking clicks, including its `border`. The parent must be positioned.
+    fn target(&self, border: f32) -> impl IntoElement + use<> {
+        let targets = self.targets.clone();
+        gpui::canvas(
+            move |bounds, _, _| targets.borrow_mut().push(bounds),
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .inset(px(-border))
+    }
     fn open(&mut self, id: usize, cx: &mut Context<Self>) {
         let updates = self
             .items
@@ -110,6 +151,8 @@ impl Overlay {
         };
         let label = if console { "clear" } else { "Clear all" };
         row()
+            .relative()
+            .when(!console, |d| d.child(self.target(0.)))
             .h(px(if console { HEADER } else { TRAY_MORE_HEIGHT }))
             .flex_none()
             .px_2()
@@ -144,9 +187,13 @@ impl Overlay {
             .size_full()
             .border_1()
             .border_color(t.border_strong)
+            .relative()
+            .when(SHADOW_ROOM > 0., |d| d.shadow(console_shadow()))
             .overflow_hidden()
             .bg(t.sunken)
-            .font_family("Consolas")
+            .font_family(console_font(cx))
+            .text_size(px(12.))
+            .child(self.target(1.))
             .child(self.header(true, cx))
             .children(
                 self.items
@@ -155,15 +202,29 @@ impl Overlay {
                     .map(|item| {
                         let id = item.id;
                         let color = item.color(t);
+                        let group = gpui::SharedString::from(format!("line-{id}"));
+                        let message = format!("{} · {}", item.title, item.body);
+                        let body = (
+                            item.title.len()..message.len(),
+                            gpui::HighlightStyle::color(t.secondary),
+                        );
                         row()
-                            .px_2()
+                            .relative()
+                            .group(group.clone())
+                            .gap_0()
+                            .pr(px(4.))
                             .h(px(LINE))
                             .flex_none()
                             .when(item.sticky(), |d| {
-                                d.bg(color.opacity(0.19))
-                                    .border_1()
-                                    .border_color(color.opacity(0.35))
+                                d.bg(color.opacity(0.19)).child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .border_1()
+                                        .border_color(color.opacity(0.35)),
+                                )
                             })
+                            .hover(|d| d.bg(t.hover))
                             .child(
                                 row()
                                     .id(("line", id))
@@ -171,14 +232,25 @@ impl Overlay {
                                     .cursor_pointer()
                                     .min_w_0()
                                     .flex_1()
-                                    .hover(|d| d.bg(t.hover))
-                                    .child(div().text_color(t.secondary).child(item.time.clone()))
-                                    .child(bold(item.tag).text_color(color))
+                                    .h_full()
+                                    .px_2()
+                                    .gap_2()
                                     .child(
                                         div()
-                                            .truncate()
-                                            .child(format!("{} · {}", item.title, item.body)),
+                                            .flex_none()
+                                            .text_color(t.secondary)
+                                            .child(item.time.clone()),
                                     )
+                                    .child(
+                                        bold(item.tag)
+                                            .flex_none()
+                                            .w(px(TAG_WIDTH))
+                                            .whitespace_nowrap()
+                                            .text_color(color),
+                                    )
+                                    .child(div().flex_1().min_w_0().truncate().child(
+                                        gpui::StyledText::new(message).with_highlights([body]),
+                                    ))
                                     .on_click(cx.listener(move |s, _, _, cx| s.open(id, cx))),
                             )
                             .child(
@@ -187,6 +259,8 @@ impl Overlay {
                                     .role(Role::Button)
                                     .aria_label("Dismiss")
                                     .cursor_pointer()
+                                    .opacity(0.)
+                                    .group_hover(group, |d| d.opacity(1.))
                                     .size(px(22.))
                                     .rounded(px(6.))
                                     .justify_center()
@@ -233,7 +307,9 @@ impl Overlay {
             .border_1()
             .border_color(border)
             .bg(t.raised)
+            .when(SHADOW_ROOM > 0., |d| d.shadow(card_shadow()))
             .opacity(opacity)
+            .when(interactive, |d| d.child(self.target(1.)))
             .child(div().absolute().inset_0().bg(gpui::linear_gradient(
                 90.,
                 gpui::linear_color_stop(color.opacity(0.08), 0.),
@@ -303,6 +379,7 @@ impl Overlay {
                 .id("tray-scroll")
                 .track_scroll(&self.tray_scroll)
                 .overflow_y_scroll()
+                .p(px(SHADOW_ROOM))
                 .child(stack),
         )
     }
@@ -331,6 +408,8 @@ impl Overlay {
             DRIP_LIP_RADIUS
         };
         let mut drip = row()
+            .relative()
+            .child(self.target(0.))
             .size_full()
             .justify_center()
             .rounded_b(px(radius))
@@ -372,8 +451,9 @@ impl Overlay {
 impl Render for Overlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = cx.background_executor().now();
+        self.targets.borrow_mut().clear();
         let content = match string(&self.config["style"]) {
-            "console" => self.console(cx),
+            "console" => div().size_full().p(px(SHADOW_ROOM)).child(self.console(cx)),
             "drip" => self.drip(cx),
             _ => {
                 let timed = !self.paused && self.items.iter().any(|i| i.remaining.is_some());
@@ -394,14 +474,7 @@ impl Render for Overlay {
             .text_size(px(11.))
             .line_height(px(15.))
             .when(cfg!(windows), |d| d.font_family("Segoe UI"))
-            .on_hover(cx.listener(|s, hover: &bool, _, cx| {
-                s.advance(cx.background_executor().now());
-                s.paused = *hover;
-                if !s.paused && s.config["style"] == "drip" && s.settle.is_some() {
-                    s.settle = Some(SETTLE)
-                }
-                s.refresh(cx);
-            }))
+            .on_hover(cx.listener(|s, hovered: &bool, _, cx| s.hover(*hovered, cx)))
             .child(content)
     }
 }

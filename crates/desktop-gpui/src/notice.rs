@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(windows)]
+mod pointer;
 mod popup;
 #[cfg(test)]
 mod tests;
@@ -83,20 +85,27 @@ impl Desktop {
         }
         rows.push(self.setting("notifications", "daemonErrors", "Daemon error alerts", cx));
         let test = self.button("notify", "Send test notice", false, cx, |s, cx| {
-            s.notices.update(cx, |overlay, cx| {
-                overlay.configure(&s.data["settings"]["notifications"], s.theme);
-                overlay.push(
-                    "Preview",
-                    "Test notification",
-                    "Notifications are ready for drive and transfer updates.".into(),
-                    Tone::Info,
-                    cx,
-                );
-                overlay.refresh(cx);
-            });
+            s.preview_notice(cx)
         });
         rows.push(row().justify_end().child(test).into_any_element());
         self.preferences("Notifications", None, rows)
+    }
+    pub(crate) fn preview_notice(&self, cx: &mut Context<Self>) {
+        self.notices.update(cx, |overlay, cx| {
+            overlay.configure(&self.data["settings"]["notifications"], self.theme);
+            overlay.push(
+                "Preview",
+                "Test notification",
+                "Notifications are ready for drive and transfer updates.".into(),
+                Tone::Info,
+                cx,
+            );
+            overlay.refresh(cx);
+        });
+    }
+    #[cfg(feature = "captures")]
+    pub(crate) fn notice_window(&self, cx: &App) -> Option<gpui::AnyWindowHandle> {
+        self.notices.read(cx).window.map(|(window, _)| window)
     }
     pub(crate) fn deliver(&self, events: Vec<Event>, cx: &mut Context<Self>) {
         let settings = &self.data["settings"];
@@ -197,7 +206,12 @@ pub(crate) struct Overlay {
     paused: bool,
     settle: Option<Duration>,
     top: bool,
+    /// What takes clicks, in window coordinates, as of the last frame.
+    targets: Targets,
+    #[cfg(windows)]
+    pointer: Option<Task<()>>,
 }
+type Targets = std::rc::Rc<std::cell::RefCell<Vec<Bounds<gpui::Pixels>>>>;
 
 fn activate(main: gpui::AnyWindowHandle, updates: bool, cx: &mut App) {
     cx.defer(move |cx| {
@@ -240,6 +254,9 @@ impl Overlay {
             paused: false,
             settle: None,
             top: false,
+            targets: Targets::default(),
+            #[cfg(windows)]
+            pointer: None,
         }
     }
     fn tray_exits_enabled(&self) -> bool {
@@ -338,7 +355,7 @@ impl Overlay {
             body,
             tone,
             time: chrono::Local::now()
-                .format(crate::clock::time(true))
+                .format(crate::clock::time(false))
                 .to_string(),
             created: self.tick,
             duration,
@@ -407,6 +424,15 @@ impl Overlay {
             .settle
             .and_then(|t| t.checked_sub(elapsed))
             .filter(|d| !d.is_zero());
+    }
+    /// Hovering a notice holds every timer.
+    fn hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.advance(cx.background_executor().now());
+        self.paused = hovered;
+        if !hovered && self.config["style"] == "drip" && self.settle.is_some() {
+            self.settle = Some(SETTLE)
+        }
+        self.refresh(cx);
     }
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.advance(cx.background_executor().now());

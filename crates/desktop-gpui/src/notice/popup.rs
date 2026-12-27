@@ -4,9 +4,12 @@ use gpui::{Pixels, WindowBackgroundAppearance, WindowKind, point, size};
 // Layout constants aligned with @cujuju/electron-notices/src/styles/surface-and-tray.css.
 pub(super) const EDGE: f32 = 12.;
 pub(super) const GAP: f32 = 8.;
+/// Room around the notices for their shadow. Only Windows lets clicks through it.
+pub(super) const SHADOW_ROOM: f32 = if cfg!(windows) { EDGE } else { 0. };
 pub(super) const CARD_WIDTH: f32 = 320.;
-pub(super) const CONSOLE_WIDTH: f32 = 400.;
-pub(super) const HEADER: f32 = 22.;
+// The console is 400px and its header 22px, both plus their borders.
+pub(super) const CONSOLE_WIDTH: f32 = 402.;
+pub(super) const HEADER: f32 = 23.;
 pub(super) const LINE: f32 = 22.;
 pub(super) const TRAY_MORE_HEIGHT: f32 = 18.;
 
@@ -17,8 +20,9 @@ const CARD_BORDER: f32 = 1.;
 const GLYPH_SIZE: f32 = 24.;
 const GLYPH_GAP: f32 = 10.;
 const TITLE_BODY_GAP: f32 = 3.;
-const TITLE_LINE_HEIGHT: f32 = 17.;
-const BODY_LINE_HEIGHT: f32 = 15.;
+// 1.3 times the 13px and 11px text, in whole pixels.
+pub(super) const TITLE_LINE_HEIGHT: f32 = 17.;
+pub(super) const BODY_LINE_HEIGHT: f32 = 14.;
 const TITLE_CHAR_WIDTH: f32 = 7.2;
 const BODY_CHAR_WIDTH: f32 = 6.2;
 const TEXT_COL_WIDTH: f32 = CARD_WIDTH - 2. * (CARD_PAD_X + CARD_BORDER) - GLYPH_SIZE - GLYPH_GAP;
@@ -197,7 +201,12 @@ impl Overlay {
             inset,
         );
         self.top = top;
-        Some(bounds)
+        // The drip hangs from the screen edge and has no shadow.
+        Some(if inset > 0. {
+            bounds.dilate(px(SHADOW_ROOM))
+        } else {
+            bounds
+        })
     }
     pub(super) fn reposition(&mut self, cx: &mut Context<Self>) {
         if self.opening {
@@ -235,7 +244,10 @@ impl Overlay {
         };
         let open = cx.open_window(options, move |w, _| {
             #[cfg(windows)]
-            position_popup(w, bounds, true);
+            {
+                position_popup(w, bounds, true);
+                pointer::set_click_through(w, true);
+            }
             w.set_window_title("LudyRudy notifications");
             view
         });
@@ -246,6 +258,8 @@ impl Overlay {
                 match result {
                     Ok(window) => {
                         s.window = Some((window.into(), bounds));
+                        #[cfg(windows)]
+                        s.track_pointer(window.into(), cx);
                         s.reposition(cx);
                     }
                     Err(error) => {
@@ -270,31 +284,28 @@ impl Overlay {
 #[cfg(windows)]
 fn reposition_window(window: gpui::AnyWindowHandle, b: Bounds<Pixels>, cx: &mut App) -> bool {
     window
-        .update(cx, |_, w, _| position_popup(w, b, false))
+        .update(cx, |_, w, cx| {
+            let ok = position_popup(w, b, false);
+            // GPUI drops the resize event sent during this update, which would keep the old layout size.
+            w.bounds_changed(cx);
+            ok
+        })
         .unwrap_or(false)
 }
 
 #[cfg(windows)]
 fn position_popup(w: &Window, b: Bounds<Pixels>, initial: bool) -> bool {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::{
-        Foundation::HWND,
-        UI::WindowsAndMessaging::{
-            GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-            SetWindowLongW, SetWindowPos, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
-        },
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SetWindowLongW, SetWindowPos, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
     };
-    let Ok(handle) = HasWindowHandle::window_handle(w) else {
-        return false;
-    };
-    let RawWindowHandle::Win32(raw) = handle.as_raw() else {
+    let Some(hwnd) = pointer::hwnd(w) else {
         return false;
     };
     let scale = |n: Pixels, factor: f32| (f32::from(n) * factor).round() as i32;
     let factor = w.scale_factor();
     // The borrowed HWND stays alive throughout this call on its UI thread.
     unsafe {
-        let hwnd = HWND(raw.hwnd.get() as *mut _);
         let mut flags = SWP_NOACTIVATE;
         if initial {
             // GPUI creates an overlapped window with non-client borders even for PopUp.
