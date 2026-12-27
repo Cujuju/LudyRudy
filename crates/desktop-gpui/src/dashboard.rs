@@ -116,7 +116,7 @@ impl Desktop {
                                 .font_family(MONO),
                         ),
                     )
-                    .child(self.muted(format!(
+                    .child(self.secondary(format!(
                         "{} / {} transferred",
                         graph::speed(&item["speed"]),
                         crate::storage::controls::size(&item["bytes"])
@@ -130,7 +130,7 @@ impl Desktop {
             );
         }
         if transfers.is_empty() {
-            activity = activity.child(self.muted("No active transfers.").px_4().py_3())
+            activity = activity.child(self.secondary("No active transfers.").px_4().py_3())
         }
         let mut storage = self.dash_section("Remotes and storage", Some("Storage"), cx);
         if remotes.is_empty() {
@@ -140,7 +140,7 @@ impl Desktop {
                     .py_3()
                     .flex_wrap()
                     .justify_between()
-                    .child(self.muted(if self.data["stale"]["remotes"].is_null() {
+                    .child(self.secondary(if self.data["stale"]["remotes"].is_null() {
                         "No remotes connected yet."
                     } else {
                         "Remote status is temporarily unavailable."
@@ -154,7 +154,7 @@ impl Desktop {
                         |s, cx| s.open_remote(Value::Null, cx),
                     ))
             } else {
-                self.muted("Connect to rclone to see configured remotes.")
+                self.secondary("Connect to rclone to see configured remotes.")
                     .p_4()
             });
         }
@@ -169,7 +169,7 @@ impl Desktop {
         let mut runs = self.dash_section("Recent job runs", None, cx);
         let recent = list(&self.data["runs"]);
         if recent.is_empty() {
-            runs = runs.child(self.muted("No job runs yet.").px_4().py_3());
+            runs = runs.child(self.secondary("No job runs yet.").px_4().py_3());
         }
         let recent = &recent[..recent.len().min(3)];
         for (index, run) in recent.iter().enumerate() {

@@ -37,7 +37,8 @@ impl Desktop {
             self.card()
                 .flex_none()
                 .overflow_hidden()
-                .child(self.section_header("Get started with LudyRudy").child(trailing))
+                .child(self.section_header("Get started with LudyRudy")
+                    .py_2().child(trailing))
                 .child(
                     div()
                         .px_4()
@@ -127,7 +128,7 @@ impl Desktop {
                     .child(
                         div()
                             .min_h(px(LINE))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .child(step.title),
                     )
                     .child(self.secondary(step.detail).max_w(px(DETAIL_WIDTH))),
