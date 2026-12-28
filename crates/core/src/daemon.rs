@@ -21,6 +21,7 @@ const CHANGED: &str = "The rclone daemon changed. Reopen this view and try again
 const RC_CREDENTIAL_BYTES: usize = 32;
 const CACHE_EXPIRE: &str = "2h";
 
+mod recover;
 #[cfg(test)]
 mod tests;
 
@@ -133,9 +134,10 @@ async fn ready(
     mut rx: mpsc::Receiver<String>,
     auth: String,
     rate: &str,
-    config: &Path,
+    lease: &mut Lease,
 ) -> Result<(Client, Value), String> {
     let endpoint = rx.recv().await.ok_or(START_EXIT)?;
+    lease.remote_control(&endpoint, &auth)?;
     let client = Client::new(&endpoint, Some(&auth))?;
     while client.call("core/version", json!({})).await.is_err() {
         sleep(RETRY).await
@@ -144,7 +146,7 @@ async fn ready(
     if rate != "off" {
         client.call("core/bwlimit", json!({"rate":rate})).await?;
     }
-    let status = observe(&client, Some(config)).await?;
+    let status = observe(&client, Some(&lease.path)).await?;
     Ok((client, status))
 }
 
@@ -169,6 +171,7 @@ impl Daemon {
         let (binary, source) = installer::ensure(&settings).await?;
         let cache = profile::configured_path(&settings, "defaultCacheDir", "cache")?;
         let config = profile::configured_path(&settings, "configPath", "rclone.conf")?;
+        let recovered = recover::recover(&config).await?;
         let mut lease = Lease::acquire(&config, "daemon").await?;
         std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
         let encrypted = profile::encrypted(&lease.path)?;
@@ -225,7 +228,7 @@ impl Daemon {
         let rate = daemon["bwLimit"].as_str().unwrap_or("off");
         let started = tokio::select! {
             _=child.wait()=>Err(START_EXIT.to_string()),
-            result=timeout(START_TIMEOUT,ready(rx,auth,rate,&lease.path))=>result.unwrap_or_else(|_|Err("The managed rclone daemon did not become ready.".into()))
+            result=timeout(START_TIMEOUT,ready(rx,auth,rate,&mut lease))=>result.unwrap_or_else(|_|Err("The managed rclone daemon did not become ready.".into()))
         };
         let (client, mut status) = match started {
             Ok(ready) => ready,
@@ -238,6 +241,12 @@ impl Daemon {
         status["binaryPath"] = json!(binary);
         status["binarySource"] = json!(source);
         status["configEncrypted"] = json!(encrypted);
+        if recovered {
+            logs.app(
+                "warn",
+                "Stopped rclone left running after LudyRudy closed unexpectedly.",
+            );
+        }
         logs.app("info", "Started managed rclone.");
         Ok(Self {
             client,

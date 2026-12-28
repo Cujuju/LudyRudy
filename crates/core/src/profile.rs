@@ -7,7 +7,7 @@ mod settings;
 mod views;
 pub use encryption::set_password;
 pub(crate) use encryption::{ConfigAccess, apply_password, encrypted, password};
-pub(crate) use lease::{Lease, canonical};
+pub(crate) use lease::{Lease, Orphan, canonical};
 pub use settings::defaults;
 pub use views::{ViewFile, ViewState, Viewport};
 
@@ -165,8 +165,18 @@ pub(crate) fn configured_path(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    /// The PID of a child that has already been reaped.
+    pub(crate) fn exited_pid() -> u32 {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        child.wait().unwrap();
+        child.id()
+    }
     #[test]
     fn settings_protect_malformed_data() {
         let temp = tempfile::tempdir().unwrap();
