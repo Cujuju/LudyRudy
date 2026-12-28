@@ -141,7 +141,13 @@ impl Desktop {
         self.form_field(label).child(
             row()
                 .children(kind)
-                .child(self.dropdown(key, label, placeholder, choices, cx).flex_1()),
+                .child(div().min_w_0().flex_1().child(self.dropdown(
+                    key,
+                    label,
+                    placeholder,
+                    choices,
+                    cx,
+                ))),
         )
     }
     fn option_row(&self, option: &'static Value, cx: &mut Context<Self>) -> Div {
@@ -323,26 +329,34 @@ impl Desktop {
                 .map(|d| Choice::new(d.clone(), d))
                 .collect();
             group = group.child(
-                self.select(
-                    "driveLetter",
-                    "Drive letter",
-                    Chosen {
-                        value: if is_drive { letter } else { "" },
-                        placeholder: "Drive",
-                    },
-                    choices,
-                    cx,
-                    |s, drive, _| {
-                        s.fields.insert("mountPoint".into(), format!("{drive}\\"));
-                    },
-                )
-                .h_full()
-                .flex_none()
-                .border_0()
-                .border_l_1()
-                .border_color(t.border)
-                .rounded_none()
-                .bg(t.raised),
+                div().flex_none().child(
+                    self.select(
+                        "driveLetter",
+                        "Drive letter",
+                        Chosen {
+                            value: if is_drive { letter } else { "" },
+                            placeholder: "Drive",
+                        },
+                        choices,
+                        cx,
+                        |s, drive, _| {
+                            s.fields.insert("mountPoint".into(), format!("{drive}\\"));
+                        },
+                    )
+                    .trigger(move |text, _| {
+                        row()
+                            .debug_selector(|| "select-driveLetter".into())
+                            .h(px(INNER_HEIGHT))
+                            .pl(px(10.))
+                            .pr_2()
+                            .border_l_1()
+                            .border_color(t.border)
+                            .bg(t.raised)
+                            .hover(move |d| d.bg(t.hover))
+                            .child(div().when(!is_drive, |d| d.italic()).child(text))
+                            .child(icon("chevron-down", 14., t.secondary))
+                    }),
+                ),
             );
         }
         if managed {

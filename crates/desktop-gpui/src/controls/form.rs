@@ -3,7 +3,7 @@ use super::*;
 
 pub(crate) const CONTROL_HEIGHT: f32 = 32.;
 // --control-inner-height: the content height inside a bordered wrapper.
-const INNER_HEIGHT: f32 = CONTROL_HEIGHT - 2.;
+pub(crate) const INNER_HEIGHT: f32 = CONTROL_HEIGHT - 2.;
 const FIELD_GAP: f32 = 6.;
 // `small`: the browser's "smaller" step from the 13px body size.
 const HINT_SIZE: f32 = 13. / 1.2;
