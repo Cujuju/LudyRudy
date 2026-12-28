@@ -103,26 +103,19 @@ impl Desktop {
         let t = self.theme;
         let key = key.into();
         let label = label.into();
-        let selector = label.clone();
         let open = self.view["dropdown"] == key;
         let mut tint = t.icon_tint();
         if label != "Mount options" {
             (tint.rest, tint.hover) = (t.accent_light, t.accent_light);
         }
-        let trigger = row()
-            .id(SharedString::from(key.clone()))
+        let trigger = button_from(row().id(SharedString::from(key.clone())), label)
+            .into_div()
             .group(BUTTON_GROUP)
             .h(px(24.))
             .w(px(32.))
             .justify_center()
             .rounded_md()
-            .focusable()
-            .tab_stop(true)
-            .role(Role::Button)
-            .aria_label(label.clone())
             .aria_expanded(open)
-            .debug_selector(move || selector.clone())
-            .cursor_pointer()
             .when(open, |b| b.bg(tint.fill))
             .hover(move |b| b.bg(tint.fill))
             .focus_visible(move |b| b.shadow(t.focus_ring()))

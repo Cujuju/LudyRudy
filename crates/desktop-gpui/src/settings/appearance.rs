@@ -160,14 +160,9 @@ impl Desktop {
                 ]
                 .map(|(style, label)| {
                     let active = current == style;
-                    row()
-                        .id(style)
-                        .role(Role::Button)
-                        .aria_label(label)
+                    button_from(row().id(style), label)
+                        .into_div()
                         .aria_toggled(active.into())
-                        .focusable()
-                        .tab_stop(true)
-                        .cursor_pointer()
                         .h_full()
                         .px_2()
                         .border_1()

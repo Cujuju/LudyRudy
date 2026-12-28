@@ -124,22 +124,20 @@ impl Desktop {
             .and_then(|r| r.as_ref().err())
             .cloned();
         line.child(
-            div()
-                .id(format!("quota-{name}"))
-                .debug_selector(|| format!("quota-{name}"))
-                .role(Role::Button)
-                .aria_label(format!("Check quota for {name}"))
-                .focusable()
-                .tab_stop(true)
-                .ml_auto()
-                .cursor_pointer()
-                .text_color(t.accent_light)
-                .focus_visible(move |d| d.shadow(t.focus_ring()))
-                .hover(|d| d.underline())
-                .child("Check quota")
-                .on_click(
-                    cx.listener(move |s, _, _, cx| state.update(cx, |q, cx| q.check(s, &name, cx))),
-                ),
+            button_from(
+                div().id(format!("quota-{name}")),
+                format!("Check quota for {name}"),
+            )
+            .into_div()
+            .debug_selector(|| format!("quota-{name}"))
+            .ml_auto()
+            .text_color(t.accent_light)
+            .focus_visible(move |d| d.shadow(t.focus_ring()))
+            .hover(|d| d.underline())
+            .child("Check quota")
+            .on_click(
+                cx.listener(move |s, _, _, cx| state.update(cx, |q, cx| q.check(s, &name, cx))),
+            ),
         )
         .when_some(error, |d, e| {
             d.child(

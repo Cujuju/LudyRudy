@@ -44,24 +44,22 @@ impl Desktop {
             .when(count > 0, |d| {
                 let rate = format!("{}/s", bytes(speed));
                 d.child(
-                    chip(row())
-                        .id("mount-transfers")
-                        .debug_selector(|| "mount-transfers".into())
-                        .role(Role::Button)
-                        .aria_label(format!("{count} active transfers, {rate}"))
-                        .focusable()
-                        .tab_stop(true)
-                        .cursor_pointer()
-                        .focus_visible(move |s| s.shadow(t.focus_ring()))
-                        .rounded_full()
-                        .gap(px(6.))
-                        .border_color(t.green.opacity(0.38))
-                        .bg(t.green.opacity(0.12))
-                        .hover(move |s| s.bg(t.hover))
-                        .child(icon("activity", 13., t.green))
-                        .child(format!("{count} active"))
-                        .child(div().text_color(t.secondary).child(rate))
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate("Transfers", cx))),
+                    button_from(
+                        chip(row()).id("mount-transfers"),
+                        format!("{count} active transfers, {rate}"),
+                    )
+                    .into_div()
+                    .debug_selector(|| "mount-transfers".into())
+                    .focus_visible(move |s| s.shadow(t.focus_ring()))
+                    .rounded_full()
+                    .gap(px(6.))
+                    .border_color(t.green.opacity(0.38))
+                    .bg(t.green.opacity(0.12))
+                    .hover(move |s| s.bg(t.hover))
+                    .child(icon("activity", 13., t.green))
+                    .child(format!("{count} active"))
+                    .child(div().text_color(t.secondary).child(rate))
+                    .on_click(cx.listener(|s, _, _, cx| s.navigate("Transfers", cx))),
                 )
             })
             .when_some(route.p["vfsCacheMode"].as_str(), |d, mode| {

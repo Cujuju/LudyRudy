@@ -73,15 +73,10 @@ impl Desktop {
                     ),
             )
             .child(
-                row()
-                    .id("build")
-                    .focusable()
-                    .tab_stop(true)
-                    .role(Role::Button)
-                    .aria_label(title.clone())
+                button_from(row().id("build"), title.clone())
+                    .into_div()
                     .tooltip(move |_, cx| cx.new(|_| Tip(title.clone(), t)).into())
                     .justify_center()
-                    .cursor_pointer()
                     .size(px(24.))
                     .rounded_md()
                     .focus_visible(move |s| s.shadow(t.focus_ring()))
@@ -126,13 +121,16 @@ impl Desktop {
                 || self.pending.iter().any(|m| m.ends_with("Daemon"));
             let tint = t.icon_tint();
             bar = bar.child(
-                row()
-                    .id(label)
-                    .debug_selector(move || label.to_owned())
-                    .role(Role::Button)
-                    .aria_label(label)
+                button_from(row().id(label), label)
+                    .disabled(busy)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.panel.is_none() {
+                            s.invoke(method, json!([]), cx);
+                            cx.notify()
+                        }
+                    }))
+                    .into_div()
                     .tooltip(move |_, cx| cx.new(|_| Tip(label.into(), t)).into())
-                    .when(!busy, |d| d.focusable().tab_stop(true).cursor_pointer())
                     .size(px(24.))
                     .ml_1()
                     .justify_center()
@@ -141,13 +139,7 @@ impl Desktop {
                         d.group(BUTTON_GROUP).hover(move |s| s.bg(tint.fill))
                     })
                     .focus_visible(move |s| s.shadow(t.focus_ring()))
-                    .when(busy, |d| d.opacity(0.55))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if !busy && s.panel.is_none() {
-                            s.invoke(method, json!([]), cx);
-                            cx.notify()
-                        }
-                    }))
+                    .when(busy, |d| d.opacity(DISABLED_OPACITY))
                     .child(if name == "square" {
                         div()
                             .size(px(12.))
@@ -176,12 +168,8 @@ impl Desktop {
                 ("x", "Close", 16.),
             ] {
                 bar = bar.child(
-                    row()
-                        .id(label)
-                        .role(Role::Button)
-                        .aria_label(label)
-                        .focusable()
-                        .tab_stop(true)
+                    button_from(row().id(label), label)
+                        .into_div()
                         .focus_visible(move |s| {
                             s.shadow(vec![
                                 gpui::BoxShadow::new(px(0.), px(0.), t.accent_light)
@@ -193,7 +181,6 @@ impl Desktop {
                         .justify_center()
                         .h_full()
                         .w(px(44.))
-                        .cursor_pointer()
                         .hover(move |s| {
                             s.bg(if name == "x" {
                                 t.red.opacity(0.16)

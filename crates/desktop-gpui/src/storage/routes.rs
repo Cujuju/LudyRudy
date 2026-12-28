@@ -121,80 +121,78 @@ impl Desktop {
                     .border_1()
                     .border_color(t.accent.opacity(0.52))
             });
-        row()
-            .id(SharedString::from(key.clone()))
-            .relative()
-            .role(Role::Button)
-            .aria_label(route.name().to_owned())
-            .aria_selected(selected)
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(move |s| s.shadow(t.focus_ring()))
-            .cursor_pointer()
-            .min_h(px(ROUTE_HEIGHT))
-            .gap_3()
-            .px_4()
-            .py_3()
-            .group("route")
-            .child(backdrop(t))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded_b(px(ROUTE_RADIUS))
-                    .border_1()
-                    .border_color(t.accent_light)
-                    .invisible()
-                    .group_hover("route", |s| s.visible()),
-            )
-            .border_t_1()
-            .border_color(t.border)
-            .child(
-                row()
-                    .flex_1()
-                    .min_w_0()
-                    .child(drive(
-                        if route.active["status"] == "mounted" {
-                            t.green
-                        } else {
-                            t.secondary
-                        },
-                        40.,
-                        t,
-                        self.scale,
-                    ))
-                    .child(
-                        col()
-                            .gap_1()
-                            .min_w_0()
-                            .child(bold(route.name().to_owned()).truncate())
-                            .child(
-                                self.muted(route.point().to_owned())
-                                    .when(cfg!(windows), |d| d.font_family("Consolas"))
-                                    .text_size(px(11.))
-                                    .truncate(),
-                            ),
-                    ),
-            )
-            .child(row().flex_1().child(rail()).child(link).child(rail()))
-            .child(
-                row()
-                    .flex_1()
-                    .min_w_0()
-                    .flex_grow(1.1)
-                    .child(self.logo(provider_type, 20.))
-                    .child(
-                        col()
-                            .gap_1()
-                            .min_w_0()
-                            .child(bold(label).truncate())
-                            .child(self.muted(status).text_size(px(11.)).truncate()),
-                    ),
-            )
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.select_storage(&name, &key);
-                cx.notify()
-            }))
+        button_from(
+            row().id(SharedString::from(key.clone())),
+            route.name().to_owned(),
+        )
+        .into_div()
+        .relative()
+        .aria_selected(selected)
+        .focus_visible(move |s| s.shadow(t.focus_ring()))
+        .min_h(px(ROUTE_HEIGHT))
+        .gap_3()
+        .px_4()
+        .py_3()
+        .group("route")
+        .child(backdrop(t))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_b(px(ROUTE_RADIUS))
+                .border_1()
+                .border_color(t.accent_light)
+                .invisible()
+                .group_hover("route", |s| s.visible()),
+        )
+        .border_t_1()
+        .border_color(t.border)
+        .child(
+            row()
+                .flex_1()
+                .min_w_0()
+                .child(drive(
+                    if route.active["status"] == "mounted" {
+                        t.green
+                    } else {
+                        t.secondary
+                    },
+                    40.,
+                    t,
+                    self.scale,
+                ))
+                .child(
+                    col()
+                        .gap_1()
+                        .min_w_0()
+                        .child(bold(route.name().to_owned()).truncate())
+                        .child(
+                            self.muted(route.point().to_owned())
+                                .when(cfg!(windows), |d| d.font_family("Consolas"))
+                                .text_size(px(11.))
+                                .truncate(),
+                        ),
+                ),
+        )
+        .child(row().flex_1().child(rail()).child(link).child(rail()))
+        .child(
+            row()
+                .flex_1()
+                .min_w_0()
+                .flex_grow(1.1)
+                .child(self.logo(provider_type, 20.))
+                .child(
+                    col()
+                        .gap_1()
+                        .min_w_0()
+                        .child(bold(label).truncate())
+                        .child(self.muted(status).text_size(px(11.)).truncate()),
+                ),
+        )
+        .on_click(cx.listener(move |s, _, _, cx| {
+            s.select_storage(&name, &key);
+            cx.notify()
+        }))
     }
     pub(super) fn remote_group(
         &self,
@@ -216,16 +214,14 @@ impl Desktop {
         for (index, n) in group.iter().enumerate() {
             let name = n.name().to_owned();
             let kind = string(&n.remote["type"]);
-            let mut chip = row()
-                .id(SharedString::from(format!("remote-{name}")))
-                .cursor_pointer()
-                .role(Role::Button)
-                .aria_label(name.clone())
-                .focusable()
-                .tab_stop(true)
-                .rounded(px(6.))
-                .focus_visible(move |b| b.shadow(t.focus_ring()))
-                .hover(|b| b.underline());
+            let mut chip = button_from(
+                row().id(SharedString::from(format!("remote-{name}"))),
+                name.clone(),
+            )
+            .into_div()
+            .rounded(px(6.))
+            .focus_visible(move |b| b.shadow(t.focus_ring()))
+            .hover(|b| b.underline());
             if index == 0 {
                 chip = chip
                     .child(
