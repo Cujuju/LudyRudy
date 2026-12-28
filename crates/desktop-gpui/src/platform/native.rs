@@ -4,15 +4,20 @@ use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
+/// macOS sizes the icon in points. Two pixels per point stay sharp on Retina displays.
+const PIXELS_PER_POINT: u32 = if cfg!(target_os = "macos") { 2 } else { 1 };
+
 pub struct Tray {
     icon: TrayIcon,
     last: Vec<(String, String, bool)>,
 }
 impl Tray {
     pub fn new(_cx: &App) -> Option<Self> {
-        let rgba = tray_image()?;
+        let rgba = tray_image(TRAY_WIDTH * PIXELS_PER_POINT)?;
         let (width, height) = rgba.dimensions();
-        let icon = Icon::from_rgba(rgba.into_raw(), width, height).ok()?;
+        let icon =
+            Icon::from_rgba_with_scale(rgba.into_raw(), width, height, PIXELS_PER_POINT.into())
+                .ok()?;
         let icon = TrayIconBuilder::new()
             .with_tooltip("LudyRudy")
             .with_icon(icon)

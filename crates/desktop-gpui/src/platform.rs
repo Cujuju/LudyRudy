@@ -15,13 +15,21 @@ pub use native::Tray;
 mod win;
 #[cfg(windows)]
 pub use win::observe_minimize;
+#[cfg(target_os = "macos")]
+mod menu;
+#[cfg(target_os = "macos")]
+pub(crate) mod objc;
+#[cfg(target_os = "macos")]
+mod terminate;
 
-fn tray_image() -> Option<image::RgbaImage> {
-    const WIDTH: u32 = 18;
+/// The width of the tray icon before display scaling.
+const TRAY_WIDTH: u32 = 18;
+
+fn tray_image(width: u32) -> Option<image::RgbaImage> {
     let image = image::load_from_memory(include_bytes!("../../../resources/icon.png")).ok()?;
     Some(
         image
-            .resize(WIDTH, WIDTH, image::imageops::FilterType::Lanczos3)
+            .resize(width, width, image::imageops::FilterType::Lanczos3)
             .into_rgba8(),
     )
 }
@@ -97,6 +105,11 @@ impl Instance {
             Err(e) => Err(e.to_string()),
         }
     }
+}
+/// Tell a waiting system quit how the shutdown ended. Call it without borrowing the app.
+pub fn answer_quit(_quit: bool) {
+    #[cfg(target_os = "macos")]
+    terminate::settle(_quit);
 }
 pub fn hide(_w: &Window, _cx: &App) {
     #[cfg(windows)]
@@ -187,6 +200,10 @@ pub async fn listen(
     cx: &mut gpui::AsyncApp,
 ) {
     const EVENT_POLL: Duration = Duration::from_millis(150);
+    #[cfg(target_os = "macos")]
+    let system_quit = terminate::Guard::new();
+    #[cfg(target_os = "macos")]
+    cx.update(|cx| menu::install(handle, cx));
     let mut initializing = start_minimized;
     if start_minimized {
         let _ = handle.update(cx, |s, w, cx| {
@@ -219,7 +236,13 @@ pub async fn listen(
             };
             initializing = waiting;
         }
-        let action = if instance.activation_requested() {
+        #[cfg(target_os = "macos")]
+        let quit = system_quit.requested();
+        #[cfg(not(target_os = "macos"))]
+        let quit = false;
+        let action = if quit {
+            Some("quit".into())
+        } else if instance.activation_requested() {
             Some("open".into())
         } else {
             Tray::event()

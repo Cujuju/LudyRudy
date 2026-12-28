@@ -279,6 +279,7 @@ impl Desktop {
                     s.error = Some(error);
                     cx.notify();
                 });
+                platform::answer_quit(false);
                 return;
             }
             cx.update(|cx| {
@@ -289,6 +290,7 @@ impl Desktop {
                     cx.quit();
                 }
             });
+            platform::answer_quit(true);
         })
         .detach();
     }

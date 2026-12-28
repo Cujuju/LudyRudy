@@ -1,34 +1,11 @@
 use super::*;
+use crate::platform::objc::{ObjcBool, Object, application, class, is_set, send};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::ffi::{c_char, c_void};
-
-type Object = *mut c_void;
-type Selector = *const c_void;
-#[cfg(target_arch = "aarch64")]
-type ObjcBool = bool;
-#[cfg(not(target_arch = "aarch64"))]
-type ObjcBool = i8;
 
 #[repr(C)]
 struct NsPoint {
     x: f64,
     y: f64,
-}
-
-#[link(name = "AppKit", kind = "framework")]
-#[link(name = "objc")]
-unsafe extern "C" {
-    fn sel_registerName(name: *const c_char) -> Selector;
-    fn objc_msgSend();
-}
-
-/// Send an Objective-C message. The caller vouches for the receiver, selector and types.
-macro_rules! send {
-    ($to:expr, $selector:expr $(, $arg:expr => $type:ty)* ; $ret:ty) => {{
-        let call: unsafe extern "C" fn(Object, Selector $(, $type)*) -> $ret =
-            std::mem::transmute(objc_msgSend as *const ());
-        call($to, sel_registerName($selector.as_ptr()) $(, $arg)*)
-    }};
 }
 
 /// The NSWindow behind `w`. Test windows have none.
@@ -85,7 +62,6 @@ pub(in crate::notice) fn show_overlay(w: &Window) {
 // Live checks for the smoke run.
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn objc_getClass(name: *const c_char) -> Object;
     fn CGWarpMouseCursorPosition(at: NsPoint) -> i32;
     fn CGEventCreateMouseEvent(source: Object, kind: u32, at: NsPoint, button: u32) -> Object;
     fn CGEventPost(tap: u32, event: Object);
@@ -95,15 +71,8 @@ unsafe extern "C" {
     fn CFRelease(object: Object);
 }
 
-fn is_set(value: ObjcBool) -> bool {
-    value != ObjcBool::default()
-}
-
 pub(in crate::notice) fn app_hidden() -> bool {
-    unsafe {
-        let app = send!(objc_getClass(c"NSApplication".as_ptr()), c"sharedApplication"; Object);
-        is_set(send!(app, c"isHidden"; ObjcBool))
-    }
+    unsafe { is_set(send!(application(), c"isHidden"; ObjcBool)) }
 }
 /// Whether the popup is up without having taken the keyboard.
 pub(in crate::notice) fn shown_inactive(w: &Window) -> bool {
@@ -132,7 +101,7 @@ pub(in crate::notice) fn takes_click(w: &Window, at: Point<Pixels>) -> bool {
     unsafe {
         let at = send!(window, c"convertPointToScreen:", at => NsPoint; NsPoint);
         let hit = send!(
-            objc_getClass(c"NSWindow".as_ptr()),
+            class(c"NSWindow"),
             c"windowNumberAtPoint:belowWindowWithWindowNumber:",
             at => NsPoint, BELOW_NOTHING => isize; isize
         );

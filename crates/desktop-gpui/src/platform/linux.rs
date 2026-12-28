@@ -64,7 +64,7 @@ pub struct Tray {
 }
 impl Tray {
     pub fn new(cx: &App) -> Option<Self> {
-        let mut rgba = tray_image()?;
+        let mut rgba = tray_image(TRAY_WIDTH)?;
         let (width, height) = rgba.dimensions();
         // StatusNotifierItem stores each pixel in ARGB byte order.
         for pixel in rgba.pixels_mut() {

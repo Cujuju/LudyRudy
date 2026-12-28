@@ -52,7 +52,7 @@ The opt-in integration checks use temporary directories. Set `RCLONE_CONTRACT_BI
 cargo +1.100 test -p ludyrudy-core --locked -- --ignored
 ```
 
-The read-only mount test needs WinFsp or FUSE. It mounts a temporary alias, replaces it outside LudyRudy and checks that the old mount ID cannot unmount the replacement. The OAuth test runs real rclone against a loopback provider with disposable credentials. It needs the rclone callback port and does not contact a cloud account.
+The read-only mount test needs WinFsp or FUSE. On macOS, set `LUDYRUDY_TEST_MOUNT_TYPE=nfsmount` to run it without FUSE. It mounts a temporary alias, replaces it outside LudyRudy and checks that the old mount ID cannot unmount the replacement. The OAuth test runs real rclone against a loopback provider with disposable credentials. It needs the rclone callback port and does not contact a cloud account.
 
 The package test replaces a temporary app bundle or AppImage on Unix. Set `LUDYRUDY_TEST_PREVIOUS_PAYLOAD` to an absolute path to a previous installer, AppImage or bundle to exercise reconstruction across versions. On Windows, pull request CI builds the Electron reference as version 0.0.0, installs it on a disposable runner, applies the reconstructed native installer and verifies the executable and update seed. It also checks that Electron files are gone. The local Rust test does not run NSIS.
 
