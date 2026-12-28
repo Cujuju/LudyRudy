@@ -75,7 +75,7 @@ async fn check(
     if first.window != popup.window {
         return Err("the second notice reopened the window".into());
     }
-    popup
+    let on_screen = popup
         .window
         .update(cx, |_, w, _| {
             if w.bounds() != popup.bounds || w.viewport_size() != popup.bounds.size {
@@ -91,22 +91,31 @@ async fn check(
             if popup.targets.len() != clickable {
                 return Err(format!("clickable areas: {:?}", popup.targets));
             }
-            if !pointer::on_screen(w) {
-                println!("Skipped {style} hit tests: the screen is locked or asleep");
-                return Ok(());
-            }
-            for card in &popup.targets {
-                pointer::set_click_through(w, false);
-                let taken = pointer::takes_click(w, card.center());
-                pointer::set_click_through(w, true);
-                if !taken || pointer::takes_click(w, card.center()) {
-                    return Err("clicks do not follow the click-through setting".into());
-                }
-            }
-            println!("Hit tested {style}, app hidden: {hidden}");
-            Ok(())
+            Ok(pointer::on_screen(w))
         })
         .map_err(|e| e.to_string())??;
+    if !on_screen {
+        println!("Skipped {style} hit tests: the screen is locked or asleep");
+        return clear(main, cx).await;
+    }
+    for through in [false, true] {
+        popup
+            .window
+            .update(cx, |_, w, _| pointer::set_click_through(w, through))
+            .map_err(|e| e.to_string())?;
+        // The window server applies the change once the event loop turns.
+        cx.background_executor().timer(SETTLE).await;
+        let follows = popup
+            .window
+            .update(cx, |_, w, _| {
+                (popup.targets.iter()).all(|card| pointer::takes_click(w, card.center()) != through)
+            })
+            .map_err(|e| e.to_string())?;
+        if !follows {
+            return Err(format!("clicks ignore click-through = {through}"));
+        }
+    }
+    println!("Hit tested {style}, app hidden: {hidden}");
     clear(main, cx).await
 }
 
