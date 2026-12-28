@@ -38,8 +38,9 @@ pub(super) fn manifest(data: &Value, target: &str) -> Result<(String, String, St
     Ok((tag.into(), base, digest.into()))
 }
 
-fn throttled(status: StatusCode, headers: &HeaderMap) -> bool {
-    status == StatusCode::TOO_MANY_REQUESTS
+fn use_checksums(status: StatusCode, headers: &HeaderMap) -> bool {
+    status == StatusCode::GATEWAY_TIMEOUT
+        || status == StatusCode::TOO_MANY_REQUESTS
         || (status == StatusCode::FORBIDDEN
             && (headers
                 .get("x-ratelimit-remaining")
@@ -57,8 +58,11 @@ pub(super) async fn latest(
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if throttled(release.status(), release.headers()) {
-        log::warn!("GitHub API rate limit reached. Checking the latest rclone release SHA256SUMS.");
+    if use_checksums(release.status(), release.headers()) {
+        log::warn!(
+            "GitHub API returned {}. Checking the latest rclone release SHA256SUMS.",
+            release.status()
+        );
         return tokio::time::timeout(RELEASE_TIMEOUT, checksums(client, target))
             .await
             .map_err(|_| "Timed out checking rclone release checksums.")?;
@@ -128,17 +132,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_rate_limits_use_the_release_asset() {
+    fn gateway_timeout_uses_the_release_asset() {
+        assert!(use_checksums(
+            StatusCode::GATEWAY_TIMEOUT,
+            &HeaderMap::new()
+        ));
+    }
+
+    #[test]
+    fn rate_limits_use_the_release_asset() {
         let mut headers = HeaderMap::new();
-        assert!(!throttled(StatusCode::FORBIDDEN, &headers));
-        assert!(throttled(StatusCode::TOO_MANY_REQUESTS, &headers));
+        assert!(!use_checksums(StatusCode::FORBIDDEN, &headers));
+        assert!(use_checksums(StatusCode::TOO_MANY_REQUESTS, &headers));
         headers.insert("x-ratelimit-remaining", "0".parse().unwrap());
-        assert!(throttled(StatusCode::FORBIDDEN, &headers));
-        assert!(!throttled(StatusCode::OK, &headers));
+        assert!(use_checksums(StatusCode::FORBIDDEN, &headers));
+        assert!(!use_checksums(StatusCode::OK, &headers));
+        assert!(!use_checksums(StatusCode::FOUND, &headers));
         headers.clear();
         headers.insert(RETRY_AFTER, "60".parse().unwrap());
-        assert!(throttled(StatusCode::FORBIDDEN, &headers));
-        assert!(!throttled(StatusCode::SERVICE_UNAVAILABLE, &headers));
+        assert!(use_checksums(StatusCode::FORBIDDEN, &headers));
+        assert!(!use_checksums(StatusCode::SERVICE_UNAVAILABLE, &headers));
     }
 
     #[test]
