@@ -84,7 +84,7 @@ pub(super) fn input_region(
 #[ignore = "opens a real popup on an X11 desktop with SHAPE 1.1"]
 fn x11_notice_input_region() {
     use super::popup::{EDGE, GAP};
-    use std::{cell::Cell, rc::Rc};
+    use std::{cell::Cell, rc::Rc, time::Instant};
 
     let passed = Rc::new(Cell::new(false));
     let observed = passed.clone();
