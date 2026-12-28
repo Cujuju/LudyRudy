@@ -2,7 +2,7 @@
 use super::objc::{ObjcBool, Object, Selector, application, selector, send};
 use super::*;
 use cujuju_ui::input;
-use gpui::{KeyBinding, Menu, MenuItem, SystemMenuType, WindowHandle, actions};
+use gpui::{KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, WindowHandle, actions};
 use std::ffi::CStr;
 
 actions!(
@@ -72,14 +72,14 @@ pub fn install(handle: WindowHandle<Desktop>, cx: &mut App) {
             MenuItem::action("Quit LudyRudy", Quit),
         ]),
         Menu::new("Edit").items([
-            MenuItem::action("Undo", input::Undo),
-            MenuItem::action("Redo", input::Redo),
+            MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
             MenuItem::separator(),
-            MenuItem::action("Cut", input::Cut),
-            MenuItem::action("Copy", input::Copy),
-            MenuItem::action("Paste", input::Paste),
+            MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
             MenuItem::separator(),
-            MenuItem::action("Select All", input::SelectAll),
+            MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Open LudyRudy", Open),
@@ -103,29 +103,36 @@ fn edit_commands_follow_editor_focus(cx: &mut gpui::TestAppContext) {
             .items
             .iter()
             .filter_map(|item| match item {
-                MenuItem::Action { name, action, .. } => Some((name.as_ref(), action.as_ref())),
+                MenuItem::Action {
+                    name,
+                    action,
+                    os_action,
+                    ..
+                } => Some((name.as_ref(), action.as_ref(), *os_action)),
                 _ => None,
             })
             .collect();
         let desktop = app.read(cx);
         let editor = desktop.editors.borrow()["log-search"].input.clone();
         w.focus(&desktop.focus.clone(), cx);
-        for (name, action) in &commands {
+        for (name, action, _) in &commands {
             assert!(!w.is_action_available(*action, cx), "{name}");
         }
 
         w.focus(&editor.focus_handle(cx), cx);
         let expected = [
-            ("Undo", "cmd-z"),
-            ("Redo", "cmd-shift-z"),
-            ("Cut", "cmd-x"),
-            ("Copy", "cmd-c"),
-            ("Paste", "cmd-v"),
-            ("Select All", "cmd-a"),
+            ("Undo", "cmd-z", OsAction::Undo),
+            ("Redo", "cmd-shift-z", OsAction::Redo),
+            ("Cut", "cmd-x", OsAction::Cut),
+            ("Copy", "cmd-c", OsAction::Copy),
+            ("Paste", "cmd-v", OsAction::Paste),
+            ("Select All", "cmd-a", OsAction::SelectAll),
         ];
         assert_eq!(commands.len(), expected.len());
-        for ((name, action), (label, key)) in commands.into_iter().zip(expected) {
+        for ((name, action, os_action), (label, key, native)) in commands.into_iter().zip(expected)
+        {
             assert_eq!(name, label);
+            assert!(os_action == Some(native), "{name}");
             assert!(w.is_action_available(action, cx), "{name}");
             let bindings = w.bindings_for_action(action);
             assert_eq!(bindings.len(), 1, "{name}");
