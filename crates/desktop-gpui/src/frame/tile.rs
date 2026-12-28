@@ -273,9 +273,11 @@ impl Desktop {
 mod tests {
     use super::*;
 
-    #[test]
-    fn all_glyphs_render_with_scheme_specific_strokes_and_brightness() {
-        let renderer = gpui::SvgRenderer::new(Arc::new(assets::Assets));
+    #[gpui::test]
+    fn all_glyphs_render_with_scheme_specific_strokes_and_brightness(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let renderer = cx.read(gpui::App::svg_renderer);
         let measure = |source: &str, channel: fn([u64; 4]) -> u64| {
             let image = renderer.render_single_frame(source.as_bytes(), 1.).unwrap();
             let (pixels, _) = image.as_bytes(0).unwrap().as_chunks::<4>();

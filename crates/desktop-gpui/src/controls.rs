@@ -63,24 +63,28 @@ pub(crate) fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 pub(crate) fn asset_img(path: &str, width: f32, height: f32, scale: f32, contain: bool) -> Img {
-    let source = match assets::rasterize_asset(path, width, height, scale, contain) {
-        Some(image) => gpui::ImageSource::Render(image),
-        None => gpui::ImageSource::from(path.to_owned()),
-    };
-    img(source).w(px(width)).h(px(height))
+    let path = path.to_owned();
+    img(gpui::ImageSource::Custom(Arc::new(move |_, cx| {
+        assets::rasterize_asset(&cx.svg_renderer(), &path, width, height, scale, contain).map(Ok)
+    })))
+    .w(px(width))
+    .h(px(height))
 }
 pub(crate) fn provider(name: &str, size: f32, scale: f32) -> Img {
     asset_img(&format!("{name}.svg"), size, size, scale, true).flex_none()
 }
 pub(crate) fn art(data: String, width: f32, height: f32, scale: f32) -> Img {
-    let source = match assets::rasterize_bytes(data.as_bytes(), width, height, scale, false) {
-        Some(image) => gpui::ImageSource::Render(image),
-        None => gpui::ImageSource::Image(Arc::new(gpui::Image::from_bytes(
-            gpui::ImageFormat::Svg,
-            data.into_bytes(),
-        ))),
-    };
-    img(source)
+    img(gpui::ImageSource::Custom(Arc::new(move |_, cx| {
+        assets::rasterize_bytes(
+            &cx.svg_renderer(),
+            data.as_bytes(),
+            width,
+            height,
+            scale,
+            false,
+        )
+        .map(Ok)
+    })))
 }
 pub(crate) fn hex(color: Hsla) -> String {
     format!("#{:06x}", u32::from(gpui::Rgba::from(color)) >> 8)

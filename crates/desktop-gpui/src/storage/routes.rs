@@ -32,11 +32,18 @@ fn well(t: Theme, w: f32) -> String {
 fn backdrop(t: Theme) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| (),
-        move |bounds, _, window, _| {
+        move |bounds, _, window, cx| {
             let width: f32 = bounds.size.width.into();
             let svg = well(t, width);
             let scale = window.scale_factor();
-            let image = assets::rasterize_bytes(svg.as_bytes(), width, ROUTE_HEIGHT, scale, false);
+            let image = assets::rasterize_bytes(
+                &cx.svg_renderer(),
+                svg.as_bytes(),
+                width,
+                ROUTE_HEIGHT,
+                scale,
+                false,
+            );
             let mut corners = gpui::Corners::all(px(0.));
             corners.bottom_left = px(ROUTE_RADIUS);
             corners.bottom_right = px(ROUTE_RADIUS);
