@@ -186,14 +186,8 @@ impl Desktop {
             };
             header = header.child(
                 column(key).flex().items_center().child(
-                    row()
-                        .min_w_0()
-                        .id(("sort", i))
-                        .focusable()
-                        .tab_stop(true)
-                        .role(Role::Button)
-                        .aria_label(label)
-                        .cursor_pointer()
+                    button_from(row().min_w_0().id(("sort", i)), label)
+                        .into_div()
                         .focus_visible(move |s| s.shadow(t.focus_ring_on(t.sunken)))
                         .when(i == l.sort, |d| d.text_color(t.text))
                         .hover(move |s| s.text_color(t.text))
@@ -229,45 +223,41 @@ impl Desktop {
                     let entry = &rows[i];
                     let item = entry.clone();
                     let entity = entity.clone();
-                    let mut line = file_strip()
-                        .id(("file", i))
-                        .focusable()
-                        .tab_stop(true)
-                        .role(Role::Button)
-                        .aria_label(text(&entry.data["name"]))
-                        .focus_visible(move |s| s.border_color(t.accent_light))
-                        .h(px(ROW_HEIGHT))
-                        .cursor_pointer()
-                        .relative()
-                        .child(
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .right_0()
-                                .h_px()
-                                .bg(t.border),
-                        )
-                        .hover(move |s| s.bg(t.input.opacity(0.45)))
-                        .when(
-                            selected.as_ref().is_some_and(|e| Rc::ptr_eq(e, entry)),
-                            |s| {
-                                s.bg(selected_fill)
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(t.accent.opacity(0.52))
-                            },
-                        )
-                        .on_click(move |ev, _, cx| {
-                            let _ = entity.update(cx, |s, cx| {
-                                if item.folder && ev.click_count() >= 2 {
-                                    s.enter_folder(&item);
-                                } else {
-                                    s.browser_state.listing.selected = Some(item.clone());
-                                }
-                                cx.notify();
+                    let mut line =
+                        button_from(file_strip().id(("file", i)), text(&entry.data["name"]))
+                            .into_div()
+                            .focus_visible(move |s| s.border_color(t.accent_light))
+                            .h(px(ROW_HEIGHT))
+                            .relative()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h_px()
+                                    .bg(t.border),
+                            )
+                            .hover(move |s| s.bg(t.input.opacity(0.45)))
+                            .when(
+                                selected.as_ref().is_some_and(|e| Rc::ptr_eq(e, entry)),
+                                |s| {
+                                    s.bg(selected_fill)
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(t.accent.opacity(0.52))
+                                },
+                            )
+                            .on_click(move |ev, _, cx| {
+                                let _ = entity.update(cx, |s, cx| {
+                                    if item.folder && ev.click_count() >= 2 {
+                                        s.enter_folder(&item);
+                                    } else {
+                                        s.browser_state.listing.selected = Some(item.clone());
+                                    }
+                                    cx.notify();
+                                });
                             });
-                        });
                     line = line.child(
                         cell("name").flex().items_center().child(
                             row()
@@ -333,8 +323,8 @@ fn table_viewport(
         .flex_1()
         .min_h_0()
         .w_full()
-        .child(Scroll::list(table, rows, t));
-    Scroll::new(viewport, gpui::Axis::Horizontal, t)
+        .child(Scroll::list(table, rows, t.hover));
+    Scroll::new(viewport, gpui::Axis::Horizontal, t.hover)
 }
 
 #[cfg(test)]

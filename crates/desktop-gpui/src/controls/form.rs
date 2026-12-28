@@ -91,7 +91,7 @@ pub(super) fn group_focus<E: Styled>(control: E, t: Theme) -> E {
 impl Desktop {
     /// A vertical scroll container with the app's scrollbar.
     pub(crate) fn scroll(&self, container: Stateful<Div>) -> Scroll {
-        Scroll::new(container, gpui::Axis::Vertical, self.theme)
+        Scroll::new(container, gpui::Axis::Vertical, self.theme.hover)
     }
     /// Body-size secondary copy (`p.secondary`).
     pub(crate) fn secondary(&self, text: impl Into<SharedString>) -> Div {
@@ -171,27 +171,20 @@ impl Desktop {
             enabled,
         } = addon;
         let ink = if primary { t.on_accent } else { t.text };
-        self.pressable(id, label, t.inner_focus_ring(), cx, move |s, cx| {
-            if enabled {
-                action(s, cx)
-            }
-        })
-        .rounded_none()
-        .border_0()
-        .border_l_1()
-        .border_color(t.border)
-        .px_3()
-        .bg(if primary { t.accent } else { t.raised })
-        .text_color(ink)
-        .when(primary, |d| d.font_weight(FontWeight::SEMIBOLD))
-        .when(enabled, |d| {
-            d.hover(move |d| d.bg(if primary { t.accent_hover() } else { t.hover }))
-        })
-        .when(!enabled, |d| {
-            d.opacity(DISABLED_OPACITY).cursor_default().tab_stop(false)
-        })
-        .when_some(glyph, |d, name| d.child(icon(name, 14., ink)))
-        .when_some(text, |d, text| d.child(text))
+        self.pressable_when(enabled, id, label, t.inner_focus_ring(), cx, action)
+            .rounded_none()
+            .border_0()
+            .border_l_1()
+            .border_color(t.border)
+            .px_3()
+            .bg(if primary { t.accent } else { t.raised })
+            .text_color(ink)
+            .when(primary, |d| d.font_weight(FontWeight::SEMIBOLD))
+            .when(enabled, |d| {
+                d.hover(move |d| d.bg(if primary { t.accent_hover() } else { t.hover }))
+            })
+            .when_some(glyph, |d, name| d.child(icon(name, 14., ink)))
+            .when_some(text, |d, text| d.child(text))
     }
     /// `.text-button`: an accent label without a border or fill.
     pub(crate) fn text_button(

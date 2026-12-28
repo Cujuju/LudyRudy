@@ -15,13 +15,9 @@ impl Desktop {
             .current()
             .is_some_and(|e| Rc::ptr_eq(e, entry));
         let item = entry.clone();
-        let mut tile = row()
-            .id(("tile", index))
+        let mut tile = button_from(row().id(("tile", index)), text(&entry.data["name"]))
+            .into_div()
             .group("folder-tile")
-            .focusable()
-            .tab_stop(true)
-            .role(Role::Button)
-            .aria_label(text(&entry.data["name"]))
             .focus_visible(move |s| s.shadow(t.focus_ring_on(t.background)))
             .flex_1()
             .min_w_0()
@@ -30,7 +26,6 @@ impl Desktop {
             .py_4()
             .border_1()
             .rounded(px(10.))
-            .cursor_pointer()
             .border_color(if selected { t.accent_light } else { t.border })
             .bg(gpui::linear_gradient(
                 135.,
@@ -81,12 +76,8 @@ impl Desktop {
                     ),
                 )
                 .child(
-                    div()
-                        .id(("inspect", index))
-                        .focusable()
-                        .tab_stop(true)
-                        .role(Role::Button)
-                        .aria_label("Folder details")
+                    button_from(div().id(("inspect", index)), "Folder details")
+                        .into_div()
                         .opacity(0.)
                         .group_hover("folder-tile", |d| d.opacity(1.))
                         .group(BUTTON_GROUP)

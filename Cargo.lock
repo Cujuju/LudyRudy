@@ -1181,7 +1181,7 @@ dependencies = [
 [[package]]
 name = "cujuju-core"
 version = "0.1.0"
-source = "git+https://github.com/Cujuju/gpui-toolkit?rev=f7b3107b17e051dd8cee6b356893f8eb183a64b2#f7b3107b17e051dd8cee6b356893f8eb183a64b2"
+source = "git+https://github.com/Cujuju/gpui-toolkit?rev=6d103b683531d8a4f620e3c232cc1d71bf723eb0#6d103b683531d8a4f620e3c232cc1d71bf723eb0"
 dependencies = [
  "icu_collator",
  "icu_locale_core",
@@ -1193,7 +1193,7 @@ dependencies = [
 [[package]]
 name = "cujuju-patterns"
 version = "0.1.0"
-source = "git+https://github.com/Cujuju/gpui-toolkit?rev=f7b3107b17e051dd8cee6b356893f8eb183a64b2#f7b3107b17e051dd8cee6b356893f8eb183a64b2"
+source = "git+https://github.com/Cujuju/gpui-toolkit?rev=6d103b683531d8a4f620e3c232cc1d71bf723eb0#6d103b683531d8a4f620e3c232cc1d71bf723eb0"
 dependencies = [
  "jiff 0.2.46",
  "regress",
@@ -1204,7 +1204,7 @@ dependencies = [
 [[package]]
 name = "cujuju-ui"
 version = "0.1.0"
-source = "git+https://github.com/Cujuju/gpui-toolkit?rev=f7b3107b17e051dd8cee6b356893f8eb183a64b2#f7b3107b17e051dd8cee6b356893f8eb183a64b2"
+source = "git+https://github.com/Cujuju/gpui-toolkit?rev=6d103b683531d8a4f620e3c232cc1d71bf723eb0#6d103b683531d8a4f620e3c232cc1d71bf723eb0"
 dependencies = [
  "cujuju-core",
  "cujuju-patterns",
@@ -1215,7 +1215,7 @@ dependencies = [
 [[package]]
 name = "cujuju-workspace"
 version = "0.1.0"
-source = "git+https://github.com/Cujuju/gpui-toolkit?rev=f7b3107b17e051dd8cee6b356893f8eb183a64b2#f7b3107b17e051dd8cee6b356893f8eb183a64b2"
+source = "git+https://github.com/Cujuju/gpui-toolkit?rev=6d103b683531d8a4f620e3c232cc1d71bf723eb0#6d103b683531d8a4f620e3c232cc1d71bf723eb0"
 dependencies = [
  "serde",
  "serde_json",

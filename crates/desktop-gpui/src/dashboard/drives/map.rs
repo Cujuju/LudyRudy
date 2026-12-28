@@ -142,25 +142,20 @@ impl Desktop {
                 "Idle".into()
             };
             rows = rows.child(
-                row()
-                    .id(key.clone())
+                button_from(row().id(key.clone()), r.name.clone())
+                    .into_div()
                     .group(key.clone())
                     .debug_selector(move || format!("drive-{index}"))
                     .flex_none()
                     .when(host_visible, |d| d.h(px(NODE_HEIGHT + 2. * ROUTE_PADDING)))
                     .when(!host_visible, |d| d.py(px(ROUTE_PADDING)))
-                    .cursor_pointer()
                     .gap_0()
                     .relative()
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.view["drive"] = json!(key);
                         cx.notify()
                     }))
-                    .role(Role::Button)
                     .aria_toggled((selected == index).into())
-                    .aria_label(r.name.clone())
-                    .focusable()
-                    .tab_stop(true)
                     .rounded(px(6.))
                     .focus_visible(move |s| s.shadow(t.inner_focus_ring()))
                     .child(

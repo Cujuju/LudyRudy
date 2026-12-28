@@ -123,13 +123,8 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
-        div()
-            .id(SharedString::from(id))
-            .focusable()
-            .tab_stop(true)
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .cursor_pointer()
+        button_from(div().id(SharedString::from(id)), label.clone())
+            .into_div()
             .font_family(MONO)
             .text_color(if current { t.text } else { t.accent_light })
             .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))

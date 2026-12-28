@@ -15,6 +15,15 @@ pub(crate) struct Tint {
     pub fill: Hsla,
 }
 impl Tint {
+    fn apply(self, target: Stateful<Div>, enabled: bool) -> Stateful<Div> {
+        target
+            .border_color(gpui::transparent_black())
+            .bg(gpui::transparent_black())
+            .text_color(self.rest)
+            .when(enabled, |b| {
+                b.hover(move |s| s.bg(self.fill).text_color(self.hover))
+            })
+    }
     /// An icon that changes color with the button around it.
     pub(crate) fn icon(self, name: &str, size: f32) -> Svg {
         icon(name, size, self.rest).group_hover(BUTTON_GROUP, move |s| s.text_color(self.hover))
@@ -57,23 +66,35 @@ impl Desktop {
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        row()
+        self.pressable_when(true, id, label, ring, cx, action)
+    }
+
+    pub(super) fn pressable_when(
+        &self,
+        enabled: bool,
+        id: impl Into<SharedString>,
+        label: SharedString,
+        ring: Vec<gpui::BoxShadow>,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let target = row()
             .id(id.into())
-            .group(BUTTON_GROUP)
-            .focusable()
-            .tab_stop(true)
-            .role(Role::Button)
-            .aria_label(label)
             .justify_center()
             .flex_none()
             .rounded(px(6.))
-            .cursor_pointer()
             .border_1()
-            .focus_visible(move |s| s.shadow(ring))
+            .when(enabled, |d| {
+                d.group(BUTTON_GROUP).focus_visible(move |s| s.shadow(ring))
+            });
+        button_from(target, label)
+            .disabled(!enabled)
             .on_click(cx.listener(move |s, _, _, cx| {
                 action(s, cx);
                 cx.notify()
             }))
+            .into_div()
+            .when(!enabled, |d| d.opacity(DISABLED_OPACITY).cursor_default())
     }
     pub(crate) fn button(
         &self,
@@ -83,29 +104,9 @@ impl Desktop {
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        let t = self.theme;
-        let label = label.into();
-        let control = self.pressable(id, label.clone(), t.focus_ring(), cx, action);
-        self.button_face(control, label, primary)
-            .hover(move |s| s.bg(if primary { t.accent_hover() } else { t.hover }))
+        self.button_when(true, id, label, primary, cx, action)
     }
-    fn button_face<E: Styled + ParentElement + gpui::prelude::FluentBuilder>(
-        &self,
-        control: E,
-        label: SharedString,
-        primary: bool,
-    ) -> E {
-        let t = self.theme;
-        control
-            .h(px(32.))
-            .px_3()
-            .border_color(if primary { t.accent } else { t.border_strong })
-            .bg(if primary { t.accent } else { t.input })
-            .text_color(if primary { t.on_accent } else { t.text })
-            .when(primary, |b| b.font_weight(FontWeight::SEMIBOLD))
-            .when(!label.is_empty(), |b| b.child(label))
-    }
-    /// A button that dims, ignores clicks and leaves the tab order while `enabled` is false.
+
     pub(crate) fn button_when(
         &self,
         enabled: bool,
@@ -115,23 +116,23 @@ impl Desktop {
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        if enabled {
-            return self.button(id, label, primary, cx, action);
-        }
+        let t = self.theme;
         let label = label.into();
-        let control = row()
-            .id(id.into())
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .justify_center()
-            .flex_none()
-            .rounded(px(6.))
-            .border_1()
-            .opacity(DISABLED_OPACITY)
-            .cursor_default();
-        // The border blends over the faded fill, so only the fill draws a primary button.
-        self.button_face(control, label, primary)
-            .when(primary, |b| b.border_color(gpui::transparent_black()))
+        self.pressable_when(enabled, id, label.clone(), t.focus_ring(), cx, action)
+            .h(px(32.))
+            .px_3()
+            .border_color(if primary { t.accent } else { t.border_strong })
+            .bg(if primary { t.accent } else { t.input })
+            .text_color(if primary { t.on_accent } else { t.text })
+            .when(primary, |b| b.font_weight(FontWeight::SEMIBOLD))
+            // A faded primary border would blend over the fill.
+            .when(primary && !enabled, |b| {
+                b.border_color(gpui::transparent_black())
+            })
+            .when(enabled, |b| {
+                b.hover(move |s| s.bg(if primary { t.accent_hover() } else { t.hover }))
+            })
+            .when(!label.is_empty(), |b| b.child(label))
     }
 
     /// A button without a border or fill until hovered. Color its icons with [`Tint::icon`].
@@ -143,11 +144,8 @@ impl Desktop {
         cx: &mut Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        self.pressable(id, label.into(), self.theme.focus_ring(), cx, action)
-            .border_color(gpui::transparent_black())
-            .bg(gpui::transparent_black())
-            .text_color(tint.rest)
-            .hover(move |s| s.bg(tint.fill).text_color(tint.hover))
+        let target = self.pressable(id, label.into(), self.theme.focus_ring(), cx, action);
+        tint.apply(target, true)
     }
     /// `.button.quiet`
     pub(crate) fn quiet_button(
@@ -160,18 +158,17 @@ impl Desktop {
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let tint = self.theme.quiet();
-        let control = if enabled {
-            self.bare_button(id, label, tint, cx, action)
-                .h(px(32.))
-                .px_3()
-        } else {
-            self.button_when(false, id, "", false, cx, action)
-                .aria_label(label)
-                .border_color(gpui::transparent_black())
-                .bg(gpui::transparent_black())
-                .text_color(tint.rest)
-        };
-        control
+        let target = self.pressable_when(
+            enabled,
+            id,
+            label.into(),
+            self.theme.focus_ring(),
+            cx,
+            action,
+        );
+        tint.apply(target, enabled)
+            .h(px(32.))
+            .px_3()
             .when_some(icon_name, |b, name| b.child(tint.icon(name, 14.)))
             .when(!label.is_empty(), |b| b.child(label))
     }

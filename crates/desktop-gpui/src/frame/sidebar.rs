@@ -48,12 +48,8 @@ impl Desktop {
                 _ => 0,
             };
             rail = rail.child(
-                row()
-                    .id(page)
-                    .debug_selector(move || page.to_owned())
-                    .group(page)
-                    .role(Role::Button)
-                    .aria_label(page)
+                button_from(row().id(page).group(page), page)
+                    .into_div()
                     .aria_selected(active)
                     .when(count > 0, |d| d.aria_description(format!("{count} active")))
                     .when(collapsed, |d| {
@@ -71,10 +67,7 @@ impl Desktop {
                             .into()
                         })
                     })
-                    .focusable()
-                    .tab_stop(true)
                     .relative()
-                    .cursor_pointer()
                     .h(px(42.))
                     .rounded(px(6.))
                     .text_color(t.secondary)
@@ -153,22 +146,17 @@ impl Desktop {
             }
         );
         rail.child(
-            row()
-                .id("collapse")
-                .role(Role::Button)
-                .aria_label(label.clone())
+            button_from(row().id("collapse"), label.clone())
+                .into_div()
                 .aria_expanded(!collapsed)
                 .tooltip(move |_, cx| cx.new(|_| Tip(label.clone(), t)).into())
                 .focus_visible(move |s| s.shadow(t.focus_ring()))
-                .focusable()
-                .tab_stop(true)
                 .absolute()
                 .top(relative(0.5))
                 .mt(px(-20.))
                 .right(px(-10.))
                 .w(px(20.))
                 .h(px(40.))
-                .cursor_pointer()
                 .justify_center()
                 .bg(t.input)
                 .border_1()

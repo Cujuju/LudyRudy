@@ -237,14 +237,9 @@ impl Desktop {
                 );
             }
             nav = nav.child(
-                row()
-                    .id(format!("section-{label}"))
+                button_from(row().id(format!("section-{label}")), label)
+                    .into_div()
                     .aria_selected(active)
-                    .focusable()
-                    .tab_stop(true)
-                    .role(Role::Button)
-                    .aria_label(label)
-                    .cursor_pointer()
                     .h(px(40.))
                     .px_2()
                     .rounded_md()

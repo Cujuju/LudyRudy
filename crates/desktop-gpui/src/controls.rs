@@ -2,17 +2,16 @@ mod button;
 mod dialog;
 mod field;
 mod form;
-mod scrollbar;
 mod select;
 mod typography;
 use super::*;
 pub(crate) use button::{BUTTON_GROUP, Tint};
+pub(crate) use cujuju_ui::controls::{ScrollArea as Scroll, button_from};
 pub(crate) use field::Selection;
 pub(crate) use form::{
     ACCENT_BORDER, ACCENT_SUBTLE, AMBER_BORDER, AMBER_SUBTLE, Addon, GREEN_BORDER, GREEN_SUBTLE,
     LINE, line, sentence,
 };
-pub(crate) use scrollbar::Scroll;
 pub(crate) use select::{Choice, Chosen, SelectState};
 pub(crate) const MONO: &str = if cfg!(windows) {
     "Consolas"

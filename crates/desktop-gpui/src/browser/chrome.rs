@@ -143,15 +143,10 @@ impl Desktop {
             .whitespace_normal()
             .gap_1()
             .child(
-                row()
-                    .id("drive-tip-summary")
-                    .focusable()
-                    .tab_stop(true)
-                    .role(Role::Button)
-                    .aria_label(summary)
+                button_from(row().id("drive-tip-summary"), summary)
+                    .into_div()
                     .aria_expanded(opened)
                     .focus_visible(move |s| s.shadow(t.focus_ring_on(fill)))
-                    .cursor_pointer()
                     .gap_1()
                     .child(icon(
                         if opened {
