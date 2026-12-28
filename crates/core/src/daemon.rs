@@ -20,6 +20,13 @@ const START_EXIT: &str = "The managed rclone process exited during startup.";
 const CHANGED: &str = "The rclone daemon changed. Reopen this view and try again.";
 const RC_CREDENTIAL_BYTES: usize = 32;
 const CACHE_EXPIRE: &str = "2h";
+// Go exits when a write to stdout or stderr finds a closed pipe.
+// Reopening stderr as the log file makes that write fail harmlessly if the app dies.
+const LOG_FILE: &str = if cfg!(unix) {
+    "--log-file=/dev/stderr"
+} else {
+    "--log-file="
+};
 
 mod recover;
 #[cfg(test)]
@@ -191,7 +198,7 @@ impl Daemon {
             .arg("--cache-dir")
             .arg(&cache)
             .args([
-                "--log-file=",
+                LOG_FILE,
                 "--log-systemd=false",
                 "--syslog=false",
                 "--use-json-log",
@@ -206,8 +213,10 @@ impl Daemon {
             .env("RCLONE_RC_PASS", &pass)
             .env("RCLONE_CONFIG_PASS", &password)
             .env_remove("RCLONE_PASSWORD_COMMAND")
+            // Rotation would try to rename the log device.
+            .env_remove("RCLONE_LOG_FILE_MAX_SIZE")
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| "Could not run the rclone process.")?;
@@ -219,10 +228,7 @@ impl Daemon {
         let logs = Logs::default();
         let secrets = Arc::new(vec![user, pass, password]);
         let (tx, rx) = mpsc::channel(1);
-        let out = child.stdout.take().unwrap();
         let err = child.stderr.take().unwrap();
-        let (output, keys, sender) = (logs.clone(), secrets.clone(), tx.clone());
-        tokio::spawn(async move { output.stream(out, keys, sender).await });
         let errors = logs.clone();
         tokio::spawn(async move { errors.stream(err, secrets, tx).await });
         let rate = daemon["bwLimit"].as_str().unwrap_or("off");

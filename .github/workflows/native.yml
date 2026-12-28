@@ -39,3 +39,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: desktop
       - uses: ./desktop/.github/actions/native
+      - name: Fetch the pinned rclone
+        if: runner.os != 'Windows'
+        run: pnpm rclone:fetch
+        working-directory: desktop
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Check that mounts survive a killed app
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: desktop
+        timeout-minutes: 5
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          export RCLONE_CONTRACT_BIN="$(ls "$PWD"/resources/bin/*/rclone)"
+          cargo +1.100.1 test --locked -p ludyrudy-core --test killed_app -- --ignored
