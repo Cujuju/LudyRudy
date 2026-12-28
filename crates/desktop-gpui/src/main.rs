@@ -312,6 +312,14 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+/// Quitting on macOS exits with success before `run` can return the error.
+fn exit_failed_smoke(error: &str) {
+    if cfg!(target_os = "macos") {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}
+
 fn run() -> Result<(), String> {
     let smoke = std::env::args_os().any(|arg| arg == "--smoke");
     let demo = smoke || std::env::args_os().any(|arg| arg == "--demo");
@@ -379,13 +387,21 @@ fn run() -> Result<(), String> {
                 let handle = match opening.await {
                     Ok(h) => h,
                     Err(e) => {
-                        *outcome.borrow_mut() = Err(format!("Could not open LudyRudy: {e}"));
+                        let error = format!("Could not open LudyRudy: {e}");
+                        if smoke {
+                            exit_failed_smoke(&error);
+                        }
+                        *outcome.borrow_mut() = Err(error);
                         cx.update(|cx| cx.quit());
                         return;
                     }
                 };
                 if smoke {
-                    *outcome.borrow_mut() = smoke::run(handle, cx).await;
+                    let checked = smoke::run(handle, cx).await;
+                    if let Err(error) = &checked {
+                        exit_failed_smoke(error);
+                    }
+                    *outcome.borrow_mut() = checked;
                     cx.update(|cx| cx.quit());
                 } else {
                     *outcome.borrow_mut() = Ok(());
