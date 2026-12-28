@@ -213,12 +213,12 @@ impl Desktop {
                 cx,
                 |s, value, _| s.view["source"] = json!(value),
             ))
-            .child(
-                div().flex().w(px(SEARCH_WIDTH)).child(
-                    self.field("log-search", "Search logs", false, cx)
-                        .aria_label("Search logs"),
-                ),
-            )
+            .child(div().flex().w(px(SEARCH_WIDTH)).child(self.field(
+                "log-search",
+                "Search logs",
+                false,
+                cx,
+            )))
     }
 
     fn log_list(&self, visible: &[&Value], cx: &mut Context<Self>) -> Div {

@@ -169,8 +169,7 @@ impl Desktop {
                 .w(px(FLAG_INPUT_WIDTH))
                 .flex()
                 .child(
-                    self.field(flag, &text(&option["defaultValue"]), false, cx)
-                        .aria_label(flag)
+                    self.named_field(flag, &text(&option["defaultValue"]), false, flag, cx)
                         .font_family(MONO),
                 )
                 .into_any_element(),
@@ -289,10 +288,13 @@ impl Desktop {
                 },
             ))
             .when(custom, |d| {
-                d.child(
-                    self.field(key, example, false, cx)
-                        .aria_label(format!("Custom {}", label.to_lowercase())),
-                )
+                d.child(self.named_field(
+                    key,
+                    example,
+                    false,
+                    &format!("Custom {}", label.to_lowercase()),
+                    cx,
+                ))
             })
     }
     fn mount_point(&self, cx: &mut Context<Self>) -> Div {
@@ -307,8 +309,7 @@ impl Desktop {
             "e.g. /mnt/vault"
         };
         let input = self
-            .field("mountPoint", hint, false, cx)
-            .aria_label("Mount point")
+            .named_field("mountPoint", hint, false, "Mount point", cx)
             .font_family(MONO);
         let mut group = self.input_group("mountPoint", input);
         if managed && platform == "win32" {

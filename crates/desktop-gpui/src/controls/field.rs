@@ -1,37 +1,48 @@
 use super::form::group_focus;
 use super::*;
-mod layout;
-mod native;
-#[derive(Default)]
-pub(crate) struct Selection {
-    key: String,
-    anchor: usize,
-    cursor: usize,
-    marked: Option<std::ops::Range<usize>>,
+use cujuju_ui::input::{TextInput, TextInputStyle};
+use gpui::{Entity, Focusable};
+use std::{cell::RefCell, rc::Rc};
+
+const MULTILINE_ROWS: usize = 3;
+const SELECTION_OPACITY: f32 = 0.38;
+
+// Native inputs normalize line endings. Keep the original until the user edits the text.
+struct Projection {
+    source: String,
+    displayed: String,
 }
-impl Selection {
-    pub(crate) fn end_composition(&mut self) {
-        self.marked = None
-    }
-    fn ensure(&mut self, key: &str, text: &str) {
-        let valid = |r: std::ops::Range<usize>| {
-            text.is_char_boundary(r.start) && text.is_char_boundary(r.end)
-        };
-        if self.key != key || !valid(self.range()) || self.marked.clone().is_some_and(|r| !valid(r))
-        {
-            self.key = key.to_owned();
-            self.marked = None;
-            self.place(text.len(), false);
-        }
-    }
-    fn range(&self) -> std::ops::Range<usize> {
-        self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
-    }
-    fn place(&mut self, index: usize, extend: bool) {
-        self.cursor = index;
-        if !extend {
-            self.anchor = index;
-        }
+
+#[derive(Clone)]
+pub(crate) struct FieldEditor {
+    pub(crate) input: Entity<TextInput>,
+    projection: Rc<RefCell<Option<Projection>>>,
+}
+
+#[derive(IntoElement)]
+struct Field {
+    editor: FieldEditor,
+    value: String,
+    masked: bool,
+}
+
+impl RenderOnce for Field {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.editor.input.update(cx, |input, cx| {
+            input.set_masked(self.masked, window, cx);
+            let mut projection = self.editor.projection.borrow_mut();
+            let source = projection
+                .as_ref()
+                .map_or(input.text(), |p| p.source.as_str());
+            if source != self.value {
+                input.set_text(&self.value, window, cx);
+                *projection = (input.text() != self.value).then(|| Projection {
+                    source: self.value,
+                    displayed: input.text().to_owned(),
+                });
+            }
+        });
+        self.editor.input
     }
 }
 
@@ -43,106 +54,95 @@ impl Desktop {
         secret: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.named_field(key, placeholder, secret, placeholder, cx)
+    }
+
+    pub(crate) fn named_field(
+        &self,
+        key: &str,
+        placeholder: &str,
+        secret: bool,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t = self.theme;
-        let text = self.value(key);
         let focused = self.active_field.as_deref() == Some(key);
-        let selected = focused && self.input.key == key;
-        let cursor = if selected {
-            self.input.cursor.min(text.len())
-        } else {
-            text.len()
-        };
-        let anchor = if selected { self.input.anchor } else { cursor };
-        let cursor = layout::displayed_index(text, cursor, secret);
-        let anchor = layout::displayed_index(text, anchor, secret);
-        let display = if text.is_empty() {
-            if placeholder.is_empty() {
-                " ".to_owned()
-            } else {
-                placeholder.to_owned()
-            }
-        } else if secret {
-            "•".repeat(text.chars().count())
-        } else {
-            text.to_owned()
-        };
-        let mut styled = gpui::StyledText::new(display);
-        if cursor != anchor {
-            let selected = gpui::HighlightStyle {
-                background_color: Some(t.accent.opacity(0.38)),
-                ..Default::default()
-            };
-            styled = styled.with_highlights([(anchor.min(cursor)..anchor.max(cursor), selected)]);
-        }
-        let id = key.to_owned();
         let path_editor =
             key == "path" && matches!(self.panel, Some("mkdir" | "moveFile" | "moveDirectory"));
         let multiline = matches!(key, "excludes" | "extraFlags") || path_editor;
-        let geometry = layout::Layout {
-            text: styled.layout().clone(),
-            secret,
-            multiline,
-        };
-        let pointer = geometry.clone();
-        let keyboard = geometry.clone();
         let search = matches!(key, "filter" | "log-search" | "folderFilter");
-        let search_icon = 14.;
-        let inset = if search { 12. + search_icon + 8. } else { 12. };
-        let key = id.clone();
-        let handle = self
-            .field_handles
+        let value = self.value(key).to_owned();
+        let editor = self
+            .editors
             .borrow_mut()
-            .entry(key.clone())
-            .or_insert_with(|| cx.focus_handle().tab_stop(true))
-            .clone();
-        let input_handle = handle.clone();
-        let view = cx.entity();
-        let input_key = key.clone();
-        let input = gpui::canvas(
-            |_, _, _| (),
-            move |bounds, _, w, cx| {
-                if focused && anchor == cursor {
-                    layout::paint_caret(&geometry, cursor, t.text, w);
+            .entry(key.to_owned())
+            .or_insert_with(|| {
+                let editor = cx.new(|cx| {
+                    let field = if multiline {
+                        TextInput::multiline(&value, MULTILINE_ROWS, cx).soft_wrap()
+                    } else {
+                        TextInput::new(&value, cx)
+                    };
+                    let field = if path_editor {
+                        field.submit_on_enter()
+                    } else {
+                        field
+                    };
+                    field.plain().masked(secret).filter_controls()
+                });
+                let id = key.to_owned();
+                cx.observe(&editor, move |s, editor, cx| {
+                    let editors = s.editors.borrow();
+                    let Some(current) = editors.get(&id).filter(|e| e.input == editor) else {
+                        return;
+                    };
+                    let text = editor.read(cx).text();
+                    let mut projection = current.projection.borrow_mut();
+                    if projection.as_ref().is_some_and(|p| p.displayed == text) {
+                        return;
+                    }
+                    *projection = None;
+                    if s.value(&id) != text {
+                        s.fields.insert(id.clone(), text.to_owned());
+                        cx.notify();
+                    }
+                })
+                .detach();
+                FieldEditor {
+                    input: editor,
+                    projection: Default::default(),
                 }
-                w.handle_input(
-                    &input_handle,
-                    native::Editor {
-                        view,
-                        key: input_key,
-                        bounds,
-                        layout: geometry,
-                    },
-                    cx,
-                );
-            },
-        )
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(px(inset))
-        .right_3();
+            })
+            .clone();
+        editor.input.update(cx, |e, cx| {
+            e.set_placeholder(placeholder.to_owned().into(), cx);
+            e.set_aria_label(label.to_owned().into(), cx);
+            e.set_style(
+                TextInputStyle {
+                    caret_width: px(1.),
+                    caret_color: Some(t.text.into()),
+                    caret_on_top: true,
+                    selection_color: Some(t.accent.opacity(SELECTION_OPACITY).into()),
+                    row_height: px(LINE),
+                },
+                cx,
+            );
+        });
+        self.field_handles
+            .borrow_mut()
+            .insert(key.to_owned(), editor.input.focus_handle(cx));
+        let key = key.to_owned();
+        let pointer = editor.input.clone();
+        let keyboard = editor.input.clone();
         row()
             .id(format!("field-{key}"))
             .debug_selector(|| format!("field-{key}"))
-            .track_focus(&handle)
-            .relative()
-            .tab_stop(true)
-            .role(if secret {
-                Role::PasswordInput
-            } else if multiline {
-                Role::MultilineTextInput
-            } else {
-                Role::TextInput
-            })
-            .aria_label(placeholder.to_owned())
             .flex_grow(1.)
             .min_w(px(60.))
             .min_h(px(32.))
             .gap_0()
             .px_3()
-            .when(search, |d| {
-                d.child(icon("search", search_icon, t.secondary).mr_2())
-            })
+            .when(search, |d| d.child(icon("search", 14., t.secondary).mr_2()))
             .rounded(px(6.))
             .bg(t.input)
             .border_1()
@@ -155,108 +155,43 @@ impl Desktop {
                 }
             })
             .overflow_hidden()
-            .whitespace_nowrap()
             .cursor_text()
-            .when(multiline, |d| {
-                d.whitespace_normal().min_h(px(68.)).py_1().items_start()
-            })
+            .when(multiline, |d| d.min_h(px(68.)).pt_1().items_start())
             .child(
                 div()
                     .min_w_0()
                     .flex_1()
-                    .when(text.is_empty(), |d| d.italic())
-                    .child(styled),
+                    .h(px(if multiline {
+                        (LINE * MULTILINE_ROWS as f32).ceil()
+                    } else {
+                        LINE
+                    }))
+                    .when(value.is_empty(), |d| d.italic())
+                    .child(Field {
+                        editor,
+                        value,
+                        masked: secret,
+                    }),
             )
-            .child(input)
-            .on_click(cx.listener(move |s, e: &gpui::ClickEvent, _, cx| {
-                let len = s.value(&id).len();
-                let offset = if e.click_count() > 1 {
-                    len
-                } else {
-                    pointer.offset(s.value(&id), e.position())
-                };
-                let anchor = if e.click_count() > 1 {
-                    0
-                } else if e.modifiers().shift && s.input.key == id {
-                    s.value(&id).floor_char_boundary(s.input.anchor.min(len))
-                } else {
-                    offset
-                };
-                s.input = Selection {
-                    key: id.clone(),
-                    anchor,
-                    cursor: offset,
-                    marked: None,
-                };
-                cx.notify();
-            }))
-            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
-                let k = &e.keystroke;
-                let ctrl = k.modifiers.control || k.modifiers.platform;
-                let text = s.fields.entry(key.clone()).or_default();
-                let sel = &mut s.input;
-                sel.ensure(&key, text);
-                if sel.marked.is_some() {
-                    return;
-                }
-                let left = text[..sel.cursor]
-                    .char_indices()
-                    .next_back()
-                    .map_or(0, |(i, _)| i);
-                let right = text[sel.cursor..]
-                    .chars()
-                    .next()
-                    .map_or(sel.cursor, |c| sel.cursor + c.len_utf8());
-                let mut replace = None;
-                match k.key.as_str() {
-                    "a" if ctrl => {
-                        sel.anchor = 0;
-                        sel.cursor = text.len();
-                    }
-                    "v" if ctrl => replace = cx.read_from_clipboard().and_then(|v| v.text()),
-                    "c" | "x" if ctrl && !secret => {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                            text[sel.range()].to_owned(),
-                        ));
-                        if k.key == "x" {
-                            replace = Some(String::new());
-                        }
-                    }
-                    "left" => sel.place(left, k.modifiers.shift),
-                    "right" => sel.place(right, k.modifiers.shift),
-                    "up" | "down" | "home" | "end" if multiline && !ctrl => {
-                        let index = keyboard.navigate(text, sel.cursor, &k.key);
-                        sel.place(index, k.modifiers.shift);
-                    }
-                    "home" => sel.place(0, k.modifiers.shift),
-                    "end" => sel.place(text.len(), k.modifiers.shift),
-                    "backspace" | "delete" => {
-                        if sel.range().is_empty() {
-                            sel.anchor = if k.key == "delete" { right } else { left };
-                        }
-                        replace = Some(String::new());
-                    }
-                    "enter" if path_editor && !k.modifiers.shift => {
+            .on_mouse_down(MouseButton::Left, move |event, w, cx| {
+                pointer.update(cx, |input, cx| input.press_padding(event, w, cx));
+            })
+            .when(path_editor, |d| {
+                d.on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, _, cx| {
+                    if e.keystroke.key == "enter"
+                        && !e.keystroke.modifiers.shift
+                        && !keyboard.read(cx).is_composing()
+                    {
                         cx.stop_propagation();
                         if !e.is_held && s.editor_session_valid() {
                             s.submit_path(cx);
                         }
                         cx.notify();
-                        return;
                     }
-                    "enter" if multiline => replace = Some("\n".into()),
-                    "tab" | "escape" | "enter" => return,
-                    _ => return,
-                }
-                if let Some(mut input) = replace {
-                    input.retain(|c| !c.is_control() || (multiline && c == '\n'));
-                    let range = sel.range();
-                    let next = range.start + input.len();
-                    text.replace_range(range, &input);
-                    sel.place(next, false);
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }))
+                }))
+            })
     }
 }
+
+#[cfg(test)]
+mod tests;

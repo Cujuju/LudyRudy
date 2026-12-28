@@ -227,3 +227,30 @@ fn saved_mount_and_job_open_while_offline(cx: &mut gpui::TestAppContext) {
         assert!(s.overlay(cx).is_some());
     });
 }
+
+#[gpui::test]
+fn browser_filter_survives_a_drawer(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    app.update(cx, |s, cx| {
+        s.browse_to("gdrive", "", "report", cx);
+        loaded_directory(s, 5);
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let filter = app.read_with(cx, |s, _| s.field_handles.borrow()["filter"].clone());
+    cx.update(|w, cx| w.focus(&filter, cx));
+    app.update(cx, |s, cx| {
+        s.edit_panel("mkdir", json!({}));
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    app.update(cx, |s, cx| {
+        s.dismiss();
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    app.read_with(cx, |s, _| {
+        assert_eq!(s.value("filter"), "report");
+        assert_eq!(s.field_handles.borrow()["filter"], filter);
+    });
+    cx.update(|w, _| assert!(filter.is_focused(w)));
+}

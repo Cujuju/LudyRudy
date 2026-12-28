@@ -31,7 +31,7 @@ impl Desktop {
             let previous_dir = same_config.then(|| self.browser_state.dir.clone());
             let scroll = std::mem::take(&mut self.browser_state.scroll);
             if !same_config && self.page == "Browser" {
-                self.fields.remove("filter");
+                self.reset_filter();
             }
             self.stop_browser_reads();
             self.browser_state = BrowserState {

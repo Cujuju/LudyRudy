@@ -115,7 +115,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         self.form_field(label)
-            .child(self.field(key, placeholder, false, cx).aria_label(label))
+            .child(self.named_field(key, placeholder, false, label, cx))
     }
     pub(crate) fn read_only(&self, value: &str) -> Div {
         let t = self.theme;
@@ -230,9 +230,7 @@ impl Desktop {
     ) -> Div {
         let revealed = self.view["revealed"][key] == true;
         let id = key.to_owned();
-        let input = self
-            .field(key, placeholder, !revealed, cx)
-            .aria_label(label.to_owned());
+        let input = self.named_field(key, placeholder, !revealed, label, cx);
         self.input_group(key, input).child(self.inline_button(
             format!("reveal-{key}"),
             if revealed { "eye-off" } else { "eye" },

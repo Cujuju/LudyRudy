@@ -53,10 +53,18 @@ impl Render for Desktop {
             .borrow()
             .iter()
             .find_map(|(k, h)| h.is_focused(window).then(|| k.clone()));
-        if active != self.active_field {
-            self.active_field = active;
-            self.input.end_composition();
+        if active != self.active_field
+            && let Some(old) = self
+                .active_field
+                .as_ref()
+                .and_then(|key| self.editors.get_mut().get(key))
+        {
+            old.input.update(cx, |editor, cx| {
+                gpui::EntityInputHandler::unmark_text(editor, window, cx)
+            });
         }
+        self.active_field = active;
+        self.field_handles.get_mut().clear();
         let old_theme = self.theme.id;
         self.system_light = matches!(
             window.appearance(),
@@ -67,6 +75,20 @@ impl Render for Desktop {
             self.system_light,
         );
         let t = self.theme;
+        let palette = cujuju_ui::theme::Theme {
+            bg: t.background.into(),
+            surface: t.surface.into(),
+            surface_2: t.raised.into(),
+            border: t.border.into(),
+            text: t.text.into(),
+            muted: t.text.into(),
+            accent: t.accent.into(),
+            green: t.green.into(),
+            red: t.red.into(),
+        };
+        if cujuju_ui::theme::theme(window, cx) != palette {
+            palette.apply_to(window, cx);
+        }
         self.prepare_views(cx);
         self.sync_chart_clock(cx);
         self.remember_views(cx);
@@ -119,6 +141,9 @@ impl Render for Desktop {
         } else if let Some(previous) = self.previous_focus.take() {
             window.focus(&previous, cx);
         }
+        self.editors
+            .get_mut()
+            .retain(|key, _| self.field_handles.get_mut().contains_key(key));
         col()
             .id("app")
             .role(Role::Application)
