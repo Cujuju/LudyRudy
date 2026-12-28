@@ -349,7 +349,11 @@ fn run() -> Result<(), String> {
             cujuju_ui::input::bind_input_keys(cx);
             notice::register(cx);
             if let Err(error) = tokio_bridge::init(cx) {
-                *outcome.borrow_mut() = Err(error.to_string());
+                let error = error.to_string();
+                if smoke {
+                    exit_failed_smoke(&error);
+                }
+                *outcome.borrow_mut() = Err(error);
                 cx.quit();
                 return;
             }

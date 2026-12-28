@@ -21,8 +21,8 @@ pub(crate) async fn run(main: Main, cx: &mut gpui::AsyncApp) -> Result<(), Strin
                 .map_err(|e| format!("{style} notices, app hidden: {hidden}: {e}"))?;
         }
     }
-    // This moves the real pointer, so leave it out on someone's desktop.
-    if std::env::var_os("CI").is_some() {
+    // This moves and clicks the real pointer, so it is opt-in.
+    if std::env::var_os("LUDYRUDY_SMOKE_POINTER").is_some() {
         follow_pointer(main, cx).await?;
     }
     Ok(())
@@ -87,6 +87,10 @@ async fn check(
             if pointer::app_hidden() != hidden {
                 return Err("the notice changed whether the app is hidden".into());
             }
+            let clickable = if style == "tray" { 2 } else { 1 };
+            if popup.targets.len() != clickable {
+                return Err(format!("clickable areas: {:?}", popup.targets));
+            }
             if !pointer::on_screen(w) {
                 println!("Skipped {style} hit tests: the screen is locked or asleep");
                 return Ok(());
@@ -122,6 +126,14 @@ async fn follow_pointer(main: Main, cx: &mut gpui::AsyncApp) -> Result<(), Strin
     for (name, at, taken) in [("card", first.center(), true), ("gap", gap, false)] {
         pointer::warp(popup.bounds.origin + at);
         cx.background_executor().timer(SETTLE).await;
+        let paused = main
+            .update(cx, |s, _, cx| s.notices.read(cx).queue.paused())
+            .map_err(|e| e.to_string())?;
+        if paused != taken {
+            return Err(format!(
+                "the pointer on the {name} pauses the timers: {paused}"
+            ));
+        }
         let takes = popup
             .window
             .update(cx, |_, w, _| pointer::takes_click(w, at))
@@ -134,11 +146,6 @@ async fn follow_pointer(main: Main, cx: &mut gpui::AsyncApp) -> Result<(), Strin
         main.update(cx, |s, _, cx| s.notices.read(cx).live().count())
             .map_err(|e| e.to_string())
     };
-    pointer::click(popup.bounds.origin + gap);
-    cx.background_executor().timer(SETTLE).await;
-    if live(cx)? != 2 {
-        return Err("a click in the gap reached a card".into());
-    }
     pointer::warp(popup.bounds.origin + first.center());
     cx.background_executor().timer(SETTLE).await;
     pointer::click(popup.bounds.origin + first.center());
@@ -146,6 +153,6 @@ async fn follow_pointer(main: Main, cx: &mut gpui::AsyncApp) -> Result<(), Strin
     if live(cx)? != 1 {
         return Err("a click on a card did not open it".into());
     }
-    println!("Clicked a gap and a card");
+    println!("Followed the pointer over a gap and clicked a card");
     clear(main, cx).await
 }

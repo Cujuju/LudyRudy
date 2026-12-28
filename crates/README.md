@@ -62,7 +62,7 @@ On a Windows desktop with a GPU, this test opens all three notification styles o
 cargo +1.100 test -p ludyrudy-gpui --locked windows_popup_does_not_activate -- --ignored
 ```
 
-Run `pnpm smoke:native` to render all six pages with a disposable profile. On macOS it also opens each notification style with the app shown and hidden, and checks the native bounds, focus and hit testing. Hit tests need an unlocked screen. With `CI` set it moves the real pointer and clicks a gap and a card. To compare the Windows GPU output with [the reference captures](../docs/images), use a display at 100% scaling. Appearance expands to the reference height of 987 pixels. The comparison reports exact pixel differences, including changes in version labels, live graphs and font rendering.
+Run `pnpm smoke:native` to render all six pages with a disposable profile. On macOS it also opens each notification style with the app shown and hidden, and checks the native bounds, focus and hit testing. Hit tests need an unlocked screen. Set `LUDYRUDY_SMOKE_POINTER=1` to also move the real pointer over a gap and click a card, as CI does. To compare the Windows GPU output with [the reference captures](../docs/images), use a display at 100% scaling. Appearance expands to the reference height of 987 pixels. The comparison reports exact pixel differences, including changes in version labels, live graphs and font rendering.
 
 ```powershell
 $env:LUDYRUDY_CAPTURES = Join-Path (Get-Location) 'target/captures'

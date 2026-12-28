@@ -455,7 +455,14 @@ impl Render for Overlay {
             .text_size(px(11.))
             .line_height(px(15.))
             .when(cfg!(windows), |d| d.font_family("Segoe UI"))
-            .on_hover(cx.listener(|s, hovered: &bool, _, cx| s.hover(*hovered, cx)))
+            .on_hover(cx.listener(|s, hovered: &bool, _w, cx| {
+                // The poller covers live windows. This one would also pause in the shadow margin.
+                #[cfg(target_os = "macos")]
+                if pointer::pointer(_w).is_some() {
+                    return;
+                }
+                s.hover(*hovered, cx)
+            }))
             .child(content)
     }
 }

@@ -48,7 +48,7 @@ unsafe fn set(window: Object, setter: &std::ffi::CStr, on: bool) {
 }
 
 /// The pointer in window coordinates, wherever it is on screen.
-pub(super) fn pointer(w: &Window) -> Option<Point<Pixels>> {
+pub(in crate::notice) fn pointer(w: &Window) -> Option<Point<Pixels>> {
     let window = ns_window(w)?;
     // An NSPoint return fits in registers on both Mac architectures.
     let at = unsafe { send!(window, c"mouseLocationOutsideOfEventStream"; NsPoint) };

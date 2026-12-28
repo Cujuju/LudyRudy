@@ -57,6 +57,8 @@ runs:
       if: runner.os == 'macOS'
       shell: bash
       working-directory: desktop
+      env:
+        LUDYRUDY_SMOKE_POINTER: '1'
       run: dist/mac-arm64/LudyRudy.app/Contents/MacOS/LudyRudy --smoke
     - name: Verify the installed Windows payload
       if: runner.os == 'Windows'
