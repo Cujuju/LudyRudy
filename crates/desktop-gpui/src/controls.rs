@@ -16,7 +16,8 @@ pub(crate) use select::{Choice, Chosen};
 pub(crate) const MONO: &str = if cfg!(windows) {
     "Consolas"
 } else if cfg!(target_os = "macos") {
-    "SF Mono"
+    // SF Mono as CSS ui-monospace finds it. macOS does not install a family named "SF Mono".
+    ".AppleSystemUIFontMonospaced"
 } else {
     "Liberation Mono"
 };

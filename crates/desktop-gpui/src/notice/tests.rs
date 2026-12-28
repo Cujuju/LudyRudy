@@ -107,7 +107,7 @@ fn windows_popup_does_not_activate() {
     assert_eq!(*result.borrow(), ["tray", "console", "drip"]);
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[gpui::test]
 fn gaps_between_cards_let_clicks_through(cx: &mut gpui::TestAppContext) {
     let (desktop, cx) = cx.add_window_view(Desktop::fixture);
