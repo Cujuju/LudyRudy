@@ -88,8 +88,14 @@ impl Index {
         index.validate()?;
         Ok(index)
     }
+    /// The publisher may pack changed chunks first, so index order can differ from pack order.
+    fn packed(&self) -> Vec<&Chunk> {
+        let mut chunks: Vec<_> = self.chunks.iter().collect();
+        chunks.sort_by_key(|c| c.offset);
+        chunks
+    }
     pub fn size(&self) -> u64 {
-        self.chunks.last().map_or(0, |c| c.offset + c.size as u64)
+        self.packed().last().map_or(0, |c| c.offset + c.size as u64)
     }
     fn validate(&self) -> Result<()> {
         let chunking = json!({"algorithm":"gear-cdc-v1","min":delta::MIN_CHUNK,"avg":delta::AVG_CHUNK,"max":MAX_CHUNK});
@@ -101,7 +107,7 @@ impl Index {
             return Err(INVALID.into());
         }
         let mut end = 0;
-        for chunk in &self.chunks {
+        for chunk in self.packed() {
             if chunk.offset != end
                 || !(1..=MAX_CHUNK).contains(&chunk.length)
                 || !(1..=chunk.length).contains(&chunk.size)

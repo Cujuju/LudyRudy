@@ -129,6 +129,33 @@ async fn only_download_missing_bytes_and_reject_wrong_offsets() {
 }
 
 #[test]
+fn changed_chunks_may_be_packed_before_reused_chunks() {
+    let mut index = test_index();
+    index.chunks[0].offset = 4;
+    index.chunks[1].offset = 0;
+    assert_eq!(index.size(), 9);
+    let seed = tempfile::NamedTempFile::new().unwrap();
+    fs::write(seed.path(), b"reuse").unwrap();
+    let mut pack = tempfile::tempfile().unwrap();
+    let ranges = index.seed(seed.path(), &mut pack).unwrap();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0], 0..4);
+
+    let mut index = test_index();
+    index.chunks[0].offset = 4;
+    index.chunks[1].offset = 0;
+    let ranges = index.seed(Path::new("missing"), &mut pack).unwrap();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0], 0..9);
+    let mut pack = tempfile::tempfile().unwrap();
+    pack.write_all(b"nextreuse").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    index.rebuild(dir.path(), pack).unwrap();
+    index.verify(dir.path()).unwrap();
+    assert_eq!(fs::read(dir.path().join("file0")).unwrap(), b"reuse");
+}
+
+#[test]
 fn index_rejects_non_contiguous_offsets_and_parent_paths() {
     let mut index = test_index();
     index.chunking = json!({"algorithm":"gear-cdc-v1","min":delta::MIN_CHUNK,"avg":delta::AVG_CHUNK,"max":MAX_CHUNK});
@@ -167,6 +194,13 @@ fn index_rejects_non_contiguous_offsets_and_parent_paths() {
     index.chunks[1].offset += 1;
     assert!(index.validate().is_err());
     index.chunks[1].offset -= 1;
+    let offsets = [index.chunks[0].offset, index.chunks[1].offset];
+    index.chunks[0].offset = index.chunks[1].size as u64;
+    index.chunks[1].offset = 0;
+    index.validate().unwrap();
+    index.chunks[0].offset -= 1;
+    assert!(index.validate().is_err());
+    [index.chunks[0].offset, index.chunks[1].offset] = offsets;
     index.pack = "../update.exe".into();
     assert!(index.validate().is_err());
 }

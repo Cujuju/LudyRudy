@@ -83,7 +83,7 @@ impl Index {
             })?;
         }
         let mut ranges: Vec<Range<u64>> = vec![];
-        for c in self.chunks.iter().filter(|c| c.local.is_none()) {
+        for c in self.packed().into_iter().filter(|c| c.local.is_none()) {
             let end = c.offset + c.size as u64;
             if let Some(last) = ranges.last_mut()
                 && c.offset - last.end <= RANGE_GAP
