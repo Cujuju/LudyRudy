@@ -4,10 +4,15 @@ use serde_json::json;
 use std::{fs, path::Path};
 
 async fn exercise(ops: &mut Operations, point: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let draft = json!({
+    let mut draft = json!({
         "name":"Local mount", "remote":"fixture", "remotePath":"",
         "mountPoint":point, "vfsCacheMode":"off", "readOnly":true
     });
+    let mut replacement = json!({"fs":"fixture:","mountPoint":point,"vfsOpt":{"ReadOnly":true}});
+    if let Ok(kind) = std::env::var("LUDYRUDY_TEST_MOUNT_TYPE") {
+        draft["mountType"] = json!(kind);
+        replacement["mountType"] = json!(kind);
+    }
     let saved = ops.invoke("saveMountProfile", json!([draft])).await?;
     let id = &saved["id"];
     ops.invoke("mountProfile", json!([id])).await?;
@@ -23,12 +28,7 @@ async fn exercise(ops: &mut Operations, point: &Path) -> Result<(), Box<dyn std:
         .call("mount/unmount", json!({"mountPoint":point}))
         .await?;
     assert!(!point.join("sample.txt").exists());
-    ops.client
-        .call(
-            "mount/mount",
-            json!({"fs":"fixture:","mountPoint":point,"vfsOpt":{"ReadOnly":true}}),
-        )
-        .await?;
+    ops.client.call("mount/mount", replacement).await?;
     assert!(ops.invoke("mountProfile", json!([id])).await.is_err());
     let replacement = ops.snapshot().await?;
     let external = &replacement["mounts"][0];
@@ -57,7 +57,12 @@ async fn read_only_mount_round_trip() -> Result<(), Box<dyn std::error::Error>> 
     profile::save(&settings)?;
     let mut daemon = Daemon::start().await?;
     let mut ops = Operations::new(daemon.client.clone(), daemon.status.clone(), settings);
-    let result = exercise(&mut ops, &temp.path().join("mount")).await;
+    // The macOS temporary directory is a symlink. rclone tracks the resolved mount point.
+    #[cfg(unix)]
+    let root = temp.path().canonicalize()?;
+    #[cfg(windows)]
+    let root = temp.path();
+    let result = exercise(&mut ops, &root.join("mount")).await;
     daemon.stop().await;
     result
 }
