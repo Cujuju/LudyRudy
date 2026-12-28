@@ -93,8 +93,7 @@ impl Desktop {
                 .entry("update-time".into())
                 .or_insert_with(|| time(current));
             let input = self
-                .field("update-time", "HH:MM", false, cx)
-                .aria_label("Install at")
+                .named_field("update-time", "HH:MM", false, "Install at", cx)
                 .on_key_down(cx.listener(|s, event: &gpui::KeyDownEvent, _, cx| {
                     if event.keystroke.key == "enter" {
                         s.save_time(cx);

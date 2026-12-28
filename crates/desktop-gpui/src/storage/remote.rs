@@ -74,7 +74,9 @@ impl Desktop {
         self.view["catalog"] = json!(false);
     }
     pub(crate) fn select_provider(&mut self, kind: &str) {
-        self.fields.retain(|k, _| !k.starts_with("param."));
+        let provider_field = |key: &str| key.starts_with("param.") || key == TARGET_PATH;
+        self.fields.retain(|k, _| !provider_field(k));
+        self.editors.get_mut().retain(|k, _| !provider_field(k));
         self.fields.insert("type".into(), kind.into());
         self.close_catalog();
         self.view["dropdown"] = Value::Null;
@@ -92,7 +94,6 @@ impl Desktop {
             .collect();
         self.fields.extend(pairs);
         self.fields.remove(TARGET_REMOTE);
-        self.fields.remove(TARGET_PATH);
         self.view["cryptTarget"] = json!(false);
         if kind == "crypt" {
             let own_name = if self.panel == Some("updateRemote") {
@@ -370,10 +371,13 @@ impl Desktop {
             .py_2()
             .border_b_1()
             .border_color(t.border)
-            .child(
-                self.field(CATALOG_FILTER, "Filter providers…", false, cx)
-                    .aria_label("Filter providers"),
-            );
+            .child(self.named_field(
+                CATALOG_FILTER,
+                "Filter providers…",
+                false,
+                "Filter providers",
+                cx,
+            ));
         let heading = div()
             .child(panel_heading("All storage providers"))
             .child(self.secondary(format!("{total} providers available in rclone.")));
@@ -425,10 +429,13 @@ impl Desktop {
             self.form_field(name.to_owned())
                 .child(self.dropdown(&key, name, "", choices, cx))
         } else {
-            self.form_field(name.to_owned()).child(
-                self.field(&key, hint, o["sensitive"] == true, cx)
-                    .aria_label(name.to_owned()),
-            )
+            self.form_field(name.to_owned()).child(self.named_field(
+                &key,
+                hint,
+                o["sensitive"] == true,
+                name,
+                cx,
+            ))
         };
         let help = string(&o["help"]).split("\n\n").next().unwrap_or_default();
         option.gap(px(6.)).when(!help.is_empty(), |d| {

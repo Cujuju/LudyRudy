@@ -71,7 +71,7 @@ struct Desktop {
     drawer_end: FocusHandle,
     previous_focus: Option<FocusHandle>,
     modal_return: Option<FocusHandle>,
-    input: controls::Selection,
+    editors: std::cell::RefCell<HashMap<String, FieldEditor>>,
     field_handles: std::cell::RefCell<HashMap<String, FocusHandle>>,
     active_field: Option<String>,
     speeds: VecDeque<(i64, f64)>,
@@ -123,7 +123,7 @@ impl Desktop {
             drawer_end: cx.focus_handle().tab_stop(false),
             previous_focus: None,
             modal_return: None,
-            input: Default::default(),
+            editors: Default::default(),
             field_handles: Default::default(),
             active_field: None,
             speeds: VecDeque::new(),
@@ -141,6 +141,7 @@ impl Desktop {
 
     #[cfg(test)]
     fn fixture(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cujuju_ui::input::bind_input_keys(cx);
         let mut engine = Engine::new(true).unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -209,7 +210,9 @@ impl Desktop {
         self.panel = None;
         self.modal_return = None;
         self.fields.clear();
-        self.input = Default::default();
+        self.editors
+            .get_mut()
+            .retain(|key, _| self.page == "Browser" && key == "filter");
         self.view["record"] = Value::Null;
         self.view["dropdown"] = Value::Null;
         for key in ["remoteEditor", "generateSecret", "startAuth"] {
@@ -335,6 +338,7 @@ fn run() -> Result<(), String> {
         .application()
         .with_assets(assets::Assets)
         .run(move |cx| {
+            cujuju_ui::input::bind_input_keys(cx);
             notice::register(cx);
             if let Err(error) = tokio_bridge::init(cx) {
                 *outcome.borrow_mut() = Err(error.to_string());

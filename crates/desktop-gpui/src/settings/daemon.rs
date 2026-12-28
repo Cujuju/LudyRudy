@@ -51,8 +51,7 @@ impl Desktop {
         let stored = string(&self.data["settings"]["daemon"][key]);
         let busy = self.pending.contains("updateDaemon");
         let input = self
-            .field(key, placeholder, false, cx)
-            .aria_label(label)
+            .named_field(key, placeholder, false, label, cx)
             .font_family(MONO);
         let mut group = self.input_group(key, input).w(px(INPUT_WIDTH));
         if !value.is_empty() {

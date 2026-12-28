@@ -284,8 +284,7 @@ impl Desktop {
             ("destination", "Destination", "Choose destination folder"),
         ] {
             let input = self
-                .field(key, "", false, cx)
-                .aria_label(label)
+                .named_field(key, "", false, label, cx)
                 .font_family(MONO);
             form = form.child(
                 self.form_field(label)

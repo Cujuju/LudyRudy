@@ -35,8 +35,7 @@ impl Desktop {
                 !self.value(remote_key).is_empty() && self.data["daemon"]["state"] == "running",
             );
         let input = self
-            .field(key, "Remote root", false, cx)
-            .aria_label(label)
+            .named_field(key, "Remote root", false, label, cx)
             .font_family(MONO);
         let group = self
             .input_group(key, input)

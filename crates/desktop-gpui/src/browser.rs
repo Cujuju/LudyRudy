@@ -54,10 +54,14 @@ impl Desktop {
         self.change_dir(json!({"remote":remote,"path":path}));
         self.fields.insert("filter".into(), query.into());
     }
+    fn reset_filter(&mut self) {
+        self.fields.remove("filter");
+        self.editors.get_mut().remove("filter");
+    }
     fn change_dir(&mut self, dir: Value) {
         self.stop_browser_reads();
         self.browser_state.open_directory(dir);
-        self.fields.remove("filter");
+        self.reset_filter();
         self.view["dropdown"] = Value::Null;
         self.error = None;
     }
