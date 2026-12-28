@@ -77,7 +77,8 @@ async fn exercise(profile: &Path) -> Test {
     let logs = daemon.logs();
     daemon.stop().await;
     assert_ne!(relaunched, pid);
-    assert!(!mount.join("sample.txt").exists());
+    // A dead mount fails to list, so this also proves it was detached.
+    assert!(fs::read_dir(&mount)?.next().is_none());
     assert!(client.call("core/pid", json!({})).await.is_err());
     // Daemon output still reaches the app through the reopened descriptor.
     assert!(logs.iter().any(|entry| entry["source"] == "rclone"));
@@ -106,7 +107,11 @@ async fn mount_survives_a_killed_app_until_relaunch() -> Test {
     profile::save(&settings)?;
     let result = exercise(&profile).await;
     if result.is_err() {
-        // Detach a dead mount so the temporary folder can be removed.
+        // Stop a leftover rclone and detach its mount so the temporary folder can be removed.
+        if let Ok(client) = session(&profile) {
+            let _ = client.call("mount/unmountall", json!({})).await;
+            let _ = client.call("core/quit", json!({})).await;
+        }
         let _ = Command::new("umount")
             .arg("-f")
             .arg(profile.join("mount"))
