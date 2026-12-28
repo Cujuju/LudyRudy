@@ -22,7 +22,7 @@ pub(crate) async fn run(main: Main, cx: &mut gpui::AsyncApp) -> Result<(), Strin
         }
     }
     // This moves and clicks the real pointer, so it is opt-in.
-    if std::env::var_os("LUDYRUDY_SMOKE_POINTER").is_some() {
+    if std::env::var("LUDYRUDY_SMOKE_POINTER").as_deref() == Ok("1") {
         follow_pointer(main, cx).await?;
     }
     Ok(())
