@@ -41,7 +41,7 @@ async fn exercise(ops: &mut Operations, point: &Path) -> Result<(), Box<dyn std:
 }
 
 #[tokio::test]
-#[ignore = "requires RCLONE_CONTRACT_BIN and a working WinFsp or FUSE installation"]
+#[ignore = "requires RCLONE_CONTRACT_BIN and a working WinFsp, FUSE or macOS nfsmount installation"]
 async fn read_only_mount_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
     profile::init_dir(temp.path().to_path_buf())?;
