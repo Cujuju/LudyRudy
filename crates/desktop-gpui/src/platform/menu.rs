@@ -92,7 +92,7 @@ pub fn install(handle: WindowHandle<Desktop>, cx: &mut App) {
 #[gpui::test]
 fn edit_commands_follow_editor_focus(cx: &mut gpui::TestAppContext) {
     use gpui::Focusable;
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| s.navigate("Logs", cx));
     cx.update(|w, cx| {
         install(w.window_handle().downcast().unwrap(), cx);
