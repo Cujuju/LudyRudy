@@ -2,6 +2,8 @@ use super::*;
 #[cfg(any(windows, target_os = "macos"))]
 mod pointer;
 mod popup;
+#[cfg(target_os = "linux")]
+mod shape;
 #[cfg(target_os = "macos")]
 pub(crate) mod smoke;
 #[cfg(test)]
@@ -48,7 +50,7 @@ impl Desktop {
     pub(crate) fn notification_settings(&self, cx: &mut Context<Self>) -> Div {
         let cfg = &self.data["settings"]["notifications"];
         let mut rows = Vec::new();
-        if supported() {
+        if supported(cx) {
             let options = [
                 ("overlay", "In-app overlay"),
                 ("system", "System notification"),
@@ -65,7 +67,7 @@ impl Desktop {
                     .into_any_element(),
             );
         }
-        if supported() && cfg["delivery"] != "system" {
+        if supported(cx) && cfg["delivery"] != "system" {
             let styles = [("tray", "Tray"), ("console", "Console"), ("drip", "Drip")];
             let positions = [
                 ("auto", "Auto"),
@@ -145,10 +147,23 @@ impl Desktop {
     }
 }
 
-fn supported() -> bool {
-    !cfg!(target_os = "linux")
-        || (std::env::var_os("WAYLAND_DISPLAY").is_none()
-            && std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland"))
+#[cfg(target_os = "linux")]
+fn supported(cx: &App) -> bool {
+    match cx.compositor_name() {
+        // GPUI's test platform has no compositor or native input region.
+        "" => true,
+        "X11" => {
+            std::env::var_os("WAYLAND_DISPLAY").is_none()
+                && std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland")
+                && shape::connection().is_some()
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn supported(_: &App) -> bool {
+    true
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -259,7 +274,7 @@ impl Overlay {
         self.config = cfg.clone();
         let defaults = Config::default();
         let delivery = match string(&cfg["delivery"]) {
-            _ if !supported() => Delivery::System,
+            _ if !supported(cx) => Delivery::System,
             "system" => Delivery::System,
             "both" => Delivery::Both,
             _ => Delivery::Overlay,

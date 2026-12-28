@@ -4,8 +4,9 @@ use gpui::{Pixels, WindowBackgroundAppearance, WindowKind, point, size};
 // Layout constants aligned with @cujuju/electron-notices/src/styles/surface-and-tray.css.
 pub(super) const EDGE: f32 = 12.;
 pub(super) const GAP: f32 = 8.;
-/// Room around the notices for their shadow. Clicks pass through it only on Windows and macOS.
-pub(super) const SHADOW_ROOM: f32 = if cfg!(any(windows, target_os = "macos")) {
+/// Transparent shadow space on platforms with click-through support.
+pub(super) const SHADOW_ROOM: f32 = if cfg!(any(windows, target_os = "macos", target_os = "linux"))
+{
     EDGE
 } else {
     0.
@@ -242,6 +243,8 @@ impl Overlay {
             #[cfg(target_os = "macos")]
             pointer::show_overlay(w);
             w.set_window_title("LudyRudy notifications");
+            #[cfg(target_os = "linux")]
+            shape::apply(w, &[]);
             view
         });
         cx.spawn(async move |this, cx| {

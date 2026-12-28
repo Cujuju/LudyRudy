@@ -179,9 +179,6 @@ fn system_delivery_respects_daemon_opt_out_and_distinct_tags(cx: &mut gpui::Test
 
 #[gpui::test]
 fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
-    if !supported() {
-        return;
-    }
     let (desktop, cx) = cx.add_window_view(Desktop::fixture);
     let notices = desktop.update(cx, |s, cx| {
         s.data["settings"]["notifications"]["maxKept"] = json!(2);
@@ -303,9 +300,6 @@ fn placement_respects_work_area_origins_and_clamps_tall_stacks() {
 
 #[gpui::test]
 fn tray_queue_evicts_oldest_and_animates_exit(cx: &mut gpui::TestAppContext) {
-    if !supported() {
-        return;
-    }
     let (desktop, cx) = cx.add_window_view(Desktop::fixture);
     let notices = desktop.update(cx, |s, cx| {
         s.data["settings"]["notifications"]["maxKept"] = json!(2);
@@ -373,9 +367,6 @@ fn tray_queue_evicts_oldest_and_animates_exit(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn drip_only_opens_the_latest_notice(cx: &mut gpui::TestAppContext) {
-    if !supported() {
-        return;
-    }
     let (desktop, cx) = cx.add_window_view(Desktop::fixture);
     let notices = desktop.update(cx, |s, cx| {
         let cfg = &mut s.data["settings"]["notifications"];
