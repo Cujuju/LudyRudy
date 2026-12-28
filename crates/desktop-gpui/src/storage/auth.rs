@@ -127,9 +127,10 @@ impl Desktop {
                             }
                         }))
                         .child(self.button("copy-auth", "Copy link", false, cx, |s, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text(
-                                &s.view["auth"]["url"],
-                            )));
+                            cx.write_clipboard(
+                                gpui::ClipboardKind::Standard,
+                                gpui::ClipboardItem::new_string(text(&s.view["auth"]["url"])),
+                            );
                         })),
                 );
         }

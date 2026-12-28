@@ -36,7 +36,10 @@ impl Desktop {
                     s.invoke("generateSecret", json!([SECRET_BITS]), cx);
                 }))
                 .child(self.addon(copy, cx, move |s, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(s.value(key).to_owned()));
+                    cx.write_clipboard(
+                        gpui::ClipboardKind::Standard,
+                        gpui::ClipboardItem::new_string(s.value(key).to_owned()),
+                    );
                 })),
         )
     }

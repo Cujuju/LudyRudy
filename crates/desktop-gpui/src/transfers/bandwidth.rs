@@ -75,7 +75,7 @@ impl Desktop {
 
 #[gpui::test]
 fn custom_limit_is_anchored_and_focus_returns(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     let original = cx.update(|w, cx| w.focused(cx).unwrap());
     app.update(cx, |s, cx| {
         s.page = "Transfers";

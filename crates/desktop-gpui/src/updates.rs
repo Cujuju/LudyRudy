@@ -232,14 +232,14 @@ mod view;
 #[gpui::test]
 fn installer_error_details_stay_in_settings(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| notice::register(cx));
-    let (desktop, cx) = cx.add_window_view(Desktop::fixture);
+    let (desktop, ref mut cx) = cx.add_window_view(Desktop::fixture);
     desktop.update(cx, |s, cx| {
         s.data["settings"]["notifications"]["delivery"] = json!("system");
         let detail = "Cannot read the installer in the private profile";
         s.install_failed(detail, cx);
         assert!(matches!(&s.updates.state, State::Failed(message) if message == detail));
     });
-    let notices = cx.delivered_system_notifications();
+    let notices = cx.platform().delivered_system_notifications();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].title, "Update failed");
     assert!(notices[0].body.contains("Settings"));

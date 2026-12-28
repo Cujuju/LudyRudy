@@ -4,34 +4,14 @@ use super::popup::{
 use super::*;
 use crate::storage::controls::bold;
 
-// Match @cujuju/electron-notices card life fade and timer bar styling.
-const LIFE_SOLID_SHARE: f32 = 0.6;
-const LIFE_END_OPACITY: f32 = 0.7;
 // Seven characters of 12px monospace text.
 const TAG_WIDTH: f32 = 50.;
 const DRIP_OPEN_RADIUS: f32 = 18.;
 const DRIP_CHIP_RADIUS: f32 = 13.;
 const DRIP_LIP_RADIUS: f32 = 4.;
 
-// Hover holds the card solid, as cards.css does.
-fn life_opacity(paused: bool, progress: Option<f32>) -> f32 {
-    if paused {
-        return 1.;
-    }
-    let Some(fraction_left) = progress else {
-        return 1.;
-    };
-    let spent = 1. - fraction_left;
-    if spent <= LIFE_SOLID_SHARE {
-        1.
-    } else {
-        let fade = ((spent - LIFE_SOLID_SHARE) / (1. - LIFE_SOLID_SHARE)).clamp(0., 1.);
-        1. - fade * (1. - LIFE_END_OPACITY)
-    }
-}
 trait Card {
     fn color(&self, t: Theme) -> Hsla;
-    fn entry_opacity(&self, now: Instant) -> f32;
     fn summary(&self, t: Theme, drip: bool) -> Div;
 }
 impl Card for Item {
@@ -41,10 +21,6 @@ impl Card for Item {
             "ok" => t.green,
             _ => t.accent_light,
         }
-    }
-    fn entry_opacity(&self, now: Instant) -> f32 {
-        let age = now.saturating_duration_since(self.created).as_secs_f32();
-        gpui::ease_out_quint()((age / ENTER_FADE.as_secs_f32()).clamp(0., 1.))
     }
     fn summary(&self, t: Theme, drip: bool) -> Div {
         let tone = self.color(t);
@@ -131,14 +107,14 @@ impl Overlay {
         .inset(px(-border))
     }
     fn open(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.queue.open(id, cx.background_executor().now());
+        self.queue_mut(cx).open(id, cx.background_executor().now());
         self.refresh(cx);
     }
     fn header(&self, console: bool, cx: &mut Context<Self>) -> Div {
         let title = if console {
             "LudyRudy".into()
         } else {
-            format!("{} earlier", self.tray_cards().0)
+            format!("{} earlier", self.queue.tray_items().0)
         };
         let label = if console { "clear" } else { "Clear all" };
         row()
@@ -263,68 +239,8 @@ impl Overlay {
                     }),
             )
     }
-    fn tray_card(
-        &self,
-        item: &Item,
-        opacity: f32,
-        progress: Option<f32>,
-        interactive: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = self.theme;
-        let id = item.notice.id;
-        let color = item.color(t);
-        let border = if item.sticky() {
-            color.opacity(0.35)
-        } else {
-            t.border
-        };
-        let timer_bar = progress.map(|fraction| {
-            div()
-                .absolute()
-                .left_0()
-                .bottom_0()
-                .h(px(2.))
-                .w(gpui::relative(fraction))
-                .bg(t.text.opacity(0.35))
-        });
-        let base = div()
-            .relative()
-            .overflow_hidden()
-            .w_full()
-            .py(px(10.))
-            .px(px(14.))
-            .flex_none()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(border)
-            .bg(t.raised)
-            .when(SHADOW_ROOM > 0., |d| d.shadow(card_shadow()))
-            .opacity(opacity)
-            .when(interactive, |d| d.child(self.target(1.)))
-            .child(div().absolute().inset_0().bg(gpui::linear_gradient(
-                90.,
-                gpui::linear_color_stop(color.opacity(0.08), 0.),
-                gpui::linear_color_stop(color.opacity(0.), 1.),
-            )))
-            .child(item.summary(t, false))
-            .children(timer_bar);
-        if interactive {
-            base.id(("card", id))
-                .role(Role::Button)
-                .aria_label(format!(
-                    "{}. {}",
-                    item.notice.input.title, item.notice.input.body
-                ))
-                .cursor_pointer()
-                .on_click(cx.listener(move |s, _, _, cx| s.open(id, cx)))
-                .into_any_element()
-        } else {
-            base.into_any_element()
-        }
-    }
-    fn tray(&self, now: Instant, cx: &mut Context<Self>) -> Div {
-        let (hidden, cards) = self.tray_cards();
+    fn tray(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let (hidden, cards) = self.queue.tray_items();
         let overlay = cx.weak_entity();
         let revision = self.tray_revision;
         let measure = gpui::canvas(
@@ -344,6 +260,8 @@ impl Overlay {
         .absolute()
         .inset_0()
         .size_full();
+        let mut tray = notices::Tray::new(&self.queue, window, cx);
+        let t = self.theme;
         let stack = col()
             .relative()
             .w_full()
@@ -351,17 +269,25 @@ impl Overlay {
             .when(self.top, |d| d.flex_col_reverse())
             .when(hidden > 0, |d| d.child(self.header(false, cx)))
             .children(cards.iter().map(|item| {
-                let progress = self.queue.progress_at(item, now);
-                let opacity = match item.leaving {
-                    Some(start) => {
-                        let left = EXIT_FADE
-                            .saturating_sub(now.saturating_duration_since(start))
-                            .as_secs_f32();
-                        (left / EXIT_FADE.as_secs_f32()).clamp(0., 1.)
-                    }
-                    None => item.entry_opacity(now) * life_opacity(self.queue.paused(), progress),
-                };
-                self.tray_card(item, opacity, progress, item.leaving.is_none(), cx)
+                let id = item.notice.id;
+                let targets = self.targets.clone();
+                tray.card(
+                    item,
+                    notices::TrayCardStyle {
+                        surface: t.raised,
+                        text: t.text,
+                        border: t.border,
+                        tone: item.color(t),
+                        shadow: if SHADOW_ROOM > 0. {
+                            card_shadow()
+                        } else {
+                            Vec::new()
+                        },
+                    },
+                    item.summary(t, false),
+                    move |bounds| targets.borrow_mut().push(bounds),
+                    cx.listener(move |s, _, _, cx| s.open(id, cx)),
+                )
             }))
             .child(measure);
         div().size_full().child(
@@ -430,23 +356,11 @@ impl Overlay {
 
 impl Render for Overlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = cx.background_executor().now();
         self.targets.borrow_mut().clear();
         let content = match string(&self.config["style"]) {
             "console" => div().size_full().p(px(SHADOW_ROOM)).child(self.console(cx)),
             "drip" => self.drip(cx),
-            _ => {
-                let timed = !self.queue.paused() && self.live().any(|i| !i.sticky());
-                let entering = self
-                    .queue
-                    .items()
-                    .iter()
-                    .any(|i| now.saturating_duration_since(i.created) < ENTER_FADE);
-                if timed || entering || self.queue.items().iter().any(|i| i.leaving.is_some()) {
-                    window.request_animation_frame();
-                }
-                self.tray(now, cx)
-            }
+            _ => self.tray(window, cx),
         };
         #[cfg(target_os = "linux")]
         let content = content.child(shape::input_region(self.targets.clone(), window, cx));

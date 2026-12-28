@@ -3,7 +3,7 @@ use super::*;
 #[gpui::test]
 fn sidebar_styles_keep_navigation_stable_on_hover(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| tokio_bridge::init(cx).unwrap());
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     for theme in ["tonal", "light"] {
         for style in ["glass", "neon-ink", "relay", "tiles"] {
             app.update(cx, |s, cx| {
@@ -15,7 +15,7 @@ fn sidebar_styles_keep_navigation_stable_on_hover(cx: &mut gpui::TestAppContext)
             cx.update(|w, cx| w.draw(cx).clear(cx));
             let bounds = cx.debug_bounds("Storage").unwrap();
             cx.update(|w, cx| {
-                w.simulate_mouse_move(bounds.center(), cx);
+                w.dispatch_mouse_move(bounds.center(), cx);
                 w.draw(cx).clear(cx);
             });
             assert_eq!(cx.debug_bounds("Storage"), Some(bounds));
@@ -48,7 +48,7 @@ fn inventory_warnings_are_scoped_to_visible_data() {
 
 #[gpui::test]
 fn titlebar_matches_managed_and_attached_states(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     for (mode, state, expected) in [
         ("attached", "stopped", vec!["Reconnect"]),
         ("attached", "running", vec!["Stop", "Restart"]),
@@ -70,7 +70,7 @@ fn titlebar_matches_managed_and_attached_states(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn appearance_respects_page_margins_and_preview_breakpoints(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         s.section = "Appearance";
         s.data["settings"]["general"]["sidebarCollapsed"] = json!(true);
@@ -108,7 +108,7 @@ fn appearance_respects_page_margins_and_preview_breakpoints(cx: &mut gpui::TestA
 #[gpui::test]
 fn dashboard_quota_does_not_occupy_browser_quota_slot(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| tokio_bridge::init(cx).unwrap());
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     let browser_value = json!({"total":1,"free":0,"used":1});
     app.update(cx, |s, cx| {
         s.results.insert("quota", browser_value.clone());

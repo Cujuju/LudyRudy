@@ -18,5 +18,5 @@ tempfile = "3"
 
 # Match cujuju-ui’s GPUI APIs and Win32 idle redraw fix.
 [patch.crates-io]
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "b2d677057d67ae3c649e94a4115e660d85068bf9" }
-gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "b2d677057d67ae3c649e94a4115e660d85068bf9" }
+gpui = { git = "https://github.com/Cujuju/gpui", rev = "6217a81d130f4790b16876a5b3c32eed311f82b4" }
+gpui_platform = { git = "https://github.com/Cujuju/gpui", rev = "6217a81d130f4790b16876a5b3c32eed311f82b4" }

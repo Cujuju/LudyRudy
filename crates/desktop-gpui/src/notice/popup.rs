@@ -141,13 +141,8 @@ impl Overlay {
             cfg.tray_visible
         })
     }
-    pub(super) fn tray_cards(&self) -> (usize, &[Item]) {
-        let items = self.queue.items();
-        let hidden = items.len().saturating_sub(self.queue.config().tray_visible);
-        (hidden, &items[hidden..])
-    }
     pub(super) fn estimate_tray_height(&self) -> f32 {
-        let (hidden, cards) = self.tray_cards();
+        let (hidden, cards) = self.queue.tray_items();
         let more = (hidden > 0).then_some(TRAY_MORE_HEIGHT);
         let rows = cards.len() + usize::from(hidden > 0);
         let heights = cards.iter().map(|item| {

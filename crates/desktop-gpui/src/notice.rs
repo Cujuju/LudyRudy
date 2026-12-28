@@ -9,11 +9,9 @@ pub(crate) mod smoke;
 #[cfg(test)]
 mod tests;
 mod view;
-use cujuju_ui::notices::{
-    self, Config, Delivery, Drip, EXIT as EXIT_FADE, Input, Item, Queue, Style, Withdraw,
-};
+use cujuju_ui::notices::{self, Config, Delivery, Drip, Input, Item, Queue, Style, Withdraw};
 use ludyrudy_core::operations::Event;
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 pub fn register(cx: &App) {
     cx.set_app_identity(
@@ -184,8 +182,6 @@ fn system(notice: &notices::Notice, cx: &App) {
     });
 }
 
-const ENTER_FADE: Duration = Duration::from_millis(250);
-
 pub(crate) struct Overlay {
     main: gpui::AnyWindowHandle,
     window: Option<(gpui::AnyWindowHandle, Bounds<gpui::Pixels>)>,
@@ -268,6 +264,10 @@ impl Overlay {
         self.measured_tray_height = Some((revision, height));
         self.reposition(cx);
     }
+    fn queue_mut(&mut self, cx: &App) -> &mut Queue {
+        self.queue.prefer_reduced_motion(cx.reduce_motion());
+        &mut self.queue
+    }
     fn configure(&mut self, cfg: &Value, theme: Theme, cx: &App) {
         self.bump_tray_layout();
         self.theme = theme;
@@ -285,7 +285,7 @@ impl Overlay {
             _ => Style::Tray,
         };
         let count = |key: &str, default: usize| cfg[key].as_u64().map_or(default, |n| n as usize);
-        self.queue.configure(
+        self.queue_mut(cx).configure(
             Config {
                 delivery,
                 style,
@@ -306,12 +306,12 @@ impl Overlay {
         self.queue.items().iter().filter(|i| i.leaving.is_none())
     }
     fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.queue
+        self.queue_mut(cx)
             .withdraw(Withdraw::Id(id), cx.background_executor().now());
         self.refresh(cx);
     }
     fn clear_all(&mut self, cx: &mut Context<Self>) {
-        self.queue.clear(cx.background_executor().now());
+        self.queue_mut(cx).clear(cx.background_executor().now());
         self.refresh(cx);
     }
     fn push(&mut self, tag: &str, title: &str, body: String, tone: Tone, cx: &mut Context<Self>) {
@@ -329,7 +329,7 @@ impl Overlay {
             duration: (tone == Tone::Error).then_some(Duration::ZERO),
             ..Default::default()
         };
-        let receipt = self.queue.show(input, None, now, SystemTime::now());
+        let receipt = self.queue_mut(cx).show(input, None, now, SystemTime::now());
         // Electron starts every timer at enqueue, including cards hidden by the visible limit.
         self.queue.painted(receipt.id, now);
         self.bump_tray_layout();
@@ -340,11 +340,12 @@ impl Overlay {
         }
     }
     fn hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        self.queue.pause(hovered, cx.background_executor().now());
+        self.queue_mut(cx)
+            .pause(hovered, cx.background_executor().now());
         self.refresh(cx);
     }
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let delay = self.queue.advance(cx.background_executor().now());
+        let delay = self.queue_mut(cx).advance(cx.background_executor().now());
         let mut removed = false;
         for event in self.queue.events() {
             match event {
