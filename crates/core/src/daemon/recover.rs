@@ -71,7 +71,7 @@ pub(super) async fn stop(orphan: &Orphan, config: &Path) -> Result<(), String> {
             Err(unverified(pid))
         };
     }
-    // The log pipes closed with the app. On Unix, a log write would kill rclone before it unmounts.
+    // Older builds log straight to stderr. On Unix, a write to that closed pipe kills rclone before it unmounts.
     client
         .call("options/set", json!({"main":{"LogLevel":"EMERGENCY"}}))
         .await?;
