@@ -448,6 +448,8 @@ impl Render for Overlay {
                 self.tray(now, cx)
             }
         };
+        #[cfg(target_os = "linux")]
+        let content = content.child(shape::input_region(self.targets.clone(), window, cx));
         div()
             .size_full()
             .id("notices")
