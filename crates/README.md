@@ -62,7 +62,7 @@ On a Windows desktop with a GPU, this test opens all three notification styles o
 cargo +1.100 test -p ludyrudy-gpui --locked windows_popup_does_not_activate -- --ignored
 ```
 
-Run `pnpm smoke:native` to render all six pages with a disposable profile. To compare the Windows GPU output with [the reference captures](../docs/images), use a display at 100% scaling. Appearance expands to the reference height of 987 pixels. The comparison reports exact pixel differences, including changes in version labels, live graphs and font rendering.
+Run `pnpm smoke:native` to render all six pages with a disposable profile. On macOS it also opens each notification style with the app shown and hidden, and checks the native bounds, focus and hit testing. Hit tests need an unlocked screen. With `CI` set it moves the real pointer and clicks a gap and a card. To compare the Windows GPU output with [the reference captures](../docs/images), use a display at 100% scaling. Appearance expands to the reference height of 987 pixels. The comparison reports exact pixel differences, including changes in version labels, live graphs and font rendering.
 
 ```powershell
 $env:LUDYRUDY_CAPTURES = Join-Path (Get-Location) 'target/captures'
@@ -72,7 +72,7 @@ cargo +1.100 run --locked -p ludyrudy-gpui --features captures -- --smoke
 ## Current limits
 
 - Windows captures still differ in typography, gradients and icon effects. The reference set covers five pages in Tonal and Light. It does not cover every theme, focus state, drawer or modal.
-- Desktop notices use a separate GPUI popup, system delivery, or both. Tray cards use fixed heights. Long text, animation timing, click-through gaps, and mixed-DPI displays still need comparison with Electron. Wayland sessions use system delivery.
+- Desktop notices use a separate GPUI popup, system delivery, or both. Tray cards use fixed heights. On X11 they have no shadow and the gaps take clicks. Long text, animation timing and mixed-DPI displays still need comparison with Electron. Wayland sessions use system delivery.
 - Native text composition and multiline selection have GPUI tests. Input methods on live platforms still need validation. Browser restores one folder across launches and keeps other folder positions in memory.
 - Published release upgrades, launch at login and cloud-provider consent still need platform validation. Managed alias mounts use the identity observed after creation. If that observation fails or the app attaches to an existing daemon, rclone may report the resolved filesystem as an external mount. The Windows login entry applies to the native executable. macOS uses SMAppService. On Linux the app minimizes to the taskbar.
 - As in Electron, the installer relaunch uses the default launch arguments. With a custom profile or command-line endpoint, use install-on-quit and start the updated app with the original arguments. An installer launch failure triggers reconnection only if rclone was connected. Reconnection cannot resume interrupted transfers automatically.

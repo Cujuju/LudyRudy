@@ -72,5 +72,10 @@ pub async fn run(
         draw_page(handle, page, cx).await?;
         println!("Rendered {page}");
     }
+    #[cfg(target_os = "macos")]
+    {
+        notice::smoke::run(handle, cx).await?;
+        println!("Checked notices");
+    }
     Ok(())
 }

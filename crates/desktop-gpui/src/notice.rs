@@ -1,7 +1,9 @@
 use super::*;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod pointer;
 mod popup;
+#[cfg(target_os = "macos")]
+pub(crate) mod smoke;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -183,7 +185,7 @@ pub(crate) struct Overlay {
     top: bool,
     /// What takes clicks, in window coordinates, as of the last frame.
     targets: Targets,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pointer: Option<Task<()>>,
 }
 type Targets = std::rc::Rc<std::cell::RefCell<Vec<Bounds<gpui::Pixels>>>>;
@@ -225,7 +227,7 @@ impl Overlay {
             timer: None,
             top: false,
             targets: Targets::default(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             pointer: None,
         }
     }

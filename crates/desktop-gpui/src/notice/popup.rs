@@ -4,8 +4,12 @@ use gpui::{Pixels, WindowBackgroundAppearance, WindowKind, point, size};
 // Layout constants aligned with @cujuju/electron-notices/src/styles/surface-and-tray.css.
 pub(super) const EDGE: f32 = 12.;
 pub(super) const GAP: f32 = 8.;
-/// Room around the notices for their shadow. Only Windows lets clicks through it.
-pub(super) const SHADOW_ROOM: f32 = if cfg!(windows) { EDGE } else { 0. };
+/// Room around the notices for their shadow. Clicks pass through it only on Windows and macOS.
+pub(super) const SHADOW_ROOM: f32 = if cfg!(any(windows, target_os = "macos")) {
+    EDGE
+} else {
+    0.
+};
 pub(super) const CARD_WIDTH: f32 = 320.;
 // The console is 400px and its header 22px, both plus their borders.
 pub(super) const CONSOLE_WIDTH: f32 = 402.;
@@ -222,7 +226,8 @@ impl Overlay {
             window_background: WindowBackgroundAppearance::Transparent,
             titlebar: None,
             focus: false,
-            show: true,
+            // macOS shows it once its overlay behavior is set.
+            show: !cfg!(target_os = "macos"),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,
@@ -234,6 +239,8 @@ impl Overlay {
                 position_popup(w, bounds, true);
                 pointer::set_click_through(w, true);
             }
+            #[cfg(target_os = "macos")]
+            pointer::show_overlay(w);
             w.set_window_title("LudyRudy notifications");
             view
         });
@@ -244,7 +251,7 @@ impl Overlay {
                 match result {
                     Ok(window) => {
                         s.window = Some((window.into(), bounds));
-                        #[cfg(windows)]
+                        #[cfg(any(windows, target_os = "macos"))]
                         s.track_pointer(window.into(), cx);
                         s.reposition(cx);
                     }
@@ -335,7 +342,17 @@ fn position_popup(w: &Window, b: Bounds<Pixels>, initial: bool) -> bool {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn reposition_window(window: gpui::AnyWindowHandle, b: Bounds<Pixels>, cx: &mut App) -> bool {
+    let Some(display) = cx.primary_display() else {
+        return false;
+    };
+    window
+        .update(cx, |_, w, _| w.set_bounds(b, Some(display.id())))
+        .is_ok()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn reposition_window(_: gpui::AnyWindowHandle, _: Bounds<Pixels>, _: &mut App) -> bool {
     // Recreate at the new origin on platforms without a GPUI positioning API.
     false
