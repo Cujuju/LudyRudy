@@ -173,7 +173,7 @@ impl Desktop {
         };
         control
             .when_some(icon_name, |b, name| b.child(tint.icon(name, 14.)))
-            .child(label)
+            .when(!label.is_empty(), |b| b.child(label))
     }
 
     pub(crate) fn icon_button(

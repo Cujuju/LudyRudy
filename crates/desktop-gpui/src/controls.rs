@@ -113,7 +113,7 @@ impl Desktop {
         if self.view["record"]["picker"].is_object() {
             self.close_picker()
         } else if self.view["catalog"] == true {
-            self.view["catalog"] = json!(false)
+            self.close_catalog()
         } else {
             self.dismiss()
         }

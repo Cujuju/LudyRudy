@@ -51,7 +51,10 @@ impl Desktop {
         let t = self.theme;
         self.card()
             .id(id)
-            .when(top, |d| d.track_focus(&self.drawer_focus))
+            .when(top, |d| {
+                d.track_focus(&self.drawer_focus)
+                    .focus_visible(move |s| s.shadow(t.focus_ring_on(t.sunken)))
+            })
             .tab_group()
             .tab_stop(false)
             .role(Role::Dialog)

@@ -46,6 +46,16 @@ impl Level {
 fn entry(line: &Value) -> u64 {
     line["id"].as_u64().unwrap_or_default()
 }
+fn clear_through(lines: &Value) -> Option<u64> {
+    list(lines).iter().map(entry).max()
+}
+
+#[test]
+fn clear_view_includes_late_arrivals_sorted_by_timestamp() {
+    let lines = json!([{"id":2,"ts":"2026-01-01T00:00:01Z"},{"id":3,"ts":"2026-01-01T00:00:00Z"}]);
+    assert_eq!(clear_through(&lines), Some(3));
+}
+
 fn timestamp(ts: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(string(ts))
         .ok()
@@ -163,7 +173,7 @@ impl Desktop {
                     .child(
                         self.quiet_button("clear-logs", None, "Clear view", any, cx, |s, _| {
                             let lines = s.paused.as_ref().unwrap_or(&s.data["logs"]);
-                            s.cleared = lines[0]["id"].as_u64();
+                            s.cleared = clear_through(lines);
                         }),
                     ),
             )

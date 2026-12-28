@@ -1,6 +1,20 @@
 use super::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+fn can_authorize(data: &Value) -> bool {
+    data["prereqs"]["rclonePath"].is_string()
+}
+
+#[test]
+fn authorization_uses_local_rclone_with_an_attached_daemon() {
+    let mut data = json!({"daemon":{"attached":true,"binaryPath":null},"prereqs":{"rclonePath":"/usr/bin/rclone"}});
+    assert!(can_authorize(&data));
+    data["prereqs"]["rclonePath"] = Value::Null;
+    assert!(!can_authorize(&data));
+    data["daemon"] = json!({"attached":false,"binaryPath":"/previous/rclone"});
+    assert!(!can_authorize(&data));
+}
+
 fn params_id(s: &Desktop) -> Value {
     let mut hash = DefaultHasher::new();
     s.value("type").hash(&mut hash);
@@ -139,7 +153,7 @@ impl Desktop {
         }
         let editing = self.panel == Some("updateRemote");
         // Sign-in runs this computer's rclone, even with an attached daemon.
-        let local = self.data["daemon"]["binaryPath"].is_string();
+        let local = can_authorize(&self.data);
         let ready = local
             && !self.pending.contains("startAuth")
             && (editing || self.remote_name_problem().is_none());

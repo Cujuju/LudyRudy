@@ -69,11 +69,14 @@ impl Desktop {
             .find(|p| p["name"] == self.value("type"))
             .unwrap_or(&Value::Null)
     }
+    pub(crate) fn close_catalog(&mut self) {
+        self.fields.remove(CATALOG_FILTER);
+        self.view["catalog"] = json!(false);
+    }
     pub(crate) fn select_provider(&mut self, kind: &str) {
         self.fields.retain(|k, _| !k.starts_with("param."));
         self.fields.insert("type".into(), kind.into());
-        self.fields.remove(CATALOG_FILTER);
-        self.view["catalog"] = json!(false);
+        self.close_catalog();
         self.view["dropdown"] = Value::Null;
         let editor = self.answer("remoteEditor");
         let pairs: Vec<_> = list(&self.selected_provider()["options"])
@@ -322,7 +325,7 @@ impl Desktop {
                 cx,
                 move |s, _| {
                     if s.value("type") == choice {
-                        s.view["catalog"] = json!(false);
+                        s.close_catalog();
                     } else {
                         s.select_provider(&choice);
                     }

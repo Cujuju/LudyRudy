@@ -163,6 +163,7 @@ fn provider_catalog_focuses_search_and_restores_its_opener(cx: &mut gpui::TestAp
     draw(cx);
     cx.update(|w, cx| {
         assert_eq!(view.read(cx).panel, Some("createRemote"));
+        assert_eq!(view.read(cx).value(crate::storage::CATALOG_FILTER), "");
         assert!(opener.is_focused(w));
     });
 }
