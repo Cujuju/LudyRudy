@@ -199,11 +199,22 @@ impl Session<'_> {
         reference: &Path,
         open: Open,
     ) -> Result<(), String> {
-        self.handle
+        let closing_panel = self
+            .handle
             .update(self.cx, |app, window, cx| {
+                let closing_panel = app.panel.is_some();
                 window.resize(gpui::size(px(WIDTH), px(height)));
                 app.section = "Appearance";
                 app.navigate(page, cx);
+                closing_panel
+            })
+            .map_err(|e| e.to_string())?;
+        // Restore the opener before the next drawer captures its initial focus.
+        if closing_panel {
+            draw_page(self.handle, page, self.cx).await?;
+        }
+        self.handle
+            .update(self.cx, |app, _, cx| {
                 open(app, cx);
                 cx.notify();
             })

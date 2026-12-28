@@ -1,5 +1,6 @@
 //! Drawers and centered modal dialogs, matching the renderer's Drawer and `.modal-dialog`.
 use super::*;
+use cujuju_ui::modal::{dialog_backdrop, dialog_frame, drawer};
 
 const DRAWER_WIDTH: f32 = 530.;
 const SCRIM_OPACITY: f32 = 0.78;
@@ -32,36 +33,28 @@ impl Desktop {
     }
     fn scrim(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         let busy = self.dialog_busy();
-        div()
-            .id(id)
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .bg(self.theme.sunken.opacity(SCRIM_OPACITY))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if !busy {
+        let owner = cx.weak_entity();
+        dialog_backdrop(id, move |_, cx| {
+            if !busy {
+                let _ = owner.update(cx, |s, cx| {
                     s.dismiss_top();
                     cx.notify()
-                }
-            }))
+                });
+            }
+        })
+        .bg(self.theme.sunken.opacity(SCRIM_OPACITY))
     }
     /// The raised panel that owns focus. Only the topmost dialog traps Tab.
     fn dialog_panel(&self, id: &'static str, label: &str, top: bool) -> Stateful<Div> {
         let t = self.theme;
-        self.card()
-            .id(id)
+        dialog_frame(self.card().id(id), label.to_owned())
             .when(top, |d| {
                 d.track_focus(&self.drawer_focus)
                     .focus_visible(move |s| s.shadow(t.focus_ring_on(t.sunken)))
             })
-            .tab_group()
             .tab_stop(false)
-            .role(Role::Dialog)
-            .aria_label(label.to_owned())
             .bg(t.raised)
             .border_color(t.border_strong)
-            .on_click(|_, _, cx| cx.stop_propagation())
     }
     fn dialog_end(&self) -> Stateful<Div> {
         div()
@@ -126,62 +119,60 @@ impl Desktop {
     ) -> AnyElement {
         let t = self.theme;
         let top = !self.modal_open();
-        self.scrim("scrim", cx)
-            .justify_end()
-            .p_3()
+        let header = row()
+            .px_5()
+            .py_4()
+            .gap_3()
+            .items_start()
+            .justify_between()
+            .border_b_1()
+            .border_color(t.border)
             .child(
-                self.dialog_panel("drawer", title, top)
-                    .w(px(DRAWER_WIDTH))
-                    .max_w(relative(1.))
-                    .child(
-                        row()
-                            .flex_none()
-                            .px_5()
-                            .py_4()
-                            .gap_3()
-                            .items_start()
-                            .justify_between()
-                            .border_b_1()
-                            .border_color(t.border)
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .min_h(px(28.5))
-                                            .text_size(px(19.))
-                                            .line_height(relative(1.5))
-                                            .font_weight(FontWeight::BOLD)
-                                            .child(title.to_owned()),
-                                    )
-                                    .when(!description.is_empty(), |d| {
-                                        d.child(self.secondary(description.to_owned()))
-                                    }),
-                            )
-                            .child(self.close_button("Close drawer", cx)),
-                    )
-                    .child(
-                        self.scroll(div().id("drawer-body").min_h_0().px_5().pt_4().child(body))
-                            // The body's own padding leaves room, so its controls stay in line with the footer.
-                            .overlay(),
-                    )
-                    .when_some(self.error.clone(), |d, e| {
-                        d.child(div().flex_none().px_5().pt_3().child(self.banner(e, true)))
-                    })
+                div()
+                    .min_w_0()
                     .child(
                         div()
-                            .flex_none()
-                            .mx_5()
-                            .mt_3()
-                            .pt_3()
-                            .pb_4()
-                            .border_t_1()
-                            .border_color(t.border)
-                            .child(footer),
+                            .min_h(px(28.5))
+                            .text_size(px(19.))
+                            .line_height(relative(1.5))
+                            .font_weight(FontWeight::BOLD)
+                            .child(title.to_owned()),
                     )
-                    .when(top, |d| d.child(self.dialog_end())),
+                    .when(!description.is_empty(), |d| {
+                        d.child(self.secondary(description.to_owned()))
+                    }),
             )
-            .into_any_element()
+            .child(self.close_button("Close drawer", cx));
+        // The body's padding leaves room for the thumb and aligns controls with the footer.
+        let body = self
+            .scroll(div().id("drawer-body").min_h_0().px_5().pt_4().child(body))
+            .overlay();
+        let footer = div()
+            .flex()
+            .flex_col()
+            .when_some(self.error.clone(), |d, e| {
+                d.child(div().flex_none().px_5().pt_3().child(self.banner(e, true)))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .mx_5()
+                    .mt_3()
+                    .pt_3()
+                    .pb_4()
+                    .border_t_1()
+                    .border_color(t.border)
+                    .child(footer),
+            )
+            .when(top, |d| d.child(self.dialog_end()));
+        drawer(
+            self.scrim("scrim", cx).p_3(),
+            self.dialog_panel("drawer", title, top).w(px(DRAWER_WIDTH)),
+            header,
+            body,
+            footer,
+        )
+        .into_any_element()
     }
     /// A drawer form. `ready` enables the submit button.
     #[allow(clippy::too_many_arguments)]

@@ -105,10 +105,7 @@ impl Desktop {
             .text_color(self.theme.soft)
     }
     pub(crate) fn form_field(&self, label: impl Into<SharedString>) -> Div {
-        col()
-            .gap(px(FIELD_GAP))
-            .min_w_0()
-            .child(line(LINE, label.into()))
+        cujuju_ui::controls::form_field(line(LINE, label.into()), px(FIELD_GAP))
     }
     pub(crate) fn labeled(
         &self,
@@ -135,25 +132,13 @@ impl Desktop {
     pub(crate) fn input_group(&self, key: &str, input: Stateful<Div>) -> Div {
         let t = self.theme;
         let focused = self.active_field.as_deref() == Some(key);
-        div()
-            .flex()
-            .items_stretch()
-            .min_w_0()
+        cujuju_ui::controls::input_group(input.min_h(px(INNER_HEIGHT)))
             .h(px(CONTROL_HEIGHT))
             .rounded(px(6.))
             .border_1()
             .border_color(t.border_strong)
             .bg(t.input)
-            .overflow_hidden()
             .when(focused, |d| group_focus(d, t))
-            .child(
-                input
-                    .min_h(px(INNER_HEIGHT))
-                    .border_0()
-                    .rounded_none()
-                    .bg(gpui::transparent_black())
-                    .shadow(Vec::new()),
-            )
     }
     pub(crate) fn addon(
         &self,
@@ -315,33 +300,29 @@ impl Desktop {
         checked: bool,
     ) -> Stateful<Div> {
         let t = self.theme;
-        row()
+        let track = div()
             .id(id.into())
-            .role(Role::Switch)
-            .aria_label(label)
-            .aria_toggled(checked.into())
-            .focusable()
-            .tab_stop(true)
-            .cursor_pointer()
-            .flex_none()
             .w(px(34.))
             .h(px(TOGGLE_HEIGHT))
-            .rounded_full()
             .border_1()
-            .border_color(t.border_strong)
             .p(px(2.))
-            .bg(t.input)
-            .focus_visible(move |d| d.shadow(t.focus_ring()))
-            .when(checked, |d| {
-                d.justify_end()
-                    .bg(t.accent.opacity(ACCENT_SUBTLE))
-                    .border_color(t.accent.opacity(ACCENT_BORDER))
-            })
-            .child(div().size(px(14.)).rounded_full().bg(if checked {
-                t.accent_light
+            .border_color(if checked {
+                t.accent.opacity(ACCENT_BORDER)
             } else {
-                t.secondary
-            }))
+                t.border_strong
+            })
+            .bg(if checked {
+                t.accent.opacity(ACCENT_SUBTLE)
+            } else {
+                t.input
+            })
+            .focus_visible(move |d| d.shadow(t.focus_ring()));
+        let thumb = div().size(px(14.)).rounded_full().bg(if checked {
+            t.accent_light
+        } else {
+            t.secondary
+        });
+        cujuju_ui::controls::switch_from(track, label, checked, thumb).into_div()
     }
     pub(crate) fn choices(
         &self,
