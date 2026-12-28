@@ -1,7 +1,8 @@
-//! The macOS menu bar. Editors own their editing commands, so there is no Edit menu yet.
+//! The macOS menu bar.
 use super::objc::{ObjcBool, Object, Selector, application, selector, send};
 use super::*;
-use gpui::{KeyBinding, Menu, MenuItem, SystemMenuType, WindowHandle, actions};
+use cujuju_ui::input;
+use gpui::{KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, WindowHandle, actions};
 use std::ffi::CStr;
 
 actions!(
@@ -70,10 +71,76 @@ pub fn install(handle: WindowHandle<Desktop>, cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Quit LudyRudy", Quit),
         ]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+            MenuItem::separator(),
+            MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+        ]),
         Menu::new("Window").items([
             MenuItem::action("Open LudyRudy", Open),
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Close Window", Close),
         ]),
     ]);
+}
+
+#[gpui::test]
+fn edit_commands_follow_editor_focus(cx: &mut gpui::TestAppContext) {
+    use gpui::Focusable;
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
+    app.update(cx, |s, cx| s.navigate("Logs", cx));
+    cx.update(|w, cx| {
+        install(w.window_handle().downcast().unwrap(), cx);
+        w.draw(cx).clear(cx);
+        let menus = cx.get_menus().unwrap();
+        let edit = menus.iter().find(|menu| menu.name == "Edit").unwrap();
+        let commands: Vec<_> = edit
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action {
+                    name,
+                    action,
+                    os_action,
+                    ..
+                } => Some((name.as_ref(), action.as_ref(), *os_action)),
+                _ => None,
+            })
+            .collect();
+        let desktop = app.read(cx);
+        let editor = desktop.editors.borrow()["log-search"].input.clone();
+        w.focus(&desktop.focus.clone(), cx);
+        for (name, action, _) in &commands {
+            assert!(!w.is_action_available(*action, cx), "{name}");
+        }
+
+        w.focus(&editor.focus_handle(cx), cx);
+        let expected = [
+            ("Undo", "cmd-z", OsAction::Undo),
+            ("Redo", "cmd-shift-z", OsAction::Redo),
+            ("Cut", "cmd-x", OsAction::Cut),
+            ("Copy", "cmd-c", OsAction::Copy),
+            ("Paste", "cmd-v", OsAction::Paste),
+            ("Select All", "cmd-a", OsAction::SelectAll),
+        ];
+        assert_eq!(commands.len(), expected.len());
+        for ((name, action, os_action), (label, key, native)) in commands.into_iter().zip(expected)
+        {
+            assert_eq!(name, label);
+            assert!(os_action == Some(native), "{name}");
+            assert!(w.is_action_available(action, cx), "{name}");
+            let bindings = w.bindings_for_action(action);
+            assert_eq!(bindings.len(), 1, "{name}");
+            assert_eq!(bindings[0].keystrokes().len(), 1, "{name}");
+            assert_eq!(
+                bindings[0].keystrokes()[0].inner(),
+                &gpui::Keystroke::parse(key).unwrap()
+            );
+        }
+    });
 }
