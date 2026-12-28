@@ -13,49 +13,45 @@ const DRIP_OPEN_RADIUS: f32 = 18.;
 const DRIP_CHIP_RADIUS: f32 = 13.;
 const DRIP_LIP_RADIUS: f32 = 4.;
 
-impl Item {
-    fn color(&self, t: Theme) -> Hsla {
-        match self.tone {
-            Tone::Error => t.red,
-            Tone::Ok => t.green,
-            Tone::Info => t.accent_light,
-        }
+// Hover holds the card solid, as cards.css does.
+fn life_opacity(paused: bool, progress: Option<f32>) -> f32 {
+    if paused {
+        return 1.;
     }
-    // Share of the timed life left after `since` more elapses; None for sticky notices.
-    fn life_progress(&self, since: Duration) -> Option<f32> {
-        let total = self.duration?.as_secs_f32();
-        if total <= 0. {
-            return None;
+    let Some(fraction_left) = progress else {
+        return 1.;
+    };
+    let spent = 1. - fraction_left;
+    if spent <= LIFE_SOLID_SHARE {
+        1.
+    } else {
+        let fade = ((spent - LIFE_SOLID_SHARE) / (1. - LIFE_SOLID_SHARE)).clamp(0., 1.);
+        1. - fade * (1. - LIFE_END_OPACITY)
+    }
+}
+trait Card {
+    fn color(&self, t: Theme) -> Hsla;
+    fn entry_opacity(&self, now: Instant) -> f32;
+    fn summary(&self, t: Theme, drip: bool) -> Div;
+}
+impl Card for Item {
+    fn color(&self, t: Theme) -> Hsla {
+        match self.notice.input.tone.as_str() {
+            "error" => t.red,
+            "ok" => t.green,
+            _ => t.accent_light,
         }
-        let rem = self.remaining?.saturating_sub(since).as_secs_f32();
-        Some(rem.clamp(0., total) / total)
     }
     fn entry_opacity(&self, now: Instant) -> f32 {
         let age = now.saturating_duration_since(self.created).as_secs_f32();
         gpui::ease_out_quint()((age / ENTER_FADE.as_secs_f32()).clamp(0., 1.))
     }
-    // Hover holds the card solid, as cards.css does.
-    fn life_opacity(&self, paused: bool, since: Duration) -> f32 {
-        if paused {
-            return 1.;
-        }
-        let Some(fraction_left) = self.life_progress(since) else {
-            return 1.;
-        };
-        let spent = 1. - fraction_left;
-        if spent <= LIFE_SOLID_SHARE {
-            1.
-        } else {
-            let fade = ((spent - LIFE_SOLID_SHARE) / (1. - LIFE_SOLID_SHARE)).clamp(0., 1.);
-            1. - fade * (1. - LIFE_END_OPACITY)
-        }
-    }
     fn summary(&self, t: Theme, drip: bool) -> Div {
         let tone = self.color(t);
-        let glyph = match self.tone {
-            Tone::Info => "info",
-            Tone::Error => "x",
-            Tone::Ok => "check",
+        let glyph = match self.notice.input.tone.as_str() {
+            "error" => "x",
+            "ok" => "check",
+            _ => "info",
         };
         row()
             .flex_1()
@@ -77,19 +73,19 @@ impl Item {
                     .gap(px(3.))
                     .min_w_0()
                     .child(
-                        bold(self.title)
+                        bold(self.notice.input.title.clone())
                             .text_size(px(13.))
                             .line_height(px(TITLE_LINE_HEIGHT))
                             .when(drip, |d| d.truncate()),
                     )
-                    .when(!self.body.is_empty(), |d| {
+                    .when(!self.notice.input.body.is_empty(), |d| {
                         d.child(
                             div()
                                 .text_color(t.secondary)
                                 .text_size(px(if drip { 12. } else { 11. }))
                                 .line_height(px(if drip { 15. } else { BODY_LINE_HEIGHT }))
                                 .when(drip, |d| d.truncate())
-                                .child(self.body.clone()),
+                                .child(self.notice.input.body.clone()),
                         )
                     }),
             )
@@ -134,14 +130,9 @@ impl Overlay {
         .absolute()
         .inset(px(-border))
     }
-    fn open(&mut self, id: usize, cx: &mut Context<Self>) {
-        let updates = self
-            .items
-            .iter()
-            .any(|item| item.id == id && item.tag == "UPDATE");
-        self.settle = None;
-        self.dismiss(id, cx);
-        activate(self.main, updates, cx);
+    fn open(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.queue.open(id, cx.background_executor().now());
+        self.refresh(cx);
     }
     fn header(&self, console: bool, cx: &mut Context<Self>) -> Div {
         let title = if console {
@@ -196,16 +187,16 @@ impl Overlay {
             .child(self.target(1.))
             .child(self.header(true, cx))
             .children(
-                self.items
-                    .iter()
-                    .skip(self.items.len() - self.shown())
+                self.live()
+                    .skip(self.live().count() - self.shown())
                     .map(|item| {
-                        let id = item.id;
+                        let id = item.notice.id;
                         let color = item.color(t);
                         let group = gpui::SharedString::from(format!("line-{id}"));
-                        let message = format!("{} · {}", item.title, item.body);
+                        let message =
+                            format!("{} · {}", item.notice.input.title, item.notice.input.body);
                         let body = (
-                            item.title.len()..message.len(),
+                            item.notice.input.title.len()..message.len(),
                             gpui::HighlightStyle::color(t.secondary),
                         );
                         row()
@@ -236,13 +227,14 @@ impl Overlay {
                                     .px_2()
                                     .gap_2()
                                     .child(
-                                        div()
-                                            .flex_none()
-                                            .text_color(t.secondary)
-                                            .child(item.time.clone()),
+                                        div().flex_none().text_color(t.secondary).child(
+                                            chrono::DateTime::<chrono::Local>::from(item.notice.at)
+                                                .format(crate::clock::time(false))
+                                                .to_string(),
+                                        ),
                                     )
                                     .child(
-                                        bold(item.tag)
+                                        bold(item.notice.input.tag.clone().unwrap_or_default())
                                             .flex_none()
                                             .w(px(TAG_WIDTH))
                                             .whitespace_nowrap()
@@ -275,19 +267,19 @@ impl Overlay {
         &self,
         item: &Item,
         opacity: f32,
-        since: Duration,
+        progress: Option<f32>,
         interactive: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.theme;
-        let id = item.id;
+        let id = item.notice.id;
         let color = item.color(t);
         let border = if item.sticky() {
             color.opacity(0.35)
         } else {
             t.border
         };
-        let timer_bar = item.life_progress(since).map(|fraction| {
+        let timer_bar = progress.map(|fraction| {
             div()
                 .absolute()
                 .left_0()
@@ -320,7 +312,10 @@ impl Overlay {
         if interactive {
             base.id(("card", id))
                 .role(Role::Button)
-                .aria_label(format!("{}. {}", item.title, item.body))
+                .aria_label(format!(
+                    "{}. {}",
+                    item.notice.input.title, item.notice.input.body
+                ))
                 .cursor_pointer()
                 .on_click(cx.listener(move |s, _, _, cx| s.open(id, cx)))
                 .into_any_element()
@@ -329,13 +324,6 @@ impl Overlay {
         }
     }
     fn tray(&self, now: Instant, cx: &mut Context<Self>) -> Div {
-        // Timers advance state; frames between them interpolate from the last tick.
-        let since_tick = now.saturating_duration_since(self.tick);
-        let life_since = if self.paused {
-            Duration::ZERO
-        } else {
-            since_tick
-        };
         let (hidden, cards) = self.tray_cards();
         let overlay = cx.weak_entity();
         let revision = self.tray_revision;
@@ -362,15 +350,18 @@ impl Overlay {
             .gap(px(GAP))
             .when(self.top, |d| d.flex_col_reverse())
             .when(hidden > 0, |d| d.child(self.header(false, cx)))
-            .children(cards.into_iter().map(|(item, exiting)| {
-                let opacity = match exiting {
-                    Some(left) => {
-                        let left = left.saturating_sub(since_tick).as_secs_f32();
+            .children(cards.iter().map(|item| {
+                let progress = self.queue.progress_at(item, now);
+                let opacity = match item.leaving {
+                    Some(start) => {
+                        let left = EXIT_FADE
+                            .saturating_sub(now.saturating_duration_since(start))
+                            .as_secs_f32();
                         (left / EXIT_FADE.as_secs_f32()).clamp(0., 1.)
                     }
-                    None => item.entry_opacity(now) * item.life_opacity(self.paused, life_since),
+                    None => item.entry_opacity(now) * life_opacity(self.queue.paused(), progress),
                 };
-                self.tray_card(item, opacity, life_since, exiting.is_none(), cx)
+                self.tray_card(item, opacity, progress, item.leaving.is_none(), cx)
             }))
             .child(measure);
         div().size_full().child(
@@ -396,16 +387,12 @@ impl Overlay {
         } else {
             self.theme
         };
-        let radius = if let Some(item) = self.items.back() {
-            if self.settle.is_some() {
-                DRIP_OPEN_RADIUS
-            } else if item.sticky() {
-                DRIP_CHIP_RADIUS
-            } else {
-                DRIP_LIP_RADIUS
-            }
-        } else {
-            DRIP_LIP_RADIUS
+        let shape = self.queue.drip();
+        let radius = match shape {
+            Drip::Open => DRIP_OPEN_RADIUS,
+            Drip::Chip => DRIP_CHIP_RADIUS,
+            Drip::Lip => DRIP_LIP_RADIUS,
+            Drip::Hidden => return div(),
         };
         let mut drip = row()
             .relative()
@@ -419,29 +406,22 @@ impl Overlay {
             .px_3()
             .bg(t.sunken)
             .text_color(t.text);
-        if let Some(item) = self.items.back() {
-            if self.settle.is_some() {
+        if let Some(item) = self.queue.latest() {
+            if shape == Drip::Open {
                 drip = drip.child(item.summary(t, true));
-            } else if item.sticky() {
+            } else if shape == Drip::Chip {
                 drip = drip
                     .gap(px(6.))
                     .child(div().size(px(6.)).rounded_full().bg(item.color(t)))
-                    .child(div().truncate().child(item.title))
+                    .child(div().truncate().child(item.notice.input.title.clone()))
             }
-            let id = item.id;
+            let id = item.notice.id;
             return div().size_full().child(
                 drip.id("drip")
                     .role(Role::Button)
                     .cursor_pointer()
-                    .aria_label(item.title)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.settle.is_some() {
-                            s.open(id, cx)
-                        } else {
-                            s.settle = Some(SETTLE);
-                            s.refresh(cx)
-                        }
-                    })),
+                    .aria_label(item.notice.input.title.clone())
+                    .on_click(cx.listener(move |s, _, _, cx| s.open(id, cx))),
             );
         }
         drip
@@ -456,12 +436,13 @@ impl Render for Overlay {
             "console" => div().size_full().p(px(SHADOW_ROOM)).child(self.console(cx)),
             "drip" => self.drip(cx),
             _ => {
-                let timed = !self.paused && self.items.iter().any(|i| i.remaining.is_some());
+                let timed = !self.queue.paused() && self.live().any(|i| !i.sticky());
                 let entering = self
-                    .items
+                    .queue
+                    .items()
                     .iter()
                     .any(|i| now.saturating_duration_since(i.created) < ENTER_FADE);
-                if timed || entering || !self.exiting.is_empty() {
+                if timed || entering || self.queue.items().iter().any(|i| i.leaving.is_some()) {
                     window.request_animation_frame();
                 }
                 self.tray(now, cx)

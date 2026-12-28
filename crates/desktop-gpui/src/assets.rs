@@ -9,9 +9,7 @@ pub struct Assets;
 static ICONS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("icons.json")).expect("embedded Lucide and Relay icons")
 });
-static SVG_RENDERER: LazyLock<SvgRenderer> = LazyLock::new(|| SvgRenderer::new(Arc::new(Assets)));
-// The Cujuju/gpui fork rasterizes img() SVGs at painted size (#329, #929); remove this cache
-// once LudyRudy moves off crates.io gpui 0.3.0 to a release with that fix.
+// Bound exact-size rasters for dynamically generated artwork and route backdrops.
 const MAX_RASTER_CACHE: usize = 512;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -77,6 +75,7 @@ fn svg_aspect(bytes: &[u8]) -> Option<(f32, f32)> {
 }
 
 pub(crate) fn rasterize_bytes(
+    renderer: &SvgRenderer,
     bytes: &[u8],
     width: f32,
     height: f32,
@@ -105,8 +104,8 @@ pub(crate) fn rasterize_bytes(
     if let Some(hit) = RASTER_CACHE.lock().unwrap().get(&key).cloned() {
         return Some(hit);
     }
-    let parsed = SVG_RENDERER.parse_svg(bytes).ok()?;
-    let image = SVG_RENDERER
+    let parsed = renderer.parse_svg(bytes).ok()?;
+    let image = renderer
         .render_parsed(
             &parsed,
             SvgSize::ExactSize(gpui::size(DevicePixels(rw as i32), DevicePixels(rh as i32))),
@@ -121,6 +120,7 @@ pub(crate) fn rasterize_bytes(
 }
 
 pub(crate) fn rasterize_asset(
+    renderer: &SvgRenderer,
     path: &str,
     width: f32,
     height: f32,
@@ -128,7 +128,7 @@ pub(crate) fn rasterize_asset(
     contain: bool,
 ) -> Option<Arc<RenderImage>> {
     let bytes = Assets.load(path).ok()??;
-    rasterize_bytes(&bytes, width, height, scale, contain)
+    rasterize_bytes(renderer, &bytes, width, height, scale, contain)
 }
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
@@ -240,42 +240,45 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rasterize_asset_uses_exact_physical_pixels_and_preserves_aspect() {
-        let s3_1x = rasterize_asset("s3.svg", 16., 16., 1., true).unwrap();
+    #[gpui::test]
+    fn rasterize_asset_uses_exact_physical_pixels_and_preserves_aspect(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let renderer = cx.read(gpui::App::svg_renderer);
+        let s3_1x = rasterize_asset(&renderer, "s3.svg", 16., 16., 1., true).unwrap();
         assert_eq!(
             s3_1x.size(0),
             gpui::size(DevicePixels(16), DevicePixels(16))
         );
 
-        let s3_15x = rasterize_asset("s3.svg", 16., 16., 1.5, true).unwrap();
+        let s3_15x = rasterize_asset(&renderer, "s3.svg", 16., 16., 1.5, true).unwrap();
         assert_eq!(
             s3_15x.size(0),
             gpui::size(DevicePixels(24), DevicePixels(24))
         );
 
-        let b2_2x = rasterize_asset("b2.svg", 20., 20., 2., true).unwrap();
+        let b2_2x = rasterize_asset(&renderer, "b2.svg", 20., 20., 2., true).unwrap();
         assert_eq!(
             b2_2x.size(0),
             gpui::size(DevicePixels(40), DevicePixels(40))
         );
 
         // drive.svg has viewBox 0 0 256 238; contain preserves its aspect ratio.
-        let drive_1x = rasterize_asset("drive.svg", 20., 20., 1., true).unwrap();
+        let drive_1x = rasterize_asset(&renderer, "drive.svg", 20., 20., 1., true).unwrap();
         assert_eq!(
             drive_1x.size(0),
             gpui::size(DevicePixels(20), DevicePixels(19))
         );
 
         // filescom.svg is taller than wide (301.04 x 311.71).
-        let filescom_1x = rasterize_asset("filescom.svg", 20., 20., 1., true).unwrap();
+        let filescom_1x = rasterize_asset(&renderer, "filescom.svg", 20., 20., 1., true).unwrap();
         assert_eq!(
             filescom_1x.size(0),
             gpui::size(DevicePixels(19), DevicePixels(20))
         );
 
         // Repeated calls reuse the cached RenderImage (same GPU ImageId).
-        let s3_cached = rasterize_asset("s3.svg", 16., 16., 1., true).unwrap();
+        let s3_cached = rasterize_asset(&renderer, "s3.svg", 16., 16., 1., true).unwrap();
         assert!(Arc::ptr_eq(&s3_1x, &s3_cached));
     }
 }

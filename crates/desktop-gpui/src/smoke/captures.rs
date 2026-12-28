@@ -1,7 +1,19 @@
 //! Save each surface as a PNG and count the pixels that differ from its Electron capture.
+//! `LUDYRUDY_REFERENCE_IMAGES` overrides the README images for displays with a different scale.
 //! `LUDYRUDY_SURFACES` names a folder of extra Electron captures and adds the other surfaces and themes.
 use super::*;
 use std::path::Path;
+
+fn capture(w: &Window) -> gpui::Result<image::RgbaImage> {
+    let image = w.render_to_image()?;
+    let size = image.size();
+    let mut bytes = image.into_bytes();
+    for [blue, _, red, _] in bytes.as_chunks_mut().0 {
+        std::mem::swap(blue, red);
+    }
+    image::RgbaImage::from_raw(size.width.0.try_into()?, size.height.0.try_into()?, bytes)
+        .ok_or_else(|| std::io::Error::other("Invalid GPUI capture size").into())
+}
 
 const WIDTH: f32 = 1280.;
 const HEIGHT: f32 = 860.;
@@ -170,7 +182,7 @@ impl Session<'_> {
         window
             .update(self.cx, |_, w, cx| {
                 w.draw(cx).clear(cx);
-                w.render_to_image()
+                capture(w)
             })
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?
@@ -203,7 +215,7 @@ impl Session<'_> {
         let image = window
             .update(self.cx, |_, w, cx| {
                 w.draw(cx).clear(cx);
-                w.render_to_image()
+                capture(w)
             })
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
@@ -244,7 +256,9 @@ pub(super) async fn run(
 ) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let surfaces = std::env::var_os("LUDYRUDY_SURFACES");
-    let readme = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/images");
+    let readme = std::env::var_os("LUDYRUDY_REFERENCE_IMAGES")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/images"));
     let mut session = Session { handle, cx, dir };
     for (scheme, id) in [("dark", "tonal"), ("light", "light")] {
         session.theme(id).await?;

@@ -152,7 +152,7 @@ fn system_delivery_respects_daemon_opt_out_and_distinct_tags(cx: &mut gpui::Test
             ],
             cx,
         );
-        assert!(s.notices.read(cx).items.is_empty());
+        assert!(s.notices.read(cx).queue.items().is_empty());
         s.data["settings"]["notifications"]["daemonErrors"] = json!(true);
         s.deliver(vec![Event::DaemonExited], cx);
     });
@@ -197,9 +197,9 @@ fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
     let tray = notices.update(cx, |s, cx| {
-        assert_eq!(s.items.len(), 2);
-        assert_eq!(s.items[0].body, "sticky");
-        assert_eq!(s.items[1].body, "timed");
+        assert_eq!(s.live().count(), 2);
+        assert_eq!(s.queue.items()[0].notice.input.body, "sticky");
+        assert_eq!(s.queue.items()[1].notice.input.body, "timed");
         assert_eq!(cx.windows().len(), 2);
         assert_eq!(
             s.window.unwrap().1.size.width,
@@ -213,10 +213,12 @@ fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
     cx.background_executor
         .advance_clock(Duration::from_secs(10));
     notices.update(cx, |s, cx| {
-        s.advance(cx.background_executor().now());
-        assert_eq!(s.items.len(), 2);
-        assert!(s.paused);
-        s.config["style"] = json!("console");
+        s.queue.advance(cx.background_executor().now());
+        assert_eq!(s.live().count(), 2);
+        assert!(s.queue.paused());
+        let mut cfg = s.config.clone();
+        cfg["style"] = json!("console");
+        s.configure(&cfg, s.theme, cx);
         s.refresh(cx);
     });
     cx.run_until_parked();
@@ -232,18 +234,22 @@ fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
     window.simulate_mouse_move(gpui::point(px(12.), px(12.)), None, Default::default());
     window.simulate_mouse_move(gpui::point(px(-5.), px(-5.)), None, Default::default());
     cx.run_until_parked();
-    notices.update(cx, |s, _| assert!(!s.paused && s.timer.is_some()));
+    notices.update(cx, |s, _| assert!(!s.queue.paused() && s.timer.is_some()));
     cx.background_executor.advance_clock(Duration::from_secs(7));
     cx.run_until_parked();
     notices.update(cx, |s, cx| {
-        assert_eq!(s.items.len(), 1);
-        assert_eq!(s.items[0].body, "sticky");
-        s.config["style"] = json!("drip");
+        assert_eq!(s.live().count(), 1);
+        assert_eq!(s.queue.items()[0].notice.input.body, "sticky");
+        let mut cfg = s.config.clone();
+        cfg["style"] = json!("drip");
+        s.configure(&cfg, s.theme, cx);
         s.refresh(cx);
     });
     cx.run_until_parked();
     notices.update(cx, |s, _| {
-        assert_eq!(s.window.unwrap().1.size.width, px(200.))
+        // The latest notice expired. Older errors stay in history, not in the drip.
+        assert!(s.window.is_none());
+        assert_eq!(s.live().count(), 1);
     });
     desktop.update(cx, |s, cx| {
         s.data["settings"]["notifications"]["delivery"] = json!("system");
@@ -252,7 +258,7 @@ fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     notices.update(cx, |s, cx| {
         assert_eq!(cx.windows().len(), 1);
-        assert!(s.window.is_none() && s.timer.is_none() && s.items.is_empty());
+        assert!(s.window.is_none() && s.timer.is_none() && s.queue.items().is_empty());
     });
 }
 
@@ -317,9 +323,9 @@ fn tray_queue_evicts_oldest_and_animates_exit(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     let short_height = notices.update(cx, |s, _| {
         // createNoticeQueue evicts the oldest notice past maxKept, sticky or not.
-        assert_eq!(s.items.len(), 2);
-        assert_eq!(s.items[0].body, "timed-1");
-        assert_eq!(s.items[1].body, "timed-2");
+        assert_eq!(s.live().count(), 2);
+        assert_eq!(s.queue.items()[0].notice.input.body, "timed-1");
+        assert_eq!(s.queue.items()[1].notice.input.body, "timed-2");
         s.window.unwrap().1.size.height
     });
 
@@ -340,20 +346,69 @@ fn tray_queue_evicts_oldest_and_animates_exit(cx: &mut gpui::TestAppContext) {
             "expected tall_height ({tall_height:?}) > short_height ({short_height:?})"
         );
         // Dismissing a tray card moves it into exiting for EXIT_FADE (200ms).
-        let id = s.items[0].id;
+        let id = s.queue.items()[0].notice.id;
         s.dismiss(id, cx);
-        assert_eq!(s.items.len(), 1);
-        assert_eq!(s.exiting.len(), 1);
+        assert_eq!(s.live().count(), 1);
+        assert_eq!(
+            s.queue
+                .items()
+                .iter()
+                .filter(|i| i.leaving.is_some())
+                .count(),
+            1
+        );
         // The leaving card holds its place above the newer one.
         let (hidden, cards) = s.tray_cards();
         assert_eq!(hidden, 0);
-        assert_eq!(cards[0].0.id, id);
-        assert!(cards[0].1.is_some() && cards[1].1.is_none());
+        assert_eq!(cards[0].notice.id, id);
+        assert!(cards[0].leaving.is_some() && cards[1].leaving.is_none());
     });
     cx.background_executor
         .advance_clock(Duration::from_millis(250));
     cx.run_until_parked();
     notices.update(cx, |s, _| {
-        assert!(s.exiting.is_empty());
+        assert!(s.queue.items().iter().all(|i| i.leaving.is_none()));
+    });
+}
+
+#[gpui::test]
+fn drip_only_opens_the_latest_notice(cx: &mut gpui::TestAppContext) {
+    if !supported() {
+        return;
+    }
+    let (desktop, cx) = cx.add_window_view(Desktop::fixture);
+    let notices = desktop.update(cx, |s, cx| {
+        let cfg = &mut s.data["settings"]["notifications"];
+        cfg["style"] = json!("drip");
+        cfg["dripLip"] = json!(true);
+        s.deliver(
+            vec![
+                Event::JobFailed("older".into()),
+                Event::MountFailed("latest".into()),
+            ],
+            cx,
+        );
+        s.notices.clone()
+    });
+    cx.run_until_parked();
+    notices.update(cx, |s, cx| s.hover(false, cx));
+    cx.background_executor.advance_clock(notices::SETTLE);
+    cx.run_until_parked();
+    let click = |cx: &mut gpui::VisualTestContext, width| {
+        let (handle, bounds) = notices.update(cx, |s, _| s.window.unwrap());
+        assert_eq!(bounds.size.width, px(width));
+        let mut popup = gpui::VisualTestContext::from_window(handle, cx);
+        popup.update(|w, cx| w.draw(cx).clear(cx));
+        popup.simulate_click(gpui::point(px(10.), px(4.)), Default::default());
+        cx.run_until_parked();
+    };
+    click(cx, 200.);
+    notices.update(cx, |s, _| assert_eq!(s.live().count(), 2));
+    click(cx, 340.);
+    click(cx, 120.);
+    notices.update(cx, |s, _| {
+        assert!(s.queue.latest().is_none());
+        assert_eq!(s.live().count(), 1);
+        assert_eq!(s.queue.items()[0].notice.input.body, "older");
     });
 }

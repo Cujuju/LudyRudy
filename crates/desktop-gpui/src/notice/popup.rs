@@ -129,39 +129,29 @@ pub(super) fn place(
 
 impl Overlay {
     pub(super) fn shown(&self) -> usize {
-        let key = if self.config["style"] == "console" {
-            "consoleLines"
+        let cfg = self.queue.config();
+        self.live().count().min(if cfg.style == Style::Console {
+            cfg.console_lines
         } else {
-            "trayVisible"
-        };
-        self.items
-            .len()
-            .min(self.config[key].as_u64().unwrap_or(3) as usize)
+            cfg.tray_visible
+        })
     }
-    // Leaving cards keep their place and count towards the visible limit, as in TrayDrip.
-    pub(super) fn tray_cards(&self) -> (usize, Vec<(&Item, Option<Duration>)>) {
-        let mut cards: Vec<_> = self
-            .items
-            .iter()
-            .map(|item| (item, None))
-            .chain(self.exiting.iter().map(|e| (&e.item, Some(e.remaining))))
-            .collect();
-        cards.sort_by_key(|(item, _)| item.id);
-        let visible = self.config["trayVisible"].as_u64().unwrap_or(3) as usize;
-        let hidden = cards.len().saturating_sub(visible);
-        (hidden, cards.split_off(hidden))
+    pub(super) fn tray_cards(&self) -> (usize, &[Item]) {
+        let items = self.queue.items();
+        let hidden = items.len().saturating_sub(self.queue.config().tray_visible);
+        (hidden, &items[hidden..])
     }
     pub(super) fn estimate_tray_height(&self) -> f32 {
         let (hidden, cards) = self.tray_cards();
         let more = (hidden > 0).then_some(TRAY_MORE_HEIGHT);
         let rows = cards.len() + usize::from(hidden > 0);
-        let heights = cards
-            .iter()
-            .map(|(item, _)| estimate_tray_card_height(item.title, &item.body));
+        let heights = cards.iter().map(|item| {
+            estimate_tray_card_height(&item.notice.input.title, &item.notice.input.body)
+        });
         heights.chain(more).sum::<f32>() + GAP * rows.saturating_sub(1) as f32
     }
     fn bounds(&mut self, cx: &App) -> Option<Bounds<Pixels>> {
-        if self.config["delivery"] == "system" {
+        if self.queue.config().delivery == Delivery::System {
             return None;
         }
         let n = self.shown();
@@ -169,19 +159,16 @@ impl Overlay {
         let (width, height, inset) = match string(&self.config["style"]) {
             "drip" => {
                 position = "top-center";
-                if self.settle.is_some() && n > 0 {
-                    (340., 52., 0.)
-                } else if self.items.back().is_some_and(Item::sticky) {
-                    (200., 26., 0.)
-                } else if self.config["dripLip"] == true {
-                    (120., 8., 0.)
-                } else {
-                    return None;
+                match self.queue.drip() {
+                    Drip::Open => (340., 52., 0.),
+                    Drip::Chip => (200., 26., 0.),
+                    Drip::Lip => (120., 8., 0.),
+                    Drip::Hidden => return None,
                 }
             }
             "console" if n == 0 => return None,
             "console" => (CONSOLE_WIDTH, HEADER + n as f32 * LINE + 2., EDGE),
-            _ if self.items.is_empty() && self.exiting.is_empty() => return None,
+            _ if self.queue.items().is_empty() => return None,
             _ => {
                 let height = self
                     .measured_tray_height
@@ -221,9 +208,8 @@ impl Overlay {
                 return;
             }
             let _ = window.update(cx, |_, w, _| w.remove_window());
-            if self.paused {
-                self.paused = false;
-                self.refresh(cx);
+            if self.queue.paused() {
+                self.hover(false, cx);
                 return;
             }
         }
@@ -264,14 +250,13 @@ impl Overlay {
                     }
                     Err(error) => {
                         log::error!("Could not open notification window: {error}");
-                        if s.config["delivery"] == "overlay" {
-                            for item in &s.items {
-                                item.system(cx)
+                        if s.queue.config().delivery == Delivery::Overlay {
+                            for item in s.live() {
+                                system(&item.notice, cx)
                             }
                         }
-                        s.items.clear();
+                        s.queue.destroy();
                         s.timer = None;
-                        s.paused = false;
                     }
                 }
             });

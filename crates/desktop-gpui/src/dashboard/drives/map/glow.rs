@@ -29,7 +29,7 @@ fn texture(t: Theme) -> Arc<gpui::Image> {
       <rect width="100%" height="100%" fill="url(#bay)"/></svg>"##
     );
     Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Svg,
+        gpui::ImageFormat::SVG,
         svg.into_bytes(),
     ))
 }
