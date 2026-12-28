@@ -161,9 +161,10 @@ impl Desktop {
                             false,
                             cx,
                             move |s, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    copy.clone(),
-                                ));
+                                cx.write_clipboard(
+                                    gpui::ClipboardKind::Standard,
+                                    gpui::ClipboardItem::new_string(copy.clone()),
+                                );
                                 s.view["logsCopied"] = json!(true);
                             },
                         )

@@ -356,7 +356,7 @@ mod tests {
     }
     #[gpui::test]
     fn virtual_rows_match_header_width(cx: &mut gpui::TestAppContext) {
-        let (_, cx) = cx.add_window_view(|_, _| Alignment);
+        let (_, ref mut cx) = cx.add_window_view(|_, _| Alignment);
         cx.update(|w, cx| w.draw(cx).clear(cx));
         assert_eq!(cx.debug_bounds("file").unwrap().size.width, px(WIDTH));
         let header = cx.debug_bounds("header").unwrap();

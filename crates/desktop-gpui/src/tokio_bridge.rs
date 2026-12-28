@@ -5,6 +5,8 @@ use std::{
     task::{Context, Poll},
 };
 
+#[cfg(test)]
+use gpui::TestBackgroundExecutorExt;
 use gpui::{App, Global, Task};
 use tokio::{
     runtime::{Builder, Runtime},

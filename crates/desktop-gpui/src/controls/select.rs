@@ -169,12 +169,12 @@ impl Desktop {
 
 #[gpui::test]
 fn log_source_select_wraps_commits_and_dismisses(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| s.navigate("Logs", cx));
     cx.update(|w, cx| w.draw(cx).clear(cx));
     let trigger = cx.debug_bounds("select-log-source").unwrap();
     cx.simulate_click(trigger.center(), Default::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("option-app").is_some());
     cx.simulate_keystrokes("up enter");
     app.read_with(cx, |s, _| {
@@ -185,17 +185,17 @@ fn log_source_select_wraps_commits_and_dismisses(cx: &mut gpui::TestAppContext) 
     app.read_with(cx, |s, _| assert_eq!(s.view["source"], ""));
     for key in ["escape", "tab"] {
         cx.simulate_keystrokes("down");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("option-rclone").is_some());
         cx.simulate_keystrokes(key);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         app.read_with(cx, |s, _| assert!(s.view["dropdown"].is_null(), "{key}"));
     }
 }
 
 #[gpui::test]
 fn long_windows_path_preserves_drive_selector_width(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         s.data["daemon"]["mode"] = json!("managed");
         s.data["daemon"]["hostPlatform"] = json!("win32");

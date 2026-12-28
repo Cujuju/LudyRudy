@@ -221,7 +221,7 @@ impl Desktop {
 
 #[gpui::test]
 fn browse_requires_the_saved_configuration_and_a_known_remote(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     cx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(cx.debug_bounds("dash-browse").is_some());
     assert!(cx.debug_bounds("Mount options").is_none());
@@ -254,7 +254,7 @@ fn browse_requires_the_saved_configuration_and_a_known_remote(cx: &mut gpui::Tes
 
 #[gpui::test]
 fn managed_mount_menu_offers_open_folder(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         s.data["daemon"]["mode"] = json!("managed");
         cx.notify();

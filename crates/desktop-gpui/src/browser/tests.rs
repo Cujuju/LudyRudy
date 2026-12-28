@@ -18,7 +18,7 @@ fn browser_restart_restores_loaded_directory_columns_and_pixel_offset(
     let location = json!({"remote":"gdrive","path":"Reports/2026"});
     const TOP: f32 = 317.5;
     {
-        let (view, cx) = cx.add_window_view(Desktop::fixture);
+        let (view, ref mut cx) = cx.add_window_view(Desktop::fixture);
         view.update(cx, |s, cx| {
             s.restore_views(file());
             s.browse_to("gdrive", "Reports/2026", "", cx);
@@ -65,7 +65,7 @@ fn browser_restart_restores_loaded_directory_columns_and_pixel_offset(
     assert_eq!(saved.viewport.unwrap().top, TOP);
     assert_eq!(saved.columns.unwrap(), ["type", "modTime", "id"]);
     assert!(saved.guide_dismissed);
-    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    let (view, ref mut cx) = cx.add_window_view(Desktop::fixture);
     view.update(cx, |s, _| {
         s.restore_views(file());
         s.sync_browser_session();
@@ -121,7 +121,7 @@ fn browser_restart_restores_loaded_directory_columns_and_pixel_offset(
 
 #[gpui::test]
 fn attached_note_wraps_inside_inspector(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         s.data["settings"]["general"]["sidebarCollapsed"] = json!(true);
         s.data["daemon"]["mode"] = json!("attached");
@@ -162,7 +162,7 @@ fn attached_note_wraps_inside_inspector(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn dashboard_and_transfer_targets_survive_reconciliation(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    let (view, ref mut cx) = cx.add_window_view(Desktop::fixture);
     view.update(cx,|s,cx|{
         s.data["daemon"]=json!({"state":"running","mode":"attached","sessionId":"s","configId":"main"});
         s.data["remotes"]=json!([{"name":"first"},{"name":"drive"}]);
@@ -203,7 +203,7 @@ fn dashboard_and_transfer_targets_survive_reconciliation(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn saved_mount_and_job_open_while_offline(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    let (view, ref mut cx) = cx.add_window_view(Desktop::fixture);
     view.update(cx,|s,cx|{
         s.data["daemon"]=json!({"state":"stopped","mode":"managed"});
         s.data["remotes"]=json!([]);
@@ -230,7 +230,7 @@ fn saved_mount_and_job_open_while_offline(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn browser_filter_survives_a_drawer(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         s.browse_to("gdrive", "", "report", cx);
         loaded_directory(s, 5);

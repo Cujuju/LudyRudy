@@ -2,7 +2,7 @@ use super::*;
 
 #[gpui::test]
 fn dashboard_route_nodes_fit(cx: &mut gpui::TestAppContext) {
-    let (_, cx) = cx.add_window_view(Desktop::fixture);
+    let (_, ref mut cx) = cx.add_window_view(Desktop::fixture);
     cx.update(|w, cx| w.draw(cx).clear(cx));
     let map = cx.debug_bounds("drive-map").unwrap();
     let first = cx.debug_bounds("drive-0").unwrap();
@@ -14,7 +14,7 @@ fn dashboard_route_nodes_fit(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn drive_bay_tracks_page_width_and_profile_identity(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, _| {
         s.data["settings"]["general"]["sidebarCollapsed"] = json!(false);
         s.data["settings"]["mounts"][1]["id"] = json!("second");
@@ -59,7 +59,7 @@ fn drive_bay_tracks_page_width_and_profile_identity(cx: &mut gpui::TestAppContex
 
 #[gpui::test]
 fn dashboard_progress_at_minimum_size(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     cx.simulate_accessibility_activation();
     app.update(cx, |s, cx| {
         s.data["settings"]["general"]["sidebarCollapsed"] = json!(false);
@@ -108,7 +108,7 @@ fn dashboard_progress_at_minimum_size(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn drawer_confines_focus_and_escape_restores_it(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    let (view, ref mut cx) = cx.add_window_view(Desktop::fixture);
     let original = cx.update(|w, cx| w.focused(cx).unwrap());
     view.update(cx, |s, cx| {
         s.edit_panel("mkdir", json!({"path":""}));
@@ -132,7 +132,7 @@ fn drawer_confines_focus_and_escape_restores_it(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn provider_catalog_focuses_search_and_restores_its_opener(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    let (view, ref mut cx) = cx.add_window_view(Desktop::fixture);
     let draw = |cx: &mut gpui::VisualTestContext| {
         // The first draw moves focus. The second marks the focused field as active.
         cx.update(|w, cx| {
@@ -170,7 +170,7 @@ fn provider_catalog_focuses_search_and_restores_its_opener(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn native_text_in_folder_editor(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    let (view, ref mut cx) = cx.add_window_view(Desktop::fixture);
     view.update(cx, |s, cx| {
         s.edit_panel("mkdir", json!({"path":""}));
         cx.notify();
@@ -189,7 +189,7 @@ fn native_text_in_folder_editor(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn folder_editor_uses_clicked_row_and_visual_navigation(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    let (view, ref mut cx) = cx.add_window_view(Desktop::fixture);
     view.update(cx, |s, cx| {
         s.edit_panel("mkdir", json!({"path":"東京\nsecond\nthird"}));
         cx.notify();
@@ -212,7 +212,7 @@ fn folder_editor_uses_clicked_row_and_visual_navigation(cx: &mut gpui::TestAppCo
 
 #[gpui::test]
 fn path_enter_checks_session_before_submitting(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(Desktop::fixture);
+    let (view, ref mut cx) = cx.add_window_view(Desktop::fixture);
     view.update(cx, |s, cx| {
         s.edit_panel("moveFile", json!({"path":"report.txt"}));
         s.view["scope"] = json!("previous");

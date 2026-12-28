@@ -76,7 +76,7 @@ impl Desktop {
 #[gpui::test]
 fn only_busy_mounts_link_to_transfers(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| tokio_bridge::init(cx).unwrap());
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     cx.update(|w, cx| w.draw(cx).clear(cx));
     let pill = cx.debug_bounds("mount-transfers").unwrap();
     cx.simulate_click(pill.center(), Default::default());

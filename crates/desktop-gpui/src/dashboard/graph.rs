@@ -274,7 +274,7 @@ fn history_replaces_each_second_and_discards_invalid_runs() {
 
 #[gpui::test]
 fn chart_clock_only_runs_for_visible_activity(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         let now = Utc::now().timestamp();
         for (page, at, rate, running) in [

@@ -198,7 +198,7 @@ impl Desktop {
 
 #[gpui::test]
 fn scheduled_editor_loads_the_profile_time(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s,cx|{
         s.page="Settings";
         s.section="Updates";

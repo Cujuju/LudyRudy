@@ -3,7 +3,7 @@ use super::*;
 #[gpui::test]
 fn vault_editor_composes_privately_and_drops_closed_state(cx: &mut gpui::TestAppContext) {
     use gpui::EntityInputHandler;
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         s.open_vault("gdrive", &Value::Null);
         cx.notify();
@@ -61,7 +61,7 @@ fn vault_editor_composes_privately_and_drops_closed_state(cx: &mut gpui::TestApp
 fn search_field_follows_external_resets_without_restoring_old_undo_history(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| s.navigate("Logs", cx));
     cx.update(|w, cx| w.draw(cx).clear(cx));
     let center = cx.debug_bounds("field-log-search").unwrap().center();
@@ -92,7 +92,7 @@ fn search_field_follows_external_resets_without_restoring_old_undo_history(
 
 #[gpui::test]
 fn folder_editor_wraps_without_adding_line_breaks(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     let path = "example folder ".repeat(9);
     app.update(cx, |s, cx| {
         s.edit_panel("mkdir", json!({"path":path}));
@@ -115,12 +115,17 @@ fn folder_editor_wraps_without_adding_line_breaks(cx: &mut gpui::TestAppContext)
 
 #[gpui::test]
 fn search_paste_discards_control_characters(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| s.navigate("Logs", cx));
     cx.update(|w, cx| w.draw(cx).clear(cx));
     let center = cx.debug_bounds("field-log-search").unwrap().center();
     cx.simulate_click(center, Default::default());
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string("a\tb\r\nc".into()));
+    cx.update(|_, cx| {
+        cx.write_clipboard(
+            gpui::ClipboardKind::Standard,
+            gpui::ClipboardItem::new_string("a\tb\r\nc".into()),
+        )
+    });
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
         "cmd-v"
     } else {
@@ -131,7 +136,7 @@ fn search_paste_discards_control_characters(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn rendering_preserves_raw_field_values_until_edited(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         s.edit_panel("mkdir", json!({"path":"a\rb"}));
         cx.notify();
@@ -155,7 +160,7 @@ fn rendering_preserves_raw_field_values_until_edited(cx: &mut gpui::TestAppConte
 
 #[gpui::test]
 fn provider_change_replaces_editors_even_when_values_match(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         s.select_provider("ftp");
         let _ = s.field("param.pass", "", true, cx);
@@ -170,7 +175,7 @@ fn provider_change_replaces_editors_even_when_values_match(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn single_line_display_does_not_replace_multiline_source(cx: &mut gpui::TestAppContext) {
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         s.open_vault("gdrive", &Value::Null);
         s.fields.insert("password".into(), "a\nb".into());

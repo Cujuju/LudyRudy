@@ -110,7 +110,7 @@ fn windows_popup_does_not_activate() {
 #[cfg(any(windows, target_os = "macos"))]
 #[gpui::test]
 fn gaps_between_cards_let_clicks_through(cx: &mut gpui::TestAppContext) {
-    let (desktop, cx) = cx.add_window_view(Desktop::fixture);
+    let (desktop, ref mut cx) = cx.add_window_view(Desktop::fixture);
     let notices = desktop.update(cx, |s, cx| {
         s.deliver(
             vec![
@@ -141,7 +141,7 @@ fn gaps_between_cards_let_clicks_through(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn system_delivery_respects_daemon_opt_out_and_distinct_tags(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| register(cx));
-    let (desktop, cx) = cx.add_window_view(Desktop::fixture);
+    let (desktop, ref mut cx) = cx.add_window_view(Desktop::fixture);
     desktop.update(cx, |s, cx| {
         s.data["settings"]["notifications"]["delivery"] = json!("system");
         s.deliver(
@@ -158,7 +158,7 @@ fn system_delivery_respects_daemon_opt_out_and_distinct_tags(cx: &mut gpui::Test
     });
     let delivered = cx.update(|_, cx| cx.windows().len());
     assert_eq!(delivered, 1);
-    let notifications = cx.delivered_system_notifications();
+    let notifications = cx.platform().delivered_system_notifications();
     assert_eq!(notifications.len(), 3);
     assert!(
         notifications
@@ -179,7 +179,7 @@ fn system_delivery_respects_daemon_opt_out_and_distinct_tags(cx: &mut gpui::Test
 
 #[gpui::test]
 fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
-    let (desktop, cx) = cx.add_window_view(Desktop::fixture);
+    let (desktop, ref mut cx) = cx.add_window_view(Desktop::fixture);
     let notices = desktop.update(cx, |s, cx| {
         s.data["settings"]["notifications"]["maxKept"] = json!(2);
         s.deliver(
@@ -207,8 +207,7 @@ fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
     let mut window = gpui::VisualTestContext::from_window(tray, cx);
     window.update(|w, cx| w.draw(cx).clear(cx));
     window.simulate_mouse_move(gpui::point(px(12.), px(12.)), None, Default::default());
-    cx.background_executor
-        .advance_clock(Duration::from_secs(10));
+    cx.advance_clock(Duration::from_secs(10));
     notices.update(cx, |s, cx| {
         s.queue.advance(cx.background_executor().now());
         assert_eq!(s.live().count(), 2);
@@ -232,7 +231,7 @@ fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
     window.simulate_mouse_move(gpui::point(px(-5.), px(-5.)), None, Default::default());
     cx.run_until_parked();
     notices.update(cx, |s, _| assert!(!s.queue.paused() && s.timer.is_some()));
-    cx.background_executor.advance_clock(Duration::from_secs(7));
+    cx.advance_clock(Duration::from_secs(7));
     cx.run_until_parked();
     notices.update(cx, |s, cx| {
         assert_eq!(s.live().count(), 1);
@@ -300,7 +299,7 @@ fn placement_respects_work_area_origins_and_clamps_tall_stacks() {
 
 #[gpui::test]
 fn tray_queue_evicts_oldest_and_animates_exit(cx: &mut gpui::TestAppContext) {
-    let (desktop, cx) = cx.add_window_view(Desktop::fixture);
+    let (desktop, ref mut cx) = cx.add_window_view(Desktop::fixture);
     let notices = desktop.update(cx, |s, cx| {
         s.data["settings"]["notifications"]["maxKept"] = json!(2);
         s.data["settings"]["notifications"]["durationMs"] = json!(1000);
@@ -339,7 +338,7 @@ fn tray_queue_evicts_oldest_and_animates_exit(cx: &mut gpui::TestAppContext) {
             tall_height > short_height,
             "expected tall_height ({tall_height:?}) > short_height ({short_height:?})"
         );
-        // Dismissing a tray card moves it into exiting for EXIT_FADE (200ms).
+        // Dismissing a tray card moves it into exiting for 200ms.
         let id = s.queue.items()[0].notice.id;
         s.dismiss(id, cx);
         assert_eq!(s.live().count(), 1);
@@ -352,13 +351,12 @@ fn tray_queue_evicts_oldest_and_animates_exit(cx: &mut gpui::TestAppContext) {
             1
         );
         // The leaving card holds its place above the newer one.
-        let (hidden, cards) = s.tray_cards();
+        let (hidden, cards) = s.queue.tray_items();
         assert_eq!(hidden, 0);
         assert_eq!(cards[0].notice.id, id);
         assert!(cards[0].leaving.is_some() && cards[1].leaving.is_none());
     });
-    cx.background_executor
-        .advance_clock(Duration::from_millis(250));
+    cx.advance_clock(Duration::from_millis(250));
     cx.run_until_parked();
     notices.update(cx, |s, _| {
         assert!(s.queue.items().iter().all(|i| i.leaving.is_none()));
@@ -367,7 +365,7 @@ fn tray_queue_evicts_oldest_and_animates_exit(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn drip_only_opens_the_latest_notice(cx: &mut gpui::TestAppContext) {
-    let (desktop, cx) = cx.add_window_view(Desktop::fixture);
+    let (desktop, ref mut cx) = cx.add_window_view(Desktop::fixture);
     let notices = desktop.update(cx, |s, cx| {
         let cfg = &mut s.data["settings"]["notifications"];
         cfg["style"] = json!("drip");
@@ -383,7 +381,7 @@ fn drip_only_opens_the_latest_notice(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
     notices.update(cx, |s, cx| s.hover(false, cx));
-    cx.background_executor.advance_clock(notices::SETTLE);
+    cx.advance_clock(notices::SETTLE);
     cx.run_until_parked();
     let click = |cx: &mut gpui::VisualTestContext, width| {
         let (handle, bounds) = notices.update(cx, |s, _| s.window.unwrap());
@@ -401,5 +399,19 @@ fn drip_only_opens_the_latest_notice(cx: &mut gpui::TestAppContext) {
         assert!(s.queue.latest().is_none());
         assert_eq!(s.live().count(), 1);
         assert_eq!(s.queue.items()[0].notice.input.body, "older");
+    });
+}
+
+#[gpui::test]
+fn tray_dismissal_uses_current_motion_preference(cx: &mut gpui::TestAppContext) {
+    let (desktop, ref mut cx) = cx.add_window_view(Desktop::fixture);
+    let notices = desktop.update(cx, |s, cx| {
+        s.deliver(vec![Event::JobCompleted("Backup".into())], cx);
+        s.notices.clone()
+    });
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    notices.update(cx, |s, cx| {
+        s.dismiss(s.queue.items()[0].notice.id, cx);
+        assert!(s.queue.items().is_empty());
     });
 }

@@ -203,7 +203,7 @@ impl Desktop {
 #[gpui::test]
 fn storage_quota_requires_explicit_selection(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| tokio_bridge::init(cx).unwrap());
-    let (app, cx) = cx.add_window_view(Desktop::fixture);
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
     app.update(cx, |s, cx| {
         s.data["settings"]["general"]["sidebarCollapsed"] = json!(true);
         s.navigate("Storage", cx);
