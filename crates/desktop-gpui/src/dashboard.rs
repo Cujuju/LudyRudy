@@ -1,4 +1,5 @@
 mod drives;
+pub(crate) use drives::daemon_host;
 mod graph;
 mod summary;
 use super::*;
@@ -58,48 +59,25 @@ impl Desktop {
         page: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let t = self.theme;
         self.card()
             .id(label)
             .debug_selector(|| label.into())
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .child(
-                row()
-                    .justify_between()
-                    .min_h(px(36.))
-                    .py_1()
-                    .gap_3()
+                self.section_header(label)
                     .when(self.page_width() <= COMPACT_WIDTH, |d| {
                         d.flex_wrap().gap_1()
                     })
-                    .flex_none()
-                    .px_4()
-                    .border_b_1()
-                    .border_color(t.border)
-                    .child(
-                        bold(label)
-                            .flex_none()
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(15.)),
-                    )
                     .when_some(page, |h, p| {
                         h.child(
-                            div()
-                                .id(format!("go-{p}"))
-                                .debug_selector(|| format!("go-{p}"))
-                                .flex_none()
-                                .hover(|d| d.underline())
-                                .role(Role::Button)
-                                .aria_label(format!("View {}", p.to_lowercase()))
-                                .focusable()
-                                .tab_stop(true)
-                                .focus_visible(move |d| d.shadow(t.focus_ring()))
-                                .cursor_pointer()
-                                .text_color(t.accent_light)
-                                .on_click(cx.listener(move |s, _, _, cx| s.navigate(p, cx)))
-                                .child(format!("View {}", p.to_lowercase())),
+                            self.text_button(
+                                format!("go-{p}"),
+                                format!("View {}", p.to_lowercase()),
+                                cx,
+                                move |s, cx| s.navigate(p, cx),
+                            )
+                            .debug_selector(|| format!("go-{p}")),
                         )
                     }),
             )
@@ -109,9 +87,14 @@ impl Desktop {
         let t = self.theme;
         let mut page = col()
             .id("dashboard")
-            .size_full()
-            .gap_2()
-            .overflow_y_scroll();
+            .flex_1()
+            .min_h_0()
+            // Extend over the page margins, so the scrollbar sits at the window's edge.
+            .my(px(-frame::PAGE_MARGIN))
+            .mr(px(-frame::PAGE_MARGIN))
+            .py(px(frame::PAGE_MARGIN))
+            .pr(px(frame::PAGE_MARGIN))
+            .gap_2();
         let remotes = list(&self.data["remotes"]);
         if let Some(guide) = self.setup_guide(cx) {
             page = page.child(guide);
@@ -137,7 +120,7 @@ impl Desktop {
                                 .font_family(MONO),
                         ),
                     )
-                    .child(self.muted(format!(
+                    .child(self.secondary(format!(
                         "{} / {} transferred",
                         graph::speed(&item["speed"]),
                         crate::storage::controls::size(&item["bytes"])
@@ -151,7 +134,7 @@ impl Desktop {
             );
         }
         if transfers.is_empty() {
-            activity = activity.child(self.muted("No active transfers.").px_4().py_3())
+            activity = activity.child(self.secondary("No active transfers.").px_4().py_3())
         }
         let mut storage = self.dash_section("Remotes and storage", Some("Storage"), cx);
         if remotes.is_empty() {
@@ -160,18 +143,22 @@ impl Desktop {
                     .px_4()
                     .py_3()
                     .flex_wrap()
-                    .child(self.muted(if self.data["stale"]["remotes"].is_null() {
+                    .justify_between()
+                    .child(self.secondary(if self.data["stale"]["remotes"].is_null() {
                         "No remotes connected yet."
                     } else {
                         "Remote status is temporarily unavailable."
                     }))
-                    .child(
-                        self.button("dashboard-add-remote", "Add remote", false, cx, |s, cx| {
-                            s.open_remote(Value::Null, cx)
-                        }),
-                    )
+                    .child(self.icon_button(
+                        "dashboard-add-remote",
+                        "plus",
+                        "Add remote",
+                        false,
+                        cx,
+                        |s, cx| s.open_remote(Value::Null, cx),
+                    ))
             } else {
-                self.muted("Connect to rclone to see configured remotes.")
+                self.secondary("Connect to rclone to see configured remotes.")
                     .p_4()
             });
         }
@@ -186,7 +173,7 @@ impl Desktop {
         let mut runs = self.dash_section("Recent job runs", None, cx);
         let recent = list(&self.data["runs"]);
         if recent.is_empty() {
-            runs = runs.child(self.muted("No job runs yet.").px_4().py_3());
+            runs = runs.child(self.secondary("No job runs yet.").px_4().py_3());
         }
         let recent = &recent[..recent.len().min(3)];
         for (index, run) in recent.iter().enumerate() {
@@ -208,37 +195,29 @@ impl Desktop {
                         job.map(|j| text(&j["name"]))
                             .unwrap_or_else(|| "Deleted job".into()),
                     ))
-                    .child(self.chip(
-                        {
-                            let mut label = text(&run["state"]);
-                            if let Some(first) = label.get_mut(..1) {
-                                first.make_ascii_uppercase();
-                            }
-                            label
-                        },
-                        false,
-                    ))
+                    .child(self.chip(sentence(string(&run["state"]))))
                     .child(self.muted(time(&run["startedAt"], true))),
             );
         }
-        page.child(self.drive_bay(window, cx))
+        page = page
+            .child(self.drive_bay(window, cx))
             .child(
                 row()
                     .flex_none()
                     .h((window.viewport_size().height * 0.16).clamp(px(112.), px(160.)))
                     .items_stretch()
                     .child(col().flex_1().min_w_0().child(self.graph()))
-                    .child(col().flex_1().min_w_0().child(activity)),
+                    .child(col().flex_1().min_w_0().child(self.scroll(activity))),
             )
-            .when_some(self.prerequisites(cx), |d, b| d.child(b))
+            .when_some(self.prerequisites(false, cx), |d, b| d.child(b))
             .child(
                 row()
                     .items_stretch()
                     .flex_1()
                     .min_h(px(96.))
-                    .child(storage)
-                    .child(runs),
-            )
-            .into_any_element()
+                    .child(self.scroll(storage))
+                    .child(self.scroll(runs)),
+            );
+        self.scroll(page).into_any_element()
     }
 }

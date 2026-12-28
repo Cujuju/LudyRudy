@@ -6,6 +6,7 @@ mod tile;
 mod titlebar;
 use super::*;
 use gpui::{ClickEvent, KeyDownEvent, WindowAppearance, linear_color_stop, linear_gradient, white};
+pub(crate) use titlebar::Tip;
 
 pub(crate) const PAGE_MARGIN: f32 = 12.;
 const TILES: [(&str, u32, u32); 6] = [
@@ -46,6 +47,7 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.width = window.viewport_size().width.into();
+        self.height = window.viewport_size().height.into();
         self.scale = window.scale_factor();
         let active = self
             .field_handles
@@ -97,6 +99,7 @@ impl Render for Desktop {
             .min_h_0()
             .child(self.sidebar(cx))
             .child(content.child(page));
+        let mut modal = None;
         if self.panel == Some("bandwidthLimit") {
             if self.previous_focus.is_none()
                 && let Some(field) = self.field_handles.borrow().get("rate")
@@ -111,6 +114,8 @@ impl Render for Desktop {
                     Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
                 window.focus(&self.drawer_focus, cx);
             }
+            modal = self.modal_overlay(cx);
+            self.sync_modal_focus(window, cx);
             body = body.child(overlay);
         } else if let Some(previous) = self.previous_focus.take() {
             window.focus(&previous, cx);
@@ -120,6 +125,7 @@ impl Render for Desktop {
             .role(Role::Application)
             .aria_label("LudyRudy")
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .gap_0()
             .text_size(px(13.))
@@ -148,5 +154,6 @@ impl Render for Desktop {
             }))
             .child(self.titlebar(window, cx))
             .child(body)
+            .children(modal)
     }
 }

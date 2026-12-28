@@ -22,7 +22,7 @@ impl Desktop {
             .tab_stop(true)
             .role(Role::Button)
             .aria_label(text(&entry.data["name"]))
-            .focus_visible(move |s| s.border_2().border_color(t.accent_light))
+            .focus_visible(move |s| s.shadow(t.focus_ring_on(t.background)))
             .flex_1()
             .min_w_0()
             .relative()
@@ -89,13 +89,26 @@ impl Desktop {
                         .aria_label("Folder details")
                         .opacity(0.)
                         .group_hover("folder-tile", |d| d.opacity(1.))
-                        .focus_visible(move |d| {
-                            d.opacity(1.).border_1().border_color(t.accent_light)
+                        .group(BUTTON_GROUP)
+                        // Its own hover replaces the tile's.
+                        .occlude()
+                        .hover(move |d| {
+                            d.opacity(1.)
+                                .border_color(t.accent_light)
+                                .bg(t.accent.opacity(0.14))
                         })
+                        .focus_visible(move |d| d.opacity(1.).shadow(t.focus_ring()))
                         .absolute()
-                        .right_1()
-                        .top_1()
-                        .child(icon("info", 14., t.secondary))
+                        .right_0()
+                        .top_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(24.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .child(t.icon_tint().icon("info", 14.))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             cx.stop_propagation();
                             s.browser_state.listing.selected = Some(item.clone());
@@ -105,19 +118,14 @@ impl Desktop {
         }
         tile
     }
-    pub(super) fn grid(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn grid(&self, cx: &mut Context<Self>) -> Scroll {
         let l = &self.browser_state.listing;
         let pages = l.visible.len().div_ceil(GRID_PAGE);
-        let mut content = col()
-            .id("grid-files")
-            .flex_1()
-            .py_4()
-            .overflow_y_scroll()
-            .child(
-                row()
-                    .child(bold("All items"))
-                    .child(self.muted(l.visible.len().to_string())),
-            );
+        let mut content = col().id("grid-files").flex_1().py_4().child(
+            row()
+                .child(bold("All items"))
+                .child(self.muted(l.visible.len().to_string())),
+        );
         if pages > 1 {
             content = content.child(
                 row()
@@ -166,6 +174,6 @@ impl Desktop {
             }
             content = content.child(line);
         }
-        content
+        self.scroll(content)
     }
 }

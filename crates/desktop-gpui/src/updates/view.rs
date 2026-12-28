@@ -11,26 +11,14 @@ impl Desktop {
     fn update_row(
         &self,
         label: impl Into<SharedString>,
-        help: &str,
+        help: impl Into<SharedString>,
         actions: impl IntoElement,
     ) -> Div {
         row()
             .flex_wrap()
+            .gap_4()
             .justify_between()
-            .child(
-                col()
-                    .gap(px(2.))
-                    .flex_1()
-                    .flex_basis(px(240.))
-                    .min_w_0()
-                    .child(label.into())
-                    .child(
-                        self.muted(help.to_owned())
-                            .text_size(px(11.))
-                            .line_height(px(16.5))
-                            .whitespace_normal(),
-                    ),
-            )
+            .child(self.setting_copy(div().child(label.into()), help))
             .child(actions)
     }
     fn update_choices(
@@ -86,18 +74,19 @@ impl Desktop {
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.invoke("updateUpdates", json!([{"autoCheck":!checked}]), cx);
             }));
-        let mut panel = self.preferences("Updates")
-            .child(self.update_row(
+        let mut rows = vec![
+            self.update_row(
                 "Channel",
-                "Nightly gets the latest changes. Switching to stable keeps this version until a newer stable release is available.",
+                "Nightly gets the latest changes; stable gets tested ones. Switching to stable never downgrades: you stay on this version until stable passes it.",
                 channel,
-            ))
-            .child(self.update_row(
+            ),
+            self.update_row(
                 "Check automatically",
                 "Check after launch and every few hours, and notify when an update is found.",
                 automatic,
-            ))
-            .child(self.update_row("Install automatically", help, install));
+            ),
+            self.update_row("Install automatically", help, install),
+        ];
         if mode == "scheduled" {
             let current = cfg["installMinute"].as_u64().unwrap_or_default();
             self.fields
@@ -122,7 +111,7 @@ impl Desktop {
                     Self::save_time,
                 ));
             }
-            panel = panel.child(
+            rows.push(
                 self.update_row(
                     "Install at",
                     "Local time, on any day an update is waiting.",
@@ -133,13 +122,18 @@ impl Desktop {
         }
         let actions = match self.can_update() {
             Ok(()) => self.update_actions(cx),
-            Err(message) => self.muted(message),
+            Err(message) => self.secondary(message),
         };
-        panel.child(self.update_row(
+        rows.push(self.update_row(
             format!("Version {VERSION}"),
-            "Updates are verified against this app’s signing key before they install.",
+            "Updates are verified against this app's signing key before they install.",
             actions,
-        ))
+        ));
+        let rows = rows
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect();
+        self.preferences("Updates", None, rows)
     }
     fn update_actions(&self, cx: &mut Context<Self>) -> Div {
         let mut panel = row().flex_wrap().justify_end();

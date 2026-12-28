@@ -111,21 +111,19 @@ impl Desktop {
                 .into_any_element();
         };
         let managed = self.data["daemon"]["mode"] == "managed";
+        let refresh = self.theme.quiet();
         header = header
             .child(
-                self.button("refresh-files", "", false, cx, |s, cx| {
+                self.bare_button("refresh-files", "Refresh", refresh, cx, |s, cx| {
                     s.browser_state
                         .cache
                         .skip_quota(&s.browser_state.quota_remote);
                     s.browser_state.quota_remote.clear();
                     s.reload_browser(cx);
                 })
-                .aria_label("Refresh")
-                .size(px(32.))
-                .px_0()
-                .border_0()
-                .bg(gpui::transparent_black())
-                .child(icon("refresh-cw", 15., self.theme.secondary)),
+                .h(px(32.))
+                .px_3()
+                .child(refresh.icon("refresh-cw", 15.)),
             )
             .child(self.icon_button(
                 "new-folder",
@@ -144,12 +142,11 @@ impl Desktop {
                 },
             ))
             .child(
-                self.icon_button("upload", "upload", "Upload files", true, cx, |s, cx| {
+                self.button_when(managed, "upload", "Upload files", true, cx, |s, cx| {
                     s.upload(cx)
                 })
-                .when(!managed, |b| {
-                    b.opacity(0.55).tab_stop(false).cursor_default()
-                }),
+                .flex_row_reverse()
+                .child(icon("upload", 14., self.theme.on_accent)),
             );
         let encrypted = remote["isCrypt"] == true;
         let count = b.listing.visible.len();
@@ -212,9 +209,7 @@ impl Desktop {
                     .mr(px(-frame::PAGE_MARGIN))
             })
             .when(!side_by_side, |d| d.size_full())
-            .when(self.stack_inspector(), |d| {
-                d.flex_col().overflow_y_scroll().items_start()
-            })
+            .when(self.stack_inspector(), |d| d.flex_col().items_start())
             .child(
                 pane.when(side_by_side, |p| p.py(px(frame::PAGE_MARGIN)))
                     .when(self.stack_inspector(), |d| {
@@ -225,6 +220,10 @@ impl Desktop {
         if let Some(entry) = b.listing.current() {
             page = page.child(self.file_details(entry, managed, cx));
         }
-        page.into_any_element()
+        if self.stack_inspector() {
+            self.scroll(page).into_any_element()
+        } else {
+            page.into_any_element()
+        }
     }
 }

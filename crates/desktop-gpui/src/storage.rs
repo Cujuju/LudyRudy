@@ -16,6 +16,7 @@ pub(crate) use capabilities::mount_type_available;
 pub(crate) use catalog::provider_name;
 use controls::*;
 use groups::*;
+pub(crate) use remote::CATALOG_FILTER;
 
 impl Desktop {
     fn groups(&self) -> Groups<'_> {
@@ -100,9 +101,13 @@ impl Desktop {
             .h_full()
             .min_w_0()
             .flex_1()
-            .overflow_y_scroll()
             .py_3()
-            .when(self.stack_inspector(), |d| d.pr_3())
+            // The pane clips its content, so it extends over the margins to show the selected card's glow.
+            .ml(px(-crate::frame::PAGE_MARGIN))
+            .px(px(crate::frame::PAGE_MARGIN))
+            .when(!self.stack_inspector(), |d| {
+                d.mr(px(-crate::frame::PAGE_MARGIN))
+            })
             .child(head)
             .child(
                 row()
@@ -150,38 +155,44 @@ impl Desktop {
                     .children(tree.other.iter().map(|route| self.other_route(route, cx))),
             );
         }
-        if !mounts.is_empty() {
-            pane = pane.child(
-                row()
-                    .mt_auto()
-                    .border_t_1()
-                    .border_color(t.border)
-                    .pt_2()
-                    .justify_end()
-                    .child(
-                        self.confirm_action(
-                            "unmount-all",
-                            "Unmount all",
-                            "Unmount every active drive?",
-                            "unmountAll",
-                            json!([]),
-                            cx,
-                        )
-                        .bg(t.sunken.opacity(0.))
-                        .border_0()
-                        .text_color(t.red)
-                        .px_1()
-                        .text_size(px(12.)),
+        let footer = row()
+            .flex_none()
+            .flex_wrap()
+            .mt_auto()
+            .border_t_1()
+            .border_color(t.border)
+            .pt_2()
+            .children(self.prerequisites(true, cx));
+        pane = pane.child(if mounts.is_empty() {
+            footer
+        } else {
+            footer.child(
+                self.bare_button(
+                    "unmount-all",
+                    "Unmount all",
+                    t.danger_tint(),
+                    cx,
+                    controls::confirm(
+                        "Unmount all",
+                        "Unmount every active drive?",
+                        "unmountAll",
+                        json!([]),
                     ),
-            );
-        }
+                )
+                .child("Unmount all")
+                .h(px(32.))
+                .px_1()
+                .ml_auto()
+                .text_size(px(12.)),
+            )
+        });
         if self.stack_inspector() {
             if let Some((group, node, route)) = selected {
                 pane = pane.child(self.storage_details(&group[0], node, route, cx));
             }
-            return pane.into_any_element();
+            return self.scroll(pane).into_any_element();
         }
-        let mut page = row().gap_3().size_full().child(pane);
+        let mut page = row().gap_3().size_full().child(self.scroll(pane));
         if let Some((group, node, route)) = selected {
             page = page.child(self.storage_details(&group[0], node, route, cx));
         }

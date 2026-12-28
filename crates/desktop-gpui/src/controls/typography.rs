@@ -114,6 +114,15 @@ pub(crate) fn section_heading(text: &'static str, color: Hsla) -> Stateful<Div> 
         .text_color(color)
 }
 
+/// `h2` in a panel or dialog header.
+pub(crate) fn panel_heading(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(15.))
+        .line_height(relative(1.5))
+        .font_weight(FontWeight::BOLD)
+        .child(text.into())
+}
+
 pub(crate) fn sidebar_group(text: &'static str) -> Stateful<Div> {
     tracked(format!("group-{text}"), text.into(), 10., 15., 0.08).font_weight(FontWeight::SEMIBOLD)
 }

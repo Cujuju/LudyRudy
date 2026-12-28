@@ -1,108 +1,275 @@
+mod steps;
 use super::*;
-use crate::storage::controls::{bold, text};
+use crate::storage::controls::text;
+use steps::{Action, Step, StepState, steps};
+
+// 68ch and 72ch: Segoe UI's zero is 7px wide at 13px.
+const DETAIL_WIDTH: f32 = 68. * 7.;
+const INTRO_WIDTH: f32 = 72. * 7.;
+const MARKER: f32 = 24.;
+const EDGE: f32 = 3.;
 
 impl Desktop {
     pub(crate) fn setup_guide(&self, cx: &mut Context<Self>) -> Option<Div> {
         let t = self.theme;
-        let running = self.data["daemon"]["state"] == "running";
-        let remotes = list(&self.data["remotes"]);
-        let mounted = !list(&self.data["mounts"]).is_empty()
-            || !list(&self.data["settings"]["mounts"]).is_empty();
-        let missing = self.data["daemon"]["mode"] == "managed"
-            && self.data["prereqs"]["rcloneInstalled"] == false;
-        if !self.data["stale"]["remotes"].is_null()
-            || (!running && !missing)
-            || (!remotes.is_empty() && (mounted || self.view["guideDismissed"] == true))
-        {
+        let steps = steps(&self.data)?;
+        let dismissable = !list(&self.data["remotes"]).is_empty();
+        if dismissable && self.view["guideDismissed"] == true {
             return None;
         }
-        let step = |done: bool, label: &'static str, detail: String| {
-            row()
-                .min_h(px(36.))
-                .child(icon(
-                    if done { "check" } else { "circle" },
-                    16.,
-                    if done { t.green } else { t.accent_light },
-                ))
+        let trailing = row()
+            .child(self.secondary(if dismissable {
+                "Create a mount or browse files"
+            } else {
+                "Connect a remote to begin"
+            }))
+            .when(dismissable, |d| {
+                d.child(self.text_button("dismiss-guide", "Dismiss", cx, |s, _| {
+                    s.view["guideDismissed"] = json!(true)
+                }))
+            });
+        let last = steps.len() - 1;
+        let steps = steps.into_iter().enumerate().map(|(i, step)| {
+            self.setup_step(i, step, cx)
+                .when(i < last, |d| d.border_b_1())
+        });
+        Some(
+            self.card()
+                .flex_none()
+                .overflow_hidden()
+                .child(self.section_header("Get started with LudyRudy")
+                    .py_2().child(trailing))
                 .child(
-                    col()
-                        .flex_1()
-                        .gap_0()
-                        .child(bold(label))
-                        .child(self.muted(detail)),
+                    div()
+                        .px_4()
+                        .py_3()
+                        .border_b_1()
+                        .border_color(t.border)
+                        .child(self.secondary("LudyRudy runs a local rclone engine in the background to connect cloud accounts, encrypt vaults, and mount them as drives.").max_w(px(INTRO_WIDTH))),
                 )
-        };
-        let remote = remotes
-            .first()
-            .map(|r| text(&r["name"]))
-            .unwrap_or_default();
-        let available = storage::mount_type_available(&self.data, "")
-            || storage::mount_type_available(&self.data, "nfsmount");
-        Some(self.card().p_4().gap_3().flex_none()
-            .child(row().justify_between().child(bold("Get started with LudyRudy").text_size(px(15.)))
-                .when(!remotes.is_empty(),|h|h.child(self.button("dismiss-guide","Dismiss",false,cx,|s,_|s.view["guideDismissed"]=json!(true)))))
-            .child(step(running,"rclone engine",if running{format!("rclone {} is running in the background.",string(&self.data["daemon"]["version"]))}else{"Install rclone or choose a custom binary in Settings → Daemon & Security.".into()})
-                .when(!running,|d|d.child(self.button("setup-settings","Open settings",false,cx,|s,cx|{s.section="Daemon & Security";s.navigate("Settings",cx)}))))
-            .child(step(!remotes.is_empty(),"Connect a cloud remote",if remotes.is_empty(){"Link Google Drive, S3, Dropbox, SFTP, or any rclone storage provider.".into()}else{format!("{} configured",remotes.len())})
-                .when(running&&remotes.is_empty(),|d|d.child(self.button("setup-remote","Add remote",true,cx,|s,cx|s.open_remote(Value::Null,cx)))))
-            .child(step(mounted,"Mount a drive or browse files","Create a mount profile to access your remote as a local drive, or open the file browser.".into())
-                .when(available&&!remote.is_empty(),|d|d.child(self.button("setup-drive","New mount",true,cx,move|s,cx|s.open_mount(&remote,Value::Null,cx))))
-                .when(!remotes.is_empty(),|d|d.child(self.button("setup-browser","Open browser",false,cx,|s,cx|s.navigate("Browser",cx))))))
+                .children(steps),
+        )
     }
 
-    pub(crate) fn prerequisites(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn setup_step(&self, index: usize, step: Step, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let transparent = gpui::transparent_black();
+        let (edge, fill, ink, marker_fill, marker_border) = match step.state {
+            StepState::Done => (
+                transparent,
+                transparent,
+                t.green,
+                t.green.opacity(GREEN_SUBTLE),
+                t.green.opacity(GREEN_BORDER),
+            ),
+            StepState::Current => (
+                t.accent_light,
+                t.sunken,
+                t.accent_light,
+                t.accent.opacity(ACCENT_SUBTLE),
+                t.accent.opacity(ACCENT_BORDER),
+            ),
+            StepState::Attention => (
+                t.amber,
+                t.amber.opacity(AMBER_SUBTLE),
+                t.amber,
+                t.amber.opacity(AMBER_SUBTLE),
+                t.amber.opacity(AMBER_BORDER),
+            ),
+            StepState::Upcoming => (
+                transparent,
+                transparent,
+                t.secondary,
+                t.raised,
+                t.border_strong,
+            ),
+        };
+        let marker = row()
+            .justify_center()
+            .flex_none()
+            .size(px(MARKER))
+            .rounded_full()
+            .border_1()
+            .border_color(marker_border)
+            .bg(marker_fill)
+            .text_color(ink)
+            .text_size(px(11.))
+            .font_weight(FontWeight::BOLD)
+            .map(|d| match step.state {
+                StepState::Done => d.child(icon("check", 14., ink)),
+                _ => d.child((index + 1).to_string()),
+            });
+        let primary = matches!(step.state, StepState::Current | StepState::Attention);
+        row()
+            .relative()
+            .gap_3()
+            .px_4()
+            .pl(px(16. + EDGE))
+            .py_3()
+            .border_color(t.border)
+            .bg(fill)
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(EDGE))
+                    .bg(edge),
+            )
+            .child(marker)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(line(LINE, step.title).font_weight(FontWeight::SEMIBOLD))
+                    .child(self.secondary(step.detail).max_w(px(DETAIL_WIDTH))),
+            )
+            .when_some(step.action, |d, (action, label)| {
+                let ink = if primary { t.on_accent } else { t.text };
+                let install = action == Action::InstallBackend;
+                d.child(
+                    self.button(
+                        format!("setup-{index}"),
+                        label,
+                        primary,
+                        cx,
+                        move |s, cx| s.run_setup(action, cx),
+                    )
+                    .when(install, |b| b.child(icon("external-link", 13., ink))),
+                )
+            })
+    }
+
+    fn run_setup(&mut self, action: Action, cx: &mut Context<Self>) {
+        match action {
+            Action::OpenSettings => {
+                self.navigate("Settings", cx);
+                self.section = "Daemon & Security";
+            }
+            Action::AddRemote => self.open_remote(Value::Null, cx),
+            Action::NewMount => self.open_mount("", Value::Null, cx),
+            Action::InstallBackend => {
+                cx.open_url(string(&self.data["prereqs"]["mountBackend"]["installUrl"]))
+            }
+            Action::OpenBrowser => self.navigate("Browser", cx),
+        }
+    }
+
+    /// Local rclone and mount backend status. `mounting_only` is Storage's plain footer line.
+    pub(crate) fn prerequisites(&self, mounting_only: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let t = self.theme;
         let p = &self.data["prereqs"];
         let backend = &p["mountBackend"];
-        let missing = p["rcloneInstalled"] == false && self.data["daemon"]["mode"] == "managed";
-        let needs_mount =
-            backend["available"] == false && !storage::mount_type_available(&self.data, "nfsmount");
-        if p.is_null() || (!needs_mount && !missing && p["platform"] == "win32") {
+        let windows = p["platform"] == "win32";
+        let checks_rclone = !mounting_only && self.data["daemon"]["mode"] != "attached";
+        let missing = checks_rclone && p["rcloneInstalled"] == false;
+        let available = backend["available"] == true;
+        let nfs = storage::mount_type_available(&self.data, "nfsmount")
+            && self.data["daemon"]["mode"] == "managed";
+        let needs_mount = !available && !nfs;
+        if p.is_null() || (!missing && windows && available) {
             return None;
         }
-        let url = text(&backend["installUrl"]);
+        let warning = missing || needs_mount;
         let name = text(&backend["name"]);
-        Some(
-            row()
-                .flex_none()
-                .rounded_md()
-                .p_3()
-                .bg(self.theme.sunken)
-                .child(
-                    col()
-                        .flex_1()
-                        .gap_0()
-                        .child(bold(if missing || needs_mount {
+        let url = text(&backend["installUrl"]);
+        let mut facts = Vec::new();
+        if checks_rclone {
+            facts.push(if missing {
+                "rclone binary missing".to_owned()
+            } else {
+                "rclone installed".into()
+            });
+        }
+        if available && !windows {
+            facts.push(format!("{name} detected"));
+        } else if !available {
+            facts.push(if nfs {
+                "Built-in NFS is available in the mount profile".into()
+            } else {
+                format!("{name} missing")
+            });
+        }
+        let copy = div()
+            .when(!mounting_only, |d| {
+                d.child(
+                    line(
+                        LINE,
+                        if warning {
                             "Local setup"
                         } else {
                             "Local prerequisites ready"
-                        }))
-                        .child(self.muted(format!(
-                            "{}{}",
-                            if missing {
-                                "rclone binary missing. "
-                            } else {
-                                ""
-                            },
-                            string(&backend["details"])
-                        ))),
+                        },
+                    )
+                    .font_weight(FontWeight::BOLD),
                 )
-                .when(needs_mount && !url.is_empty(), |r| {
-                    r.child(self.button(
-                        "install-fuse",
+            })
+            .child(self.secondary(format!("{}.", facts.join(". "))));
+        let plain = move |b: Stateful<Div>| {
+            b.when(mounting_only, |b| {
+                b.border_0()
+                    .px_1()
+                    .bg(gpui::transparent_black())
+                    .text_color(t.secondary)
+            })
+        };
+        let actions = row()
+            .when(needs_mount && !url.is_empty(), |d| {
+                d.child(
+                    plain(self.button(
+                        "install-backend",
                         format!("Install {name}"),
                         false,
                         cx,
                         move |_, cx| cx.open_url(&url),
                     ))
+                    .child(icon(
+                        "external-link",
+                        13.,
+                        if mounting_only { t.secondary } else { t.text },
+                    )),
+                )
+            })
+            .when(warning, |d| {
+                d.child(plain(self.button(
+                    "prereqs-settings",
+                    "Settings",
+                    false,
+                    cx,
+                    |s, cx| {
+                        s.navigate("Settings", cx);
+                        s.section = "Daemon & Security";
+                    },
+                )))
+            });
+        Some(
+            row()
+                .flex_none()
+                .flex_wrap()
+                .justify_between()
+                .gap_x_4()
+                .gap_y_2()
+                .map(|d| {
+                    if mounting_only {
+                        return d.text_size(px(12.)).line_height(px(18.));
+                    }
+                    d.px_4()
+                        .py_2()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(if warning {
+                            t.amber.opacity(AMBER_BORDER)
+                        } else {
+                            t.border
+                        })
+                        .when(warning, |d| d.bg(t.amber.opacity(AMBER_SUBTLE)))
                 })
-                .when(missing || needs_mount, |r| {
-                    r.child(
-                        self.button("prereqs-settings", "Settings", false, cx, |s, cx| {
-                            s.section = "Daemon & Security";
-                            s.navigate("Settings", cx)
-                        }),
-                    )
-                }),
+                .child(copy)
+                .child(actions),
         )
     }
 }

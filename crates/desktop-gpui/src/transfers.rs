@@ -55,20 +55,6 @@ fn location(v: &Value) -> String {
     }
 }
 impl Desktop {
-    fn transfer_chip(&self, label: impl Into<SharedString>) -> Div {
-        let t = self.theme;
-        self.muted(label)
-            .text_size(px(11.))
-            .line_height(px(16.5))
-            .bg(t.raised)
-            .border_1()
-            .border_color(t.border)
-            .rounded_sm()
-            .px_2()
-            .py(px(2.))
-            .flex_none()
-    }
-
     fn unavailable_action(&self, label: &'static str) -> Div {
         let t = self.theme;
         row()
@@ -93,7 +79,7 @@ impl Desktop {
             .child(bold("Bandwidth limit").font_weight(FontWeight::BOLD));
         if selected.is_none() {
             controls = controls.child(
-                self.transfer_chip(
+                self.chip(
                     stats["bwLimit"]
                         .as_str()
                         .filter(|s| !s.is_empty())
@@ -172,7 +158,7 @@ impl Desktop {
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(15.)),
                 )
-                .child(self.transfer_chip(format!("{} active · {errors} errors", active.len()))),
+                .child(self.chip(format!("{} active · {errors} errors", active.len()))),
         );
         if active.is_empty() {
             card = card.child(self.muted("No active transfers.").p_4());
@@ -228,13 +214,10 @@ impl Desktop {
                 .border_0()
                 .into_any_element()
         } else {
-            self.button("reset", "", false, cx, |s, cx| {
+            self.quiet_button("reset", None, "", true, cx, |s, cx| {
                 s.invoke("resetStats", json!([]), cx)
             })
             .aria_label("Reset stats")
-            .bg(gpui::transparent_black())
-            .border_color(gpui::transparent_black())
-            .text_color(self.theme.secondary)
             .child(icon("rotate-ccw", 14., self.theme.accent_light))
             .child("Reset stats")
             .into_any_element()
@@ -279,16 +262,21 @@ impl Desktop {
                     .child(reset),
             )
             .child(self.history(jobs, cx));
-        row()
+        let page = row()
             .id("transfers-page")
-            .size_full()
+            .flex_1()
+            .min_h_0()
+            // Extend over the page margins, so the scrollbar sits at the window's edge.
+            .my(px(-frame::PAGE_MARGIN))
+            .mr(px(-frame::PAGE_MARGIN))
+            .py(px(frame::PAGE_MARGIN))
+            .pr(px(frame::PAGE_MARGIN))
             .gap_3()
             .items_start()
-            .overflow_y_scroll()
             .when(stacked, |d| d.flex_col())
             .child(main.when(stacked, |d| d.flex_none().w_full()))
-            .child(self.saved_jobs(stacked, cx).when(stacked, |d| d.w_full()))
-            .into_any_element()
+            .child(self.saved_jobs(stacked, cx).when(stacked, |d| d.w_full()));
+        self.scroll(page).into_any_element()
     }
 }
 #[cfg(test)]

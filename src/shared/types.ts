@@ -7,7 +7,7 @@ export type UpdateStatus =
   | { state: 'checking' }
   | { state: 'up-to-date'; checkedAt: string }
   | { state: 'available'; version: string; nightly: boolean }
-  | { state: 'downloading'; version: string; nightly: boolean; percent: number }
+  | { state: 'downloading'; version: string; nightly: boolean; percent: number; bytes?: { received: number; total: number } }
   | { state: 'ready'; version: string; nightly: boolean }
   | { state: 'error'; message: string };
 

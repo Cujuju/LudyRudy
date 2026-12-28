@@ -1,7 +1,19 @@
+mod button;
+mod dialog;
 mod field;
+mod form;
+mod scrollbar;
+mod select;
 mod typography;
 use super::*;
+pub(crate) use button::{BUTTON_GROUP, Tint};
 pub(crate) use field::Selection;
+pub(crate) use form::{
+    ACCENT_BORDER, ACCENT_SUBTLE, AMBER_BORDER, AMBER_SUBTLE, Addon, GREEN_BORDER, GREEN_SUBTLE,
+    LINE, line, sentence,
+};
+pub(crate) use scrollbar::Scroll;
+pub(crate) use select::{Choice, Chosen, SelectState};
 pub(crate) const MONO: &str = if cfg!(windows) {
     "Consolas"
 } else if cfg!(target_os = "macos") {
@@ -10,8 +22,14 @@ pub(crate) const MONO: &str = if cfg!(windows) {
     "Liberation Mono"
 };
 pub(crate) use typography::{
-    display_text, section_heading, settings_heading, sidebar_group, title,
+    display_text, panel_heading, section_heading, settings_heading, sidebar_group, title,
 };
+// tokens.css values shared by controls.
+pub(crate) const TOGGLE_HEIGHT: f32 = 20.;
+// --color-nav-hover: surface-input at 45%.
+pub(crate) const NAV_HOVER_SHARE: f32 = 0.45;
+// --opacity-disabled.
+pub(crate) const DISABLED_OPACITY: f32 = 0.55;
 pub(crate) fn row() -> Div {
     div().flex().items_center().gap(px(8.))
 }
@@ -94,6 +112,8 @@ impl Desktop {
     pub(crate) fn dismiss_top(&mut self) {
         if self.view["record"]["picker"].is_object() {
             self.close_picker()
+        } else if self.view["catalog"] == true {
+            self.close_catalog()
         } else {
             self.dismiss()
         }
@@ -108,148 +128,24 @@ impl Desktop {
             .border_color(self.theme.border)
             .bg(self.theme.surface)
     }
-    pub(crate) fn button(
-        &self,
-        id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
-        primary: bool,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        let t = self.theme;
-        let label = label.into();
-        row()
-            .id(id.into())
-            .focusable()
-            .tab_stop(true)
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .justify_center()
-            .flex_none()
-            .h(px(32.))
-            .px_3()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .border_1()
-            .border_color(if primary { t.accent } else { t.border_strong })
-            .bg(if primary { t.accent } else { t.input })
-            .text_color(if primary { t.on_accent } else { t.text })
-            .when(primary, |s| s.font_weight(FontWeight::SEMIBOLD))
-            .hover(move |s| {
-                s.bg(if primary {
-                    Hsla::from(t.accent.to_rgb().blend(t.text.opacity(0.1).into()))
-                } else {
-                    t.hover
-                })
-            })
-            .focus_visible(move |s| s.shadow(t.focus_ring()))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                action(s, cx);
-                cx.notify()
-            }))
-            .when(!label.is_empty(), |b| b.child(label))
+    // Electron `.banner`: amber notice, or red feedback for errors.
+    pub(crate) fn banner(&self, message: impl Into<SharedString>, error: bool) -> Div {
+        self.banner_frame(error).child(message.into())
     }
-
-    pub(crate) fn icon_button(
-        &self,
-        id: impl Into<SharedString>,
-        icon_name: &str,
-        label: impl Into<SharedString>,
-        primary: bool,
-        cx: &mut Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Stateful<Div> {
-        let color = if primary {
-            self.theme.on_accent
+    pub(crate) fn banner_frame(&self, error: bool) -> Div {
+        let t = self.theme;
+        let (tone, border, fill) = if error {
+            (t.red, 0.45, 0.16)
         } else {
-            self.theme.text
+            (t.amber, AMBER_BORDER, AMBER_SUBTLE)
         };
-        self.button(id, label, primary, cx, action)
-            .flex_row_reverse()
-            .child(icon(icon_name, 14., color))
-    }
-
-    pub(crate) fn drawer(
-        &self,
-        title: &str,
-        body: AnyElement,
-        footer: AnyElement,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = self.theme;
-        let busy = self.panel.is_some_and(|p| self.pending.contains(p));
         div()
-            .id("scrim")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .justify_end()
-            .p_3()
-            .bg(t.sunken.opacity(0.78))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if !busy {
-                    s.dismiss_top();
-                    cx.notify()
-                }
-            }))
-            .child(
-                self.card()
-                    .id("drawer")
-                    .track_focus(&self.drawer_focus)
-                    .tab_group()
-                    .tab_stop(false)
-                    .role(Role::Dialog)
-                    .aria_label(title.to_owned())
-                    .w(px(530.))
-                    .bg(t.raised)
-                    .border_color(t.border_strong)
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        row()
-                            .p_4()
-                            .justify_between()
-                            .border_b_1()
-                            .border_color(t.border)
-                            .child(
-                                div()
-                                    .text_size(px(19.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(title.to_owned()),
-                            )
-                            .child(self.button("close-drawer", "×", false, cx, move |s, _| {
-                                if !busy {
-                                    s.dismiss_top()
-                                }
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("drawer-body")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px_5()
-                            .py_4()
-                            .child(body),
-                    )
-                    .when_some(self.error.clone(), |d, e| {
-                        d.child(div().px_5().text_color(t.red_light).child(e))
-                    })
-                    .child(
-                        div()
-                            .border_t_1()
-                            .border_color(t.border)
-                            .p_4()
-                            .child(footer),
-                    )
-                    .child(
-                        div()
-                            .id("drawer-end")
-                            .track_focus(&self.drawer_end)
-                            .tab_stop(false),
-                    ),
-            )
-            .into_any_element()
+            .rounded(px(4.))
+            .px_3()
+            .py_2()
+            .border_1()
+            .border_color(tone.opacity(border))
+            .bg(tone.opacity(fill))
+            .when(error, |d| d.text_color(t.red_light))
     }
 }

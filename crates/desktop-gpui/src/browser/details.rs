@@ -21,7 +21,7 @@ impl Desktop {
         entry: &Rc<Entry>,
         managed: bool,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         let t = self.theme;
         let data = &entry.data;
         let name = text(&data["name"]);
@@ -59,6 +59,7 @@ impl Desktop {
                 }),
             );
         }
+        let (rename, delete) = (t.icon_tint(), t.danger_tint());
         let draft = json!({"base":reference,"path":data["path"]});
         let method = if entry.folder {
             "moveDirectory"
@@ -72,31 +73,31 @@ impl Desktop {
         };
         actions = actions
             .child(
-                self.button("rename", "", false, cx, move |s, _| {
+                self.bare_button("rename", "Rename or move", rename, cx, move |s, _| {
                     s.edit_panel(method, draft.clone())
                 })
-                .aria_label("Rename or move")
                 .size(px(32.))
-                .px_0()
                 .bg(t.raised)
                 .border_color(t.border)
-                .child(icon("pencil", 15., t.text)),
+                .child(rename.icon("pencil", 15.)),
             )
             .child(
-                self.confirm_action(
+                self.bare_button(
                     "delete-entry",
-                    "",
-                    question,
-                    if entry.folder { "purge" } else { "deleteFile" },
-                    json!([reference]),
+                    "Delete",
+                    delete,
                     cx,
+                    crate::storage::controls::confirm(
+                        "",
+                        question,
+                        if entry.folder { "purge" } else { "deleteFile" },
+                        json!([reference]),
+                    ),
                 )
-                .aria_label("Delete")
                 .size(px(32.))
-                .px_0()
                 .bg(t.raised)
                 .border_color(t.border)
-                .child(icon("trash-2", 15., t.red_light)),
+                .child(delete.icon("trash-2", 15.)),
             );
         let kind = list(&self.data["remotes"])
             .iter()
@@ -222,6 +223,6 @@ impl Desktop {
                     .rounded(px(10.)),
             );
         }
-        pane
+        self.inspector(pane)
     }
 }

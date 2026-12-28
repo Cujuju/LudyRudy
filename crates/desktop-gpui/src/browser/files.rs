@@ -8,7 +8,7 @@ impl Desktop {
             "Rename or move"
         };
         let body = col().child(self.labeled("path", "Path on this remote", "", cx));
-        self.editor(title, body, title, cx, Self::submit_path)
+        self.editor(title, "", body, title, true, cx, Self::submit_path)
     }
     pub(crate) fn submit_path(&mut self, cx: &mut Context<Self>) {
         let Some(method @ ("mkdir" | "moveFile" | "moveDirectory")) = self.panel else {
@@ -126,6 +126,7 @@ impl Desktop {
         }
         self.drawer(
             "Upload files",
+            "",
             body.into_any_element(),
             actions.into_any_element(),
             cx,

@@ -1,3 +1,4 @@
+use super::form::group_focus;
 use super::*;
 mod layout;
 mod native;
@@ -84,7 +85,7 @@ impl Desktop {
         };
         let pointer = geometry.clone();
         let keyboard = geometry.clone();
-        let search = matches!(key, "filter" | "log-search");
+        let search = matches!(key, "filter" | "log-search" | "folderFilter");
         let search_icon = 14.;
         let inset = if search { 12. + search_icon + 8. } else { 12. };
         let key = id.clone();
@@ -146,7 +147,13 @@ impl Desktop {
             .bg(t.input)
             .border_1()
             .border_color(t.border_strong)
-            .focus(move |s| s.border_color(t.accent_light))
+            .when(focused, |d| {
+                if search {
+                    group_focus(d, t)
+                } else {
+                    d.shadow(t.focus_ring())
+                }
+            })
             .overflow_hidden()
             .whitespace_nowrap()
             .cursor_text()

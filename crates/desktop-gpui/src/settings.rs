@@ -40,93 +40,96 @@ fn method(section: &str) -> &'static str {
     }
 }
 impl Desktop {
-    pub(crate) fn toggle(
-        &self,
-        key: &'static str,
-        label: &'static str,
-        checked: bool,
-    ) -> Stateful<Div> {
-        let t = self.theme;
-        row()
-            .id(key)
-            .role(Role::Switch)
-            .aria_label(label)
-            .aria_toggled(checked.into())
-            .focusable()
-            .tab_stop(true)
-            .cursor_pointer()
-            .flex_none()
-            .w(px(34.))
-            .h(px(20.))
-            .rounded_full()
-            .border_1()
-            .border_color(t.border_strong)
-            .p(px(2.))
-            .bg(t.input)
-            .focus_visible(move |d| d.shadow(t.focus_ring()))
-            .when(checked, |d| {
-                d.justify_end()
-                    .bg(t.accent.opacity(0.14))
-                    .border_color(t.accent.opacity(0.52))
-            })
-            .child(div().size(px(14.)).rounded_full().bg(if checked {
-                t.accent_light
-            } else {
-                t.secondary
-            }))
-    }
     pub(crate) fn setting(
         &self,
         section: &'static str,
         key: &'static str,
         label: &'static str,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let checked = self.data["settings"][section][key] == true;
-        row().justify_between().min_h(px(32.)).child(label).child(
-            self.toggle(key, label, checked)
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.invoke(method(section), json!([{(key):!checked}]), cx);
-                    cx.notify()
-                })),
-        )
+        self.toggle_row(key, label, checked, cx, move |s, cx| {
+            s.invoke(method(section), json!([{(key):!checked}]), cx)
+        })
+        .into_any_element()
     }
-    pub(crate) fn options_row(
+    /// `.setting-row`: a label on the left and its control on the right.
+    pub(crate) fn setting_row(&self, label: impl IntoElement, control: impl IntoElement) -> Div {
+        row().gap_4().justify_between().child(label).child(control)
+    }
+    /// `.setting-row-copy`: a label over 11px help that wraps at 60 characters.
+    pub(crate) fn setting_copy(
+        &self,
+        label: impl IntoElement,
+        help: impl Into<SharedString>,
+    ) -> Div {
+        // 60ch in 11px Segoe UI.
+        const HELP_WIDTH: f32 = 356.;
+        const COPY_BASIS: f32 = 240.;
+        col()
+            .gap(px(2.))
+            .flex_1()
+            .flex_basis(px(COPY_BASIS))
+            .min_w_0()
+            .child(label)
+            .child(
+                self.secondary(help)
+                    .text_size(px(11.))
+                    .line_height(px(16.5))
+                    .max_w(px(HELP_WIDTH)),
+            )
+    }
+    pub(crate) fn setting_select(
         &self,
         section: &'static str,
         key: &'static str,
         label: &'static str,
         options: &[(&'static str, &'static str)],
         cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let choices = options
+            .iter()
+            .map(|&(v, name)| Choice::new(v, name))
+            .collect();
+        let current = string(&self.data["settings"][section][key]);
+        let control = self.select(key, label, current, choices, cx, move |s, value, cx| {
+            s.invoke(method(section), json!([{(key):value}]), cx)
+        });
+        self.setting_row(label, control).into_any_element()
+    }
+    /// A Settings panel: header with an optional chip, then rows separated by rules.
+    pub(crate) fn preferences(
+        &self,
+        heading: &'static str,
+        chip: Option<Div>,
+        rows: Vec<AnyElement>,
     ) -> Div {
-        let selected = &self.data["settings"][section][key];
-        row()
-            .flex_wrap()
-            .justify_between()
-            .child(label)
+        const HEADER_HEIGHT: f32 = 48.;
+        let border = self.theme.border;
+        self.card()
+            .flex_none()
             .child(
                 row()
-                    .flex_wrap()
-                    .gap_1()
-                    .children(options.iter().map(|&(v, name)| {
-                        self.button(
-                            format!("{key}-{v}"),
-                            name,
-                            *selected == v,
-                            cx,
-                            move |s, cx| s.invoke(method(section), json!([{(key):v}]), cx),
-                        )
+                    .min_h(px(HEADER_HEIGHT))
+                    .gap_3()
+                    .px_4()
+                    .py_2()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(panel_heading(heading))
+                    .children(chip),
+            )
+            .child(
+                col()
+                    .p_4()
+                    .children(rows.into_iter().enumerate().map(|(i, child)| {
+                        div()
+                            .min_w_0()
+                            .when(i > 0, |d| d.pt_3().border_t_1().border_color(border))
+                            .child(child)
                     })),
             )
-    }
-    pub(crate) fn preferences(&self, heading: &'static str) -> Div {
-        self.card().flex_none().p_4().gap_3().child(
-            bold(heading)
-                .text_size(px(15.))
-                .pb_3()
-                .border_b_1()
-                .border_color(self.theme.border),
-        )
     }
     fn hero(&self, height: f32) -> Div {
         let t = self.theme;
@@ -214,8 +217,13 @@ impl Desktop {
             .id(self.section)
             .flex_1()
             .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
+            .min_h_0()
+            .when(!narrow, |d| d.self_stretch())
+            // Extend over the page margins, so the scrollbar sits at the window's edge.
+            .my(px(-frame::PAGE_MARGIN))
+            .mr(px(-frame::PAGE_MARGIN))
+            .py(px(frame::PAGE_MARGIN))
+            .pr(px(frame::PAGE_MARGIN))
             .child(settings_heading(self.section).my_1().flex_none());
         for (label, name, group, caption) in SECTIONS {
             let active = self.section == label;
@@ -242,11 +250,12 @@ impl Desktop {
                     .rounded_md()
                     .gap_3()
                     .text_color(if active { t.accent_text() } else { t.secondary })
-                    .child(icon(
-                        name,
-                        16.,
-                        if active { t.accent_text() } else { t.secondary },
-                    ))
+                    .group(BUTTON_GROUP)
+                    .child(if active {
+                        icon(name, 16., t.accent_text())
+                    } else {
+                        t.quiet().icon(name, 16.)
+                    })
                     .child(label)
                     .when(active, |d| {
                         d.bg(t.accent.opacity(0.14)).shadow(vec![
@@ -258,7 +267,7 @@ impl Desktop {
                     .when(!active, |d| {
                         d.hover(move |d| d.bg(t.input.opacity(0.45)).text_color(t.text))
                     })
-                    .focus_visible(move |s| s.shadow(t.focus_ring()))
+                    .focus_visible(move |s| s.shadow(t.focus_ring_on(t.background)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.section = label;
                         s.dismiss();
@@ -269,7 +278,7 @@ impl Desktop {
                 content = content.child(
                     self.hero(110.)
                         .child(icon(name, 32., t.accent_text()))
-                        .child(bold(caption).text_size(px(15.))),
+                        .child(panel_heading(caption)),
                 );
             }
         }
@@ -297,26 +306,8 @@ impl Desktop {
             "Daemon & Security" => self.daemon_preferences(cx),
             "Notifications" => self.notification_settings(cx),
             "Updates" => self.update_preferences(cx),
-            "About" => self
-                .preferences("About LudyRudy")
-                .child(self.property("Version", version))
-                .child(self.property("rclone", text(&self.data["daemon"]["version"])))
-                .child(self.property(
-                    "Platform",
-                    format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH),
-                ))
-                .child(self.property("License", "MIT")),
-            _ => self
-                .preferences("Window behavior")
-                .when(!self.demo && profile::login::supported(), |d| {
-                    d.child(self.setting("general", "launchAtLogin", "Launch at login", cx))
-                        .when(cfg!(target_os="macos") && self.data["settings"]["general"]["launchAtLogin"] == true, |d| {
-                            d.child(self.muted("If macOS requests approval, allow LudyRudy in System Settings → General → Login Items."))
-                        })
-                })
-                .child(self.setting("general", "startMinimized", "Start minimized", cx))
-                .child(self.setting("general", "closeToTray", "Close to tray", cx))
-                .child(self.setting("general", "minimizeToTray", "Minimize to tray", cx)),
+            "About" => self.about(),
+            _ => self.window_behavior(cx),
         });
         row()
             .size_full()
@@ -324,7 +315,73 @@ impl Desktop {
             .items_start()
             .gap(px(CARD_GAP))
             .child(nav)
-            .child(content)
+            .child(self.scroll(content))
             .into_any_element()
+    }
+    fn window_behavior(&self, cx: &mut Context<Self>) -> Div {
+        let mut rows = Vec::new();
+        if !self.demo && profile::login::supported() {
+            rows.push(self.setting("general", "launchAtLogin", "Launch at login", cx));
+            if cfg!(target_os = "macos")
+                && self.data["settings"]["general"]["launchAtLogin"] == true
+            {
+                rows.push(self.secondary("If macOS requests approval, allow LudyRudy in System Settings → General → Login Items.").into_any_element());
+            }
+        }
+        for (key, label) in [
+            ("startMinimized", "Start minimized"),
+            (
+                "closeToTray",
+                if cfg!(target_os = "macos") {
+                    "Close to menu bar"
+                } else {
+                    "Close to tray"
+                },
+            ),
+            (
+                "minimizeToTray",
+                if cfg!(target_os = "macos") {
+                    "Minimize to menu bar"
+                } else {
+                    "Minimize to tray"
+                },
+            ),
+        ] {
+            rows.push(self.setting("general", key, label, cx));
+        }
+        self.preferences("Window behavior", None, rows)
+    }
+    fn about(&self) -> Div {
+        // The renderer sizes this column to its widest label, "Platform".
+        const LABEL_WIDTH: f32 = 51.;
+        // Named as in Node's `process.arch`, like `prereqs::PLATFORM`.
+        const ARCH: &str = match std::env::consts::ARCH.as_bytes() {
+            b"x86_64" => "x64",
+            b"aarch64" => "arm64",
+            _ => std::env::consts::ARCH,
+        };
+        let rclone = self.data["daemon"]["version"]
+            .as_str()
+            .or(self.data["prereqs"]["rcloneVersion"].as_str())
+            .unwrap_or("Unavailable");
+        let rows = [
+            ("Version", VERSION.to_owned(), true),
+            ("Build", env!("LUDYRUDY_BUILD_ID").to_owned(), true),
+            ("rclone", rclone.to_owned(), true),
+            (
+                "Platform",
+                format!("{} / {}", ludyrudy_core::prereqs::PLATFORM, ARCH),
+                true,
+            ),
+            ("License", "MIT".to_owned(), false),
+        ]
+        .map(|(label, value, mono)| {
+            row()
+                .gap_3()
+                .child(self.secondary(label).w(px(LABEL_WIDTH)).flex_none())
+                .child(div().when(mono, |d| d.font_family(MONO)).child(value))
+                .into_any_element()
+        });
+        self.preferences("About LudyRudy", None, rows.into())
     }
 }

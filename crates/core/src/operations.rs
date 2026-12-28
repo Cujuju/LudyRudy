@@ -30,6 +30,11 @@ pub(crate) fn valid_directory(remote: &str, path: &str, windows: bool) -> bool {
         && paths::relative(path, true, windows).is_ok_and(|canonical| canonical == path)
 }
 
+/// Whether rclone accepts `name` for a remote. Windows reserves single letters for drives.
+pub fn valid_remote_name(name: &str, windows: bool) -> bool {
+    paths::valid(name, windows)
+}
+
 pub async fn quota(client: &Client, remote: &Value, windows: bool) -> Reply {
     let name = paths::remote(remote, windows)?;
     let q = client

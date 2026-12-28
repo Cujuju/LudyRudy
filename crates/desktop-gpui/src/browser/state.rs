@@ -167,10 +167,7 @@ impl Desktop {
         }
     }
     pub(crate) fn overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.view["record"]["picker"].is_object() {
-            return Some(self.picker_dialog(cx));
-        }
-        Some(match self.panel? {
+        let drawer = match self.panel? {
             "saveJob" => self.job_editor(cx),
             "uploadFiles" => self.upload_conflicts(cx),
             "saveMountProfile" => self.mount_editor(cx),
@@ -180,6 +177,16 @@ impl Desktop {
             method @ ("deleteJob" | "deleteRemote" | "deleteMountProfile" | "bindProfile"
             | "runJob" | "unmountAll" | "deleteFile" | "purge") => self.confirmation(method, cx),
             _ => return None,
-        })
+        };
+        Some(drawer)
+    }
+    /// The modal above a drawer. Unlike the drawer, it covers the title bar.
+    pub(crate) fn modal_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.panel?;
+        if self.view["record"]["picker"].is_object() {
+            Some(self.picker_dialog(cx))
+        } else {
+            (self.view["catalog"] == true).then(|| self.provider_catalog(cx))
+        }
     }
 }
