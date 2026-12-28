@@ -135,7 +135,12 @@ impl Render for Desktop {
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 let k = &e.keystroke;
                 match k.key.as_str() {
-                    "tab" => s.advance_focus(k.modifiers.shift, w, cx),
+                    "tab" => {
+                        if string(&s.view["dropdown"]).starts_with("select-") {
+                            s.view["dropdown"] = Value::Null;
+                        }
+                        s.advance_focus(k.modifiers.shift, w, cx);
+                    }
                     "escape" if s.view["dropdown"].is_string() => s.view["dropdown"] = Value::Null,
                     "escape" if s.panel.is_some_and(|p| !s.pending.contains(p)) => s.dismiss_top(),
                     "b" if (k.modifiers.control || k.modifiers.platform)

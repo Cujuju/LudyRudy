@@ -10,9 +10,9 @@ pub(crate) use cujuju_ui::controls::{ScrollArea as Scroll, button_from};
 pub(crate) use field::Selection;
 pub(crate) use form::{
     ACCENT_BORDER, ACCENT_SUBTLE, AMBER_BORDER, AMBER_SUBTLE, Addon, GREEN_BORDER, GREEN_SUBTLE,
-    LINE, line, sentence,
+    INNER_HEIGHT, LINE, line, sentence,
 };
-pub(crate) use select::{Choice, Chosen, SelectState};
+pub(crate) use select::{Choice, Chosen};
 pub(crate) const MONO: &str = if cfg!(windows) {
     "Consolas"
 } else if cfg!(target_os = "macos") {
