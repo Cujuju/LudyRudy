@@ -49,6 +49,9 @@ pub fn init(cx: &mut App) -> std::io::Result<()> {
         .worker_threads(WORKERS)
         .enable_all()
         .build()?;
+    // Workers wake GPUI tasks from their own threads, which the test scheduler otherwise fails.
+    #[cfg(test)]
+    cx.background_executor().allow_parking();
     cx.set_global(TokioBridge(Some(runtime)));
     Ok(())
 }
@@ -64,4 +67,16 @@ pub fn spawn<R: Send + 'static>(
         .expect("the runtime lives until the app drops");
     let work = AbortOnDrop(runtime.spawn(future));
     cx.background_executor().spawn(work)
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn late_worker_can_wake_a_gpui_task(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| init(cx).unwrap());
+    let (release, released) = tokio::sync::oneshot::channel();
+    let work = cx.update(|cx| spawn(cx, released));
+    // Poll the join handle first, so completion must wake it from the worker's thread.
+    cx.run_until_parked();
+    release.send(()).unwrap();
+    work.await.unwrap().unwrap();
 }
