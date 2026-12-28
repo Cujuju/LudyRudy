@@ -20,19 +20,18 @@ const TILES: [(&str, u32, u32); 6] = [
 
 impl Desktop {
     fn advance_focus(&self, reverse: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if reverse {
+        if self.panel.is_some() {
+            cujuju_ui::modal::cycle_panel_focus(
+                &self.drawer_focus,
+                &self.drawer_end,
+                reverse,
+                w,
+                cx,
+            );
+        } else if reverse {
             w.focus_prev(cx)
         } else {
             w.focus_next(cx)
-        }
-        if self.panel.is_some() && !self.drawer_focus.contains_focused(w, cx) {
-            if reverse {
-                w.focus(&self.drawer_end, cx);
-                w.focus_prev(cx)
-            } else {
-                w.focus(&self.drawer_focus, cx);
-                w.focus_next(cx)
-            }
         }
     }
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {

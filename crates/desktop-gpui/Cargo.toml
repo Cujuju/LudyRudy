@@ -9,7 +9,7 @@ publish.workspace = true
 captures = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
-cujuju-ui = { git = "https://github.com/Cujuju/gpui-toolkit", rev = "6d103b683531d8a4f620e3c232cc1d71bf723eb0" }
+cujuju-ui = { git = "https://github.com/Cujuju/gpui-toolkit", rev = "ba129508301dbd8f0959a9cf3c10b956a77925dc" }
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "webp"] }
