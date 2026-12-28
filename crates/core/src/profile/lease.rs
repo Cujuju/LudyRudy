@@ -1,3 +1,7 @@
+mod orphan;
+pub(crate) use orphan::Orphan;
+use orphan::Session;
+
 use super::write_atomic;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -160,12 +164,17 @@ fn dead(pid: u32) -> bool {
         && std::io::Error::last_os_error().raw_os_error() == Some(ESRCH)
 }
 
+fn pid(value: &Value) -> Option<u32> {
+    value
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|pid| *pid > 0)
+}
+fn dead_pid(value: &Value) -> bool {
+    pid(value).is_some_and(dead)
+}
+
 fn stale(current: &Value, old: &Value) -> bool {
-    let dead_pid = |v: &Value| {
-        v.as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .is_some_and(|pid| pid > 0 && dead(pid))
-    };
     old["token"].is_string()
         && current["machine"] == old["machine"]
         && ((old["boot"].is_string() && old["boot"] != current["boot"])
@@ -174,40 +183,46 @@ fn stale(current: &Value, old: &Value) -> bool {
                 && (old["childPid"].is_null() || dead_pid(&old["childPid"]))))
 }
 
+async fn new_record(owner: &str) -> Result<Value, String> {
+    for attempt in 0..IDENTITY_ATTEMPTS {
+        if attempt > 0 {
+            tokio::time::sleep(RETRY).await
+        }
+        if let Some((machine, boot, namespace)) = identity().await
+            && !machine.trim().is_empty()
+            && !boot.trim().is_empty()
+        {
+            return Ok(
+                json!({"machine":hash(&machine),"boot":hash(&boot),"pidNamespace":hash(&namespace),
+                "owner":owner,"pid":std::process::id(),"childPid":null,"token":uuid::Uuid::new_v4().to_string()}),
+            );
+        }
+    }
+    Err("Could not verify the local machine and boot identity for the rclone config lock. Try again.".into())
+}
+
+fn lock_path(config: &Path) -> PathBuf {
+    let mut lock = config.as_os_str().to_owned();
+    lock.push(".ludyrudy.lock");
+    PathBuf::from(lock)
+}
+
 pub(crate) struct Lease {
     pub path: PathBuf,
     lock: PathBuf,
     record: Value,
+    session: Option<Session>,
 }
 impl Lease {
     pub async fn acquire(path: &Path, owner: &str) -> Result<Self, String> {
-        let mut identity_record = None;
-        for attempt in 0..IDENTITY_ATTEMPTS {
-            if attempt > 0 {
-                tokio::time::sleep(RETRY).await
-            }
-            if let Some((machine, boot, namespace)) = identity().await
-                && !machine.trim().is_empty()
-                && !boot.trim().is_empty()
-            {
-                identity_record = Some(
-                    json!({"machine":hash(&machine),"boot":hash(&boot),"pidNamespace":hash(&namespace),
-                    "owner":owner,"pid":std::process::id(),"childPid":null,"token":uuid::Uuid::new_v4().to_string()}),
-                );
-                break;
-            }
-        }
-        let record=identity_record.ok_or("Could not verify the local machine and boot identity for the rclone config lock. Try again.")?;
-        Self::publish(path, record)
+        Self::publish(path, new_record(owner).await?)
     }
 
     fn publish(path: &Path, record: Value) -> Result<Self, String> {
         let path = canonical(path)?;
         let parent = path.parent().ok_or("Invalid config path.")?;
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let mut lock = path.as_os_str().to_owned();
-        lock.push(".ludyrudy.lock");
-        let lock = PathBuf::from(lock);
+        let lock = lock_path(&path);
         let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
         serde_json::to_writer(&mut file, &record).map_err(|e| e.to_string())?;
         if let Err(e) = fs::hard_link(file.path(), &lock) {
@@ -233,7 +248,12 @@ impl Lease {
             drop(marker);
             let _ = fs::remove_dir(reclaim);
         }
-        Ok(Self { path, lock, record })
+        Ok(Self {
+            path,
+            lock,
+            record,
+            session: None,
+        })
     }
     fn owns(&self) -> bool {
         fs::read(&self.lock)
@@ -247,6 +267,18 @@ impl Lease {
         }
         self.record["childPid"] = json!(pid);
         write_atomic(&self.lock, self.record.to_string().as_bytes())
+    }
+    /// Keep session credentials in the app profile. The config folder may be shared.
+    pub fn remote_control(&mut self, endpoint: &str, auth: &str) -> Result<(), String> {
+        let token = self.record["token"].as_str().unwrap_or_default();
+        self.session = Some(Session::save(
+            &super::dir()?,
+            &self.path,
+            token,
+            endpoint,
+            auth,
+        )?);
+        Ok(())
     }
 }
 impl Drop for Lease {

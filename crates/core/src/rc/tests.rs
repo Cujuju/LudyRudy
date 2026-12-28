@@ -48,7 +48,10 @@ fn endpoint_rules_are_applied_before_connections() {
     );
 }
 
-async fn server(replies: Vec<(&'static str, u16, Value)>) -> (Client, tokio::task::JoinHandle<()>) {
+/// Closes the connection without replying when the status code is 0.
+pub(crate) async fn server(
+    replies: Vec<(&'static str, u16, Value)>,
+) -> (Client, tokio::task::JoinHandle<()>) {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = Client::new(
         &format!("http://{}/base/", server.local_addr().unwrap()),
@@ -76,6 +79,12 @@ async fn server(replies: Vec<(&'static str, u16, Value)>) -> (Client, tokio::tas
             let params: Value = serde_json::from_slice(&body).unwrap();
             if method == "operations/copyfile" {
                 assert_eq!(params["_async"], true)
+            }
+            if method == "options/set" {
+                assert_eq!(params["main"]["LogLevel"], "EMERGENCY")
+            }
+            if code == 0 {
+                continue;
             }
             let json = data.to_string();
             let reply = format!(

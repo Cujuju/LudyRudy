@@ -1,7 +1,7 @@
 //! RC transport. Never include daemon error bodies or request parameters in UI errors.
 mod response;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use reqwest::{StatusCode, Url, redirect::Policy};
 use serde_json::{Value, json};
