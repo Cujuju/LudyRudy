@@ -19,7 +19,7 @@ The same command starts the app when it isn't running. The script detaches first
 
 The detached script:
 1. Waits up to `-GraceSeconds` (default 0) for the app to exit on its own. Pass it when you quit the app gracefully yourself right after starting the script.
-2. Force-stops what is left: the repo's Electron and the link's launcher, with their child processes.
+2. Force-stops what is left: the repo's GPUI (or legacy Electron) process and the link's launcher, with their child processes.
 3. Waits up to 60 s for them to exit, then opens the link. If they are still running, it does not relaunch.
 
 ## Check

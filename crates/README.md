@@ -1,6 +1,6 @@
 # LudyRudy native desktop
 
-The release workflow packages the Rust desktop for revisions containing the native action. The Electron app, its tests and its packaging command remain available as a reference. Follow [#260](https://github.com/Cujuju/LudyRudy/issues/260) for the remaining parity work.
+The Rust + GPUI desktop is LudyRudy's primary application and release target. The legacy Electron app (`src/`), its `:electron` scripts, and its tests are **deprecated** and remain in-tree as a reference. Follow [#260](https://github.com/Cujuju/LudyRudy/issues/260) for remaining cross-platform verification items.
 
 ## Run
 
