@@ -52,11 +52,11 @@ jobs:
       # Exercise each launch path before tests or smoke can download Electron.
       - name: Launch development Electron from a clean install
         if: runner.os == 'Windows'
-        run: pnpm dev --entry=--version
+        run: pnpm dev:electron --entry=--version
         timeout-minutes: 5
       - name: Launch preview Electron from a clean install
         if: runner.os == 'macOS'
-        run: pnpm start --skipBuild --entry=--version
+        run: pnpm start:electron --skipBuild --entry=--version
         timeout-minutes: 5
       - run: pnpm lint
         if: runner.os == 'macOS'
@@ -73,11 +73,11 @@ jobs:
       - run: RCLONE_CONTRACT_REQUIRED=1 pnpm test:contract
         if: runner.os == 'macOS'
         timeout-minutes: 5
-      - run: env -u ELECTRON_RUN_AS_NODE pnpm smoke
+      - run: env -u ELECTRON_RUN_AS_NODE pnpm smoke:electron
         if: runner.os == 'macOS'
       - name: Build Windows installer without rclone
         if: runner.os == 'Windows'
-        run: pnpm package
+        run: pnpm package:electron
       - name: Verify Windows setup leaves rclone for first launch
         if: runner.os == 'Windows'
         timeout-minutes: 5
@@ -97,5 +97,5 @@ jobs:
       - name: Verify Linux first launch
         if: runner.os == 'Linux'
         run: |
-          pnpm package:dir
+          pnpm package:dir:electron
           xvfb-run --auto-servernum node --conditions=cujuju-source scripts/demo/firstLaunch.mts dist/linux-unpacked/ludyrudy

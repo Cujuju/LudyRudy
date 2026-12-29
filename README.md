@@ -67,17 +67,21 @@ LudyRudy runs its own rclone daemon by default. To use one that's already runnin
 
 ## Development
 
-Use Node.js 26 LTS and pnpm at the versions specified in [package.json](package.json). Check out [`solidjs-toolkit`](https://github.com/Cujuju/solidjs-toolkit) next to this repository.
+LudyRudy's primary desktop app is built with **Rust + GPUI** (`crates/core` and `crates/desktop-gpui`). Install the pinned Rust toolchain (`1.100.1`), plus Node.js 26 LTS and pnpm from [package.json](package.json) for packaging and scripts. Check out [`solidjs-toolkit`](https://github.com/Cujuju/solidjs-toolkit) next to this repository when running packaging or legacy Electron checks.
 
 ```sh
-pnpm install --frozen-lockfile   # in both checkouts
-pnpm dev                          # run with hot reload
-pnpm lint && pnpm typecheck && pnpm test
-pnpm smoke                        # build, open every page on fake data, quit
-pnpm package                      # package the app for this system in dist/
+rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+pnpm dev                          # run the GPUI desktop in debug mode
+pnpm demo                         # open the GPUI desktop on isolated in-memory fixtures
+pnpm smoke                        # render all six GPUI pages on a throwaway profile and quit
+pnpm package                      # build native platform installers in dist/
 ```
 
-`pnpm demo` opens the built app on made-up remotes, mounts and jobs served by a fake rclone daemon (`scripts/demo/`), with a throwaway profile. Nothing from your own rclone setup loads.
+See [crates/README.md](crates/README.md) for Cargo verification commands, capture comparisons, and opt-in integration tests.
+
+### Deprecated Electron app
+
+The original Electron + SolidJS app (`src/`) is **deprecated** and remains in the repository as a reference implementation (and for `pnpm screenshots` / `site/`). Its scripts remain available under the `:electron` suffix (`pnpm dev:electron`, `pnpm demo:electron`, `pnpm smoke:electron`, `pnpm package:electron`).
 
 `pnpm screenshots` captures the Dashboard, Storage, Browser, Transfers and Appearance settings from the demo in a dark and a light theme into `docs/images/`. `pnpm release promote` reruns it and merges a PR with any changed images, so they match each stable release. Run either on Windows so drive letters and window controls match the images, with port 5572 free.
 

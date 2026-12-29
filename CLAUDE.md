@@ -1,14 +1,14 @@
 # ludyRudy
 
-Electron + SolidJS desktop manager for rclone. The renderer accesses the main process through the typed preload API. Keep daemon requests and secrets in the main process.
+Rust + GPUI desktop manager for rclone (`crates/core` and `crates/desktop-gpui`). Keep daemon requests and secrets in `ludyrudy-core`. The legacy Electron + SolidJS app (`src/`) is **deprecated** and kept in-tree as a reference and for packaging/website tooling until retired.
 
-Use a sibling `solidjs-toolkit` checkout for linked packages. Checks and release builds use the toolkit's `main`. The [application checks workflow](.github/workflows/app-checks.yml) pins the CI toolchain. Run `pnpm install --frozen-lockfile` in both checkouts. Typecheck, tests, and the app build resolve the toolkit source via `cujuju-source`, so the toolkit checkout needs no build step.
+For the primary GPUI app, use the pinned Rust toolchain (`1.100.1`). Run `cargo +1.100.1 fmt --all -- --check`, `cargo +1.100.1 clippy --workspace --all-targets --locked -- -D warnings`, `cargo +1.100.1 test --workspace --locked`, and `pnpm smoke` before handoff. See [crates/README.md](crates/README.md) for opt-in integration and capture checks.
 
-Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `env -u ELECTRON_RUN_AS_NODE pnpm smoke` before handoff. Smoke uses a disposable profile and a fake rclone daemon. Use `pnpm rclone:fetch` only for the pinned RC contract suite (`RCLONE_CONTRACT_REQUIRED=1 pnpm test:contract`).
+When touching the deprecated Electron app, packaging scripts, or `site/`, use a sibling `solidjs-toolkit` checkout for linked packages (checks and release builds use the toolkit's `main`; [application checks workflow](.github/workflows/app-checks.yml) pins the CI toolchain). Run `pnpm install --frozen-lockfile` in both checkouts. Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `env -u ELECTRON_RUN_AS_NODE pnpm smoke:electron` before handoff. Use `pnpm rclone:fetch` only for the pinned RC contract suite (`RCLONE_CONTRACT_REQUIRED=1 pnpm test:contract`).
 
 Packages exclude rclone. On macOS, Linux, and Windows, the first managed launch downloads and verifies rclone. Subsequent launches reuse the installed copy. Settings → Daemon & Security updates the per-user copy for the next daemon start. Extraction uses system tar.exe on Windows and unzip on macOS/Linux.
 
-For local development with a running rclone daemon, pass `--rclone-endpoint=<url>` after `pnpm dev --`. Set `LUDYRUDY_RCLONE_AUTH` for authenticated attachment using the Basic authentication credential format. Authenticated non-loopback endpoints require HTTPS. Use `pnpm demo` for the isolated fixtures.
+For local development with a running rclone daemon, pass `--rclone-endpoint=<url>` after `pnpm dev --` (or `pnpm dev:electron --` for the deprecated Electron app). Set `LUDYRUDY_RCLONE_AUTH` for authenticated attachment using the Basic authentication credential format. Authenticated non-loopback endpoints require HTTPS. Use `pnpm demo` for isolated GPUI fixtures (`pnpm demo:electron` for Electron).
 
 Track work in [Cujuju/ludyRudy Issues](https://github.com/Cujuju/ludyRudy/issues).
 

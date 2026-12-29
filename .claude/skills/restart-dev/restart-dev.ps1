@@ -33,9 +33,11 @@ if (-not $repo) { Write-Log "$path has no working directory"; exit 1 }
 # The link and handoff task share the launcher prefix and pass different requests.
 $launcherCommand = $shortcut.Arguments -replace '^--headless\s+', '' -replace '\s+-LaunchRequest\s+\S+$', ''
 
-# The repo's Electron (started from the link or a terminal) and the link's launcher processes.
+# The repo's GPUI or legacy Electron app (started from the link or a terminal) and the link's launcher processes.
 function Get-RunningIds {
-    $ids = @(Get-Process electron -ErrorAction Ignore | Where-Object { $_.Path -like "$repo\node_modules\*" } |
+    $ids = @(Get-Process ludyrudy-gpui -ErrorAction Ignore | Where-Object { $_.Path -like "$repo\target\*" } |
+        ForEach-Object { $_.Id })
+    $ids += @(Get-Process electron -ErrorAction Ignore | Where-Object { $_.Path -like "$repo\node_modules\*" } |
         ForEach-Object { $_.Id })
     if ($launcherCommand) {
         $ids += @(Get-CimInstance Win32_Process | Where-Object {

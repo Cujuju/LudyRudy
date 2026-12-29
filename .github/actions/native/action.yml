@@ -34,7 +34,7 @@ runs:
       shell: bash
       working-directory: desktop
       run: |
-        pnpm build
+        pnpm build:electron
         pnpm exec electron-builder --config electron-builder.ts --publish never --config.extraMetadata.version=0.0.0 --config.directories.output=target/electron-upgrade
     - name: Verify signed update round trip with the existing publisher
       working-directory: desktop

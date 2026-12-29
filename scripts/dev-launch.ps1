@@ -84,13 +84,18 @@ function Hide-ElectronShortcut {
 }
 
 function Get-AppWindow {
-    # Only windowed Electron processes count for multi-process repos whose server workers reuse electron.exe.
+    # Match either the native GPUI binary or a windowed legacy Electron process from this repo.
+    $native = @(Get-Process ludyrudy-gpui -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -like "$Project\target\*" -and $_.MainWindowHandle -ne 0 })
+    if ($native.Count) { return $native }
     Get-Process electron -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -like "$Project\node_modules\*" -and $_.MainWindowHandle -ne 0 }
 }
 
 function Get-AppProcess {
     if ($SingleInstance) {
+        $native = @(Get-Process ludyrudy-gpui -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Project\target\*" })
+        if ($native.Count) { return $native }
         return Get-Process electron -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Project\node_modules\*" }
     }
     Get-AppWindow
@@ -100,7 +105,14 @@ function Show-RunningApp {
     $window = Get-AppWindow | Select-Object -First 1
     if ($window) { [void](New-Object -ComObject WScript.Shell).AppActivate($window.Id); return }
     if (-not $SingleInstance) { return }
-    # Hidden in the tray: trigger Electron's second-instance handler so the running app shows its window.
+    # Hidden in the tray: trigger the running app's second-instance activation handler.
+    $native = Get-Process ludyrudy-gpui -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -like "$Project\target\*" } |
+        Select-Object -First 1
+    if ($native -and $native.Path) {
+        Start-Process -FilePath $native.Path -WorkingDirectory $Project
+        return
+    }
     $main = Get-CimInstance Win32_Process -Filter "Name = 'electron.exe'" |
         Where-Object { $_.ExecutablePath -like "$Project\node_modules\*" -and $_.CommandLine -notmatch '--type=' } |
         Select-Object -First 1
