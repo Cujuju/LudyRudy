@@ -15,6 +15,25 @@ type Change = unsafe extern "C" fn(Object, Selector, *mut Object) -> ObjcBool;
 const NOT_REGISTERED: isize = 0;
 const ENABLED: isize = 1;
 const REQUIRES_APPROVAL: isize = 2;
+const NOT_FOUND: isize = 3;
+
+fn registered(status: isize) -> Result<bool, String> {
+    match status {
+        // A fresh bundle can report notFound until its first successful registration.
+        NOT_REGISTERED | NOT_FOUND => Ok(false),
+        ENABLED | REQUIRES_APPROVAL => Ok(true),
+        _ => Err("Unknown macOS login item status.".into()),
+    }
+}
+
+#[test]
+fn fresh_bundle_can_register_without_overriding_pending_approval() {
+    assert_eq!(registered(NOT_FOUND), Ok(false));
+    assert_eq!(registered(NOT_REGISTERED), Ok(false));
+    assert_eq!(registered(ENABLED), Ok(true));
+    assert_eq!(registered(REQUIRES_APPROVAL), Ok(true));
+    assert!(registered(-1).is_err());
+}
 
 #[link(name = "ServiceManagement", kind = "framework")]
 #[link(name = "objc")]
@@ -62,11 +81,7 @@ pub(super) fn apply(enable: bool) -> Result<(), String> {
         if service.is_null() {
             return Err("This application cannot register as a macOS login item.".into());
         }
-        let registered = match status(service, sel_registerName(c"status".as_ptr())) {
-            NOT_REGISTERED => false,
-            ENABLED | REQUIRES_APPROVAL => true,
-            _ => return Err("macOS could not find the LudyRudy application bundle.".into()),
-        };
+        let registered = registered(status(service, sel_registerName(c"status".as_ptr())))?;
         if registered == enable {
             return Ok(());
         }
