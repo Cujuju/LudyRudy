@@ -135,6 +135,7 @@ impl Overlay {
             .child(
                 div()
                     .id("clear")
+                    .aria_label("Clear all notifications")
                     .role(Role::Button)
                     .cursor_pointer()
                     .text_color(if console {
@@ -195,6 +196,7 @@ impl Overlay {
                             .child(
                                 row()
                                     .id(("line", id))
+                                    .aria_label(message.clone())
                                     .role(Role::Button)
                                     .cursor_pointer()
                                     .min_w_0()

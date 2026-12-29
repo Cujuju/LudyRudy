@@ -1,4 +1,6 @@
 mod feedback;
+mod layer;
+use layer::layer;
 mod sidebar;
 #[cfg(test)]
 mod tests;
@@ -7,6 +9,8 @@ mod titlebar;
 use super::*;
 use gpui::{ClickEvent, KeyDownEvent, WindowAppearance, linear_color_stop, linear_gradient, white};
 pub(crate) use titlebar::Tip;
+#[cfg(test)]
+pub(crate) use titlebar::show_window_controls;
 
 pub(crate) const PAGE_MARGIN: f32 = 12.;
 const TILES: [(&str, u32, u32); 6] = [
@@ -113,13 +117,15 @@ impl Render for Desktop {
                 d.py(px(PAGE_MARGIN)).pr(px(PAGE_MARGIN))
             });
         content = self.feedback(content, cx);
+        let overlay = self.overlay(cx);
+        let covered = overlay.is_some();
         let mut body = div()
             .relative()
             .flex()
             .flex_1()
             .min_h_0()
-            .child(self.sidebar(cx))
-            .child(content.child(page));
+            .child(layer("navigation-layer", covered, self.sidebar(cx)))
+            .child(layer("page-layer", covered, content.child(page)));
         let mut modal = None;
         if self.panel == Some("bandwidthLimit") {
             if self.previous_focus.is_none()
@@ -129,7 +135,7 @@ impl Render for Desktop {
                     Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
                 window.focus(field, cx);
             }
-        } else if let Some(overlay) = self.overlay(cx) {
+        } else if let Some(overlay) = overlay {
             if self.previous_focus.is_none() {
                 self.previous_focus =
                     Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
@@ -137,7 +143,7 @@ impl Render for Desktop {
             }
             modal = self.modal_overlay(cx);
             self.sync_modal_focus(window, cx);
-            body = body.child(overlay);
+            body = body.child(layer("drawer-layer", modal.is_some(), overlay));
         } else if let Some(previous) = self.previous_focus.take() {
             window.focus(&previous, cx);
         }
@@ -181,7 +187,11 @@ impl Render for Desktop {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(self.titlebar(window, cx))
+            .child(layer(
+                "title-layer",
+                modal.is_some(),
+                self.titlebar(window, covered, cx),
+            ))
             .child(body)
             .children(modal)
     }

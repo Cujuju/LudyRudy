@@ -121,13 +121,13 @@ impl Desktop {
                     .border_1()
                     .border_color(t.accent.opacity(0.52))
             });
-        button_from(
+        navigation_button(
             row().id(SharedString::from(key.clone())),
             route.name().to_owned(),
+            selected,
+            0,
         )
-        .into_div()
         .relative()
-        .aria_selected(selected)
         .focus_visible(move |s| s.shadow(t.focus_ring()))
         .min_h(px(ROUTE_HEIGHT))
         .gap_3()

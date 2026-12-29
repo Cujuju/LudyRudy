@@ -17,7 +17,7 @@ impl Render for Tip {
     }
 }
 impl Desktop {
-    pub(super) fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn titlebar(&self, window: &Window, covered: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let state = string(&self.data["daemon"]["state"]);
         let running = state == "running";
@@ -71,32 +71,34 @@ impl Desktop {
                             .h(px(21.))
                             .text_color(t.text),
                     ),
-            )
-            .child(
-                button_from(row().id("build"), title.clone())
-                    .into_div()
-                    .tooltip(move |_, cx| cx.new(|_| Tip(title.clone(), t)).into())
-                    .justify_center()
-                    .size(px(24.))
-                    .rounded_md()
-                    .focus_visible(move |s| s.shadow(t.focus_ring()))
-                    .on_click(cx.listener(|s, _, _, cx| {
+            );
+        let mut daemon = row().gap_0().flex_none().child(
+            button_from(row().id("build"), title.clone())
+                .into_div()
+                .tooltip(move |_, cx| cx.new(|_| Tip(title.clone(), t)).into())
+                .justify_center()
+                .size(px(24.))
+                .rounded_md()
+                .focus_visible(move |s| s.shadow(t.focus_ring()))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if s.panel.is_none() {
                         s.section = "Updates";
                         s.navigate("Settings", cx)
-                    }))
-                    .child(
-                        div()
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(dot)
-                            .when(running, |d| {
-                                d.shadow(vec![
-                                    gpui::BoxShadow::new(px(0.), px(0.), t.green.opacity(0.12))
-                                        .spread_radius(px(4.)),
-                                ])
-                            }),
-                    ),
-            );
+                    }
+                }))
+                .child(
+                    div()
+                        .size(px(8.))
+                        .rounded_full()
+                        .bg(dot)
+                        .when(running, |d| {
+                            d.shadow(vec![
+                                gpui::BoxShadow::new(px(0.), px(0.), t.green.opacity(0.12))
+                                    .spread_radius(px(4.)),
+                            ])
+                        }),
+                ),
+        );
         for (name, label, method) in [
             if running {
                 ("square", "Stop", "stopDaemon")
@@ -120,7 +122,7 @@ impl Desktop {
                 || state == "starting"
                 || self.pending.iter().any(|m| m.ends_with("Daemon"));
             let tint = t.icon_tint();
-            bar = bar.child(
+            daemon = daemon.child(
                 button_from(row().id(label), label)
                     .disabled(busy)
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -155,7 +157,7 @@ impl Desktop {
             );
         }
         let controls = show_window_controls(window.window_decorations());
-        bar = bar.child(
+        bar = bar.child(layer("daemon-layer", covered, daemon)).child(
             div()
                 .mr_4()
                 .when(controls, |d| d.ml_3().w_px().h(px(16.)).bg(t.border)),
@@ -212,7 +214,7 @@ impl Desktop {
     }
 }
 
-fn show_window_controls(decorations: gpui::Decorations) -> bool {
+pub(crate) fn show_window_controls(decorations: gpui::Decorations) -> bool {
     !cfg!(target_os = "macos")
         && !(cfg!(target_os = "linux") && decorations == gpui::Decorations::Server)
 }

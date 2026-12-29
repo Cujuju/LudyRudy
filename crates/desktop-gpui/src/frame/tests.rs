@@ -129,3 +129,40 @@ fn dashboard_quota_does_not_occupy_browser_quota_slot(cx: &mut gpui::TestAppCont
     cx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(cx.debug_bounds("quota-gdrive").is_some());
 }
+
+#[gpui::test]
+fn navigation_buttons_keep_their_invoke_action(cx: &mut gpui::TestAppContext) {
+    let (app, ref mut cx) = cx.add_window_view(Desktop::fixture);
+    let mounts = app.update(cx, |s, _| list(&s.data["mounts"]).len());
+    assert!(mounts > 0);
+    cx.simulate_accessibility_activation();
+    for (page, extra) in [("Settings", "General"), ("Storage", "Personal Vault")] {
+        app.update(cx, |app, _| {
+            app.page = page;
+            app.section = "General";
+        });
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let tree = w.last_a11y_tree_update().unwrap();
+            for label in PAGES.into_iter().chain([extra]) {
+                let (_, node) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.role() == Role::Button && n.label() == Some(label))
+                    .unwrap_or_else(|| panic!("missing {label} on {page}"));
+                assert!(
+                    node.supports_action(gpui::AccessibleAction::Click),
+                    "{label}"
+                );
+                assert_eq!(node.is_selected(), None, "{label}");
+                let description = node.description().unwrap_or_default();
+                if PAGES.contains(&label) {
+                    assert_eq!(description.starts_with("Current"), label == page, "{label}");
+                }
+                if label == "Storage" {
+                    assert!(description.ends_with(&format!("{mounts} active")));
+                }
+            }
+        });
+    }
+}

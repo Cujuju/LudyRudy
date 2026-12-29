@@ -48,10 +48,7 @@ impl Desktop {
                 _ => 0,
             };
             rail = rail.child(
-                button_from(row().id(page).group(page), page)
-                    .into_div()
-                    .aria_selected(active)
-                    .when(count > 0, |d| d.aria_description(format!("{count} active")))
+                navigation_button(row().id(page).group(page), page, active, count)
                     .when(collapsed, |d| {
                         d.tooltip(move |_, cx| {
                             cx.new(|_| {

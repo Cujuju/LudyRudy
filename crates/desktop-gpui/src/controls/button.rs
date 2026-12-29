@@ -56,6 +56,22 @@ impl Theme {
     }
 }
 
+// AccessKit suppresses Invoke on buttons with selected state, even when false.
+pub(crate) fn navigation_button(
+    target: Stateful<Div>,
+    label: impl Into<SharedString>,
+    current: bool,
+    active_count: usize,
+) -> Stateful<Div> {
+    let button = button_from(target, label).into_div();
+    match (current, active_count) {
+        (false, 0) => button,
+        (true, 0) => button.aria_description("Current"),
+        (false, n) => button.aria_description(format!("{n} active")),
+        (true, n) => button.aria_description(format!("Current, {n} active")),
+    }
+}
+
 impl Desktop {
     // Shared focus, keyboard and accessibility behaviour. Callers add one hover style.
     pub(crate) fn pressable(
