@@ -154,10 +154,13 @@ impl Desktop {
                     }),
             );
         }
-        bar = bar.child(div().mr_4().when(!cfg!(target_os = "macos"), |d| {
-            d.ml_3().w_px().h(px(16.)).bg(t.border)
-        }));
-        if !cfg!(target_os = "macos") {
+        let controls = show_window_controls(window.window_decorations());
+        bar = bar.child(
+            div()
+                .mr_4()
+                .when(controls, |d| d.ml_3().w_px().h(px(16.)).bg(t.border)),
+        );
+        if controls {
             for (name, label, size) in [
                 ("minus", "Minimize", 15.),
                 (
@@ -207,4 +210,18 @@ impl Desktop {
         }
         bar
     }
+}
+
+fn show_window_controls(decorations: gpui::Decorations) -> bool {
+    !cfg!(target_os = "macos")
+        && !(cfg!(target_os = "linux") && decorations == gpui::Decorations::Server)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_window_controls_follow_decoration_mode() {
+    assert!(!show_window_controls(gpui::Decorations::Server));
+    assert!(show_window_controls(gpui::Decorations::Client {
+        tiling: Default::default(),
+    }));
 }
