@@ -375,6 +375,10 @@ impl Desktop {
                 .child(div().when(mono, |d| d.font_family(MONO)).child(value))
                 .into_any_element()
         });
-        self.preferences("About LudyRudy", None, rows.into())
+        self.preferences(
+            "About LudyRudy",
+            Some(self.chip("Built with Rust + GPUI")),
+            rows.into(),
+        )
     }
 }

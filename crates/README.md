@@ -36,7 +36,7 @@ The native profile stores the last page, setup guide dismissal, Browser columns 
 
 Run `pnpm package:native` to compile a versioned release and build the native platform installers in `dist`. Packaging uses Rust 1.100.1 and the project's Node toolchain. The existing installer builder wraps a prebuilt Rust payload. Neither Electron nor rclone ships in the native app. The Windows installer retains its own bytes as the seed for incremental updates. Linux uses the current AppImage and macOS uses the installed bundle.
 
-The Rust updater checks the selected stable or nightly feed, verifies the Ed25519 listing, authenticates the Brotli index and downloads only missing ranges. It verifies chunks and reconstructed files before handing off to NSIS or replacing the Unix app on exit. The publisher's signing key is separate from OS code signing. The demo and unversioned Cargo builds disable app updates.
+The Rust updater checks the selected stable or nightly feed, verifies the Ed25519 listing, authenticates the Brotli index and downloads only missing ranges. It verifies chunks and reconstructed files before handing off to NSIS or replacing the Unix app on exit. The publisher's signing key is separate from OS code signing. The demo and unpackaged Cargo builds disable app updates.
 
 ## Verification
 

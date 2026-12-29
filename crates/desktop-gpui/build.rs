@@ -1,4 +1,9 @@
-use std::{env, fs, path::PathBuf, process::Command};
+use std::{
+    env, fs,
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
 
 fn resource_compiler() -> PathBuf {
     if let Some(rc) = env::var_os("RC") {
@@ -24,6 +29,50 @@ fn git(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// Whether a commit subject matches `FEATURE_SUBJECT` in appVersion.ts.
+fn is_feature(subject: &str) -> bool {
+    let Some(rest) = subject.strip_prefix("feat") else {
+        return false;
+    };
+    let rest = match rest.strip_prefix('(') {
+        Some(scoped) => match scoped.split_once(')') {
+            Some((_, rest)) => rest,
+            None => return false,
+        },
+        None => rest,
+    };
+    rest.strip_prefix('!').unwrap_or(rest).starts_with(':')
+}
+
+/// The version from git history, matching `appVersion` in appVersion.ts.
+fn git_version() -> Option<String> {
+    let log = git(&["log", "--no-merges", "--format=%H %s", "HEAD"])?;
+    let features: Vec<&str> = log
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(_, subject)| is_feature(subject))
+        .map(|(hash, _)| hash)
+        .collect();
+    let mut revisions = String::from("HEAD\n");
+    for hash in &features {
+        revisions.push_str(&format!("^{hash}\n"));
+    }
+    // The list grows with history, so it goes through stdin.
+    let mut child = Command::new("git")
+        .args(["rev-list", "--no-merges", "--count", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(revisions.as_bytes()).ok()?;
+    let output = child.wait_with_output().ok()?;
+    let patches = String::from_utf8(output.stdout).ok()?;
+    output
+        .status
+        .success()
+        .then(|| format!("0.{}.{}", features.len(), patches.trim()))
+}
+
 /// The commit shown in Settings → About, matching `gitBuild` in appVersion.ts.
 fn build_id() -> String {
     // The reflog changes on every commit and checkout.
@@ -41,6 +90,12 @@ fn build_id() -> String {
 }
 
 fn main() {
+    // Packaging sets the version. Other builds derive the same one from git.
+    let version = env::var("LUDYRUDY_BUILD_VERSION")
+        .ok()
+        .or_else(git_version)
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+    println!("cargo:rustc-env=LUDYRUDY_VERSION={version}");
     println!("cargo:rustc-env=LUDYRUDY_BUILD_ID={}", build_id());
     println!("cargo:rerun-if-env-changed=LUDYRUDY_BUILD_VERSION");
     println!("cargo:rerun-if-env-changed=RC");
@@ -48,8 +103,6 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").unwrap() != "windows" {
         return;
     }
-    let version =
-        env::var("LUDYRUDY_BUILD_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
     assert_eq!(
         version
             .split('.')
