@@ -226,7 +226,19 @@ fn overlay_lifetime_and_style_changes(cx: &mut gpui::TestAppContext) {
         s.window.unwrap().0
     });
     let mut window = gpui::VisualTestContext::from_window(console, cx);
-    window.update(|w, cx| w.draw(cx).clear(cx));
+    window.simulate_accessibility_activation();
+    window.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let tree = w.last_a11y_tree_update().unwrap();
+        let labels: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::Button)
+            .map(|(_, n)| n.label().expect("unnamed console action"))
+            .collect();
+        assert!(labels.contains(&"Clear all notifications"));
+        assert!(labels.iter().any(|label| label.contains("sticky")));
+    });
     window.simulate_mouse_move(gpui::point(px(12.), px(12.)), None, Default::default());
     window.simulate_mouse_move(gpui::point(px(-5.), px(-5.)), None, Default::default());
     cx.run_until_parked();

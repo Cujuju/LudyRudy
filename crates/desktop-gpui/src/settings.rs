@@ -237,9 +237,7 @@ impl Desktop {
                 );
             }
             nav = nav.child(
-                button_from(row().id(format!("section-{label}")), label)
-                    .into_div()
-                    .aria_selected(active)
+                navigation_button(row().id(format!("section-{label}")), label, active, 0)
                     .h(px(40.))
                     .px_2()
                     .rounded_md()

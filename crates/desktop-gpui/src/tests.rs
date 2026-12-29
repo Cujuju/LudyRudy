@@ -133,6 +133,7 @@ fn drawer_confines_focus_and_escape_restores_it(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn provider_catalog_focuses_search_and_restores_its_opener(cx: &mut gpui::TestAppContext) {
     let (view, ref mut cx) = cx.add_window_view(Desktop::fixture);
+    cx.simulate_accessibility_activation();
     let draw = |cx: &mut gpui::VisualTestContext| {
         // The first draw moves focus. The second marks the focused field as active.
         cx.update(|w, cx| {
@@ -149,12 +150,52 @@ fn provider_catalog_focuses_search_and_restores_its_opener(cx: &mut gpui::TestAp
         cx.notify();
     });
     draw(cx);
+    let check = |cx: &mut gpui::VisualTestContext, drawer: bool, catalog: bool| {
+        cx.update(|w, _| {
+            let tree = w.last_a11y_tree_update().unwrap();
+            let visible = |label| {
+                let (id, _) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(label))
+                    .unwrap();
+                let mut current = id;
+                while let Some((parent, node)) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.children().contains(current))
+                {
+                    if node.is_hidden() {
+                        return false;
+                    }
+                    current = parent;
+                }
+                true
+            };
+            if catalog {
+                assert!(visible("Filter providers"));
+            }
+            if drawer {
+                assert_eq!(visible("Add remote"), !catalog);
+            }
+            for label in ["Storage", "New mount", "Restart"] {
+                assert_eq!(visible(label), !drawer, "{label}");
+            }
+            if frame::show_window_controls(w.window_decorations()) {
+                for label in ["Minimize", "Maximize", "Close"] {
+                    assert_eq!(visible(label), !catalog, "{label}");
+                }
+            }
+        })
+    };
+    check(cx, true, false);
     let opener = cx.update(|w, cx| w.focused(cx)).unwrap();
     view.update(cx, |s, cx| {
         s.view["catalog"] = json!(true);
         cx.notify();
     });
     draw(cx);
+    check(cx, true, true);
     cx.simulate_input("s3");
     view.update(cx, |s, _| {
         assert_eq!(s.value(crate::storage::CATALOG_FILTER), "s3");
@@ -166,6 +207,10 @@ fn provider_catalog_focuses_search_and_restores_its_opener(cx: &mut gpui::TestAp
         assert_eq!(view.read(cx).value(crate::storage::CATALOG_FILTER), "");
         assert!(opener.is_focused(w));
     });
+    check(cx, true, false);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    check(cx, false, false);
 }
 
 #[gpui::test]
