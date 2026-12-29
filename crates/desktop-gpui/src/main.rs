@@ -44,10 +44,9 @@ const PAGES: [&str; 6] = [
     "Settings",
 ];
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
-const VERSION: &str = match option_env!("LUDYRUDY_BUILD_VERSION") {
-    Some(version) => version,
-    None => env!("CARGO_PKG_VERSION"),
-};
+const VERSION: &str = env!("LUDYRUDY_VERSION");
+/// Packaging sets the build version. Plain Cargo builds must not install updates.
+const PACKAGED: bool = option_env!("LUDYRUDY_BUILD_VERSION").is_some();
 
 struct Desktop {
     updates: updates::Updater,

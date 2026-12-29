@@ -86,7 +86,7 @@ impl Desktop {
         if self.demo {
             return Err("The demo does not check for app updates.".into());
         }
-        if VERSION == "0.0.0" || cfg!(debug_assertions) {
+        if !PACKAGED || cfg!(debug_assertions) {
             return Err("The development build does not install updates.".into());
         }
         updates::available()
