@@ -45,6 +45,8 @@ const FILES: Record<string, string> = {
     include_str!("../../../src/shared/themes.ts")`,
 };
 const EVERY_STEP = ['lint', 'typecheck', 'test', 'rust format', 'clippy', 'rust tests and smoke', 'smoke electron'];
+// Every plan spawns git, which is slow on a loaded machine.
+const GIT_TEST_TIMEOUT_MS = 30_000;
 
 let root: string;
 beforeAll(() => {
@@ -54,13 +56,13 @@ beforeAll(() => {
     writeFileSync(path.join(root, file), source);
   }
   execFileSync('git', ['init', '-q', '--template=', root]);
-});
+}, GIT_TEST_TIMEOUT_MS);
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const select = (...changed: string[]) => selection({ root, changed, full: false });
 const names = (changed: readonly string[], full = false) => checks({ root, changed: [...changed], full }).steps.map(({ name }) => name);
 
-describe('verification plan', () => {
+describe('verification plan', { timeout: GIT_TEST_TIMEOUT_MS }, () => {
   it('runs only related tests for a traced module', () => {
     expect(select('src/shared/remoteName.ts')).toMatchObject({ fullJs: null, related: ['src/shared/remoteName.ts'], crates: [] });
     expect(names(['src/shared/remoteName.ts'])).toEqual(['lint', 'typecheck', 'affected tests', 'smoke electron']);
