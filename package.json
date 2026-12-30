@@ -36,14 +36,14 @@
     "site:build": "vite build site",
     "screenshots": "pnpm build:electron && node --conditions=cujuju-source scripts/demo/main.mts --screenshots"
   },
-  "packageManager": "pnpm@12.29.0",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": "^26.15.1"
   },
   "devDependencies": {
     "@cujuju/electron-demo-screenshots": "link:../solidjs-toolkit/packages/electron-demo-screenshots",
     "@types/node": "^26.6.12",
-    "electron": "46.0.0-beta.5",
+    "electron": "46.0.0-beta.8",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "eslint-plugin-comment-budget": "github:Cujuju/eslint-plugin-comment-budget",

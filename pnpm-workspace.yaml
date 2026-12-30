@@ -11,3 +11,17 @@ onlyBuiltDependencies:
 
 ignoredBuiltDependencies:
   - electron-winstaller
+
+# Parents whose declared ranges stop below the security fix. Scoped and bounded to the fixed major.
+overrides:
+  app-builder-lib>tar: ^8.2.2
+  # node-gyp 12 pipes into tar.extract(), which tar 8 removed.
+  '@electron/rebuild>node-gyp': ^13.2.0
+  app-builder-lib>minimatch: ^11.0.25
+  '@electron/universal>minimatch': ^11.0.25
+  babel-plugin-jsx-dom-expressions>parse5: ^8.1.1
+  eslint-plugin-solid>parse5: ^8.1.1
+
+# Exact version only; published 2026-12-29, inside the release-age window.
+minimumReleaseAgeExclude:
+  - electron@46.0.0-beta.8
