@@ -31,7 +31,7 @@ const CRATES = /^crates\/(?:core|desktop-gpui)\//;
 const MODULE = /(?<!\.d)\.[cm]?[jt]sx?$/;
 const TEST_FILE = /\.test\.[cm]?tsx?$|(?:^|\/)tests(?:\/|\.rs$)/;
 const RELEASE_TOOLING = /^scripts\/(?!demo\/)/;
-const CONTRACT_TESTS = 'scripts/contract/**';
+const CONTRACT_FOLDER = 'scripts/contract/';
 
 // Paths loaded at runtime, which Vitest's import graph cannot see.
 const RUNTIME_PATH = /(?:new URL\(|\bcreateRequire\([^()]*\)(?:\.resolve)?\(|\b(?:join|resolve)\(\s*import\.meta\.dirname\s*,)\s*(['"`])(\.{0,2}[\w./-]+)\1/g;
@@ -120,17 +120,16 @@ export function selection({ root, changed, full }: Context) {
 function vitest(name: string, args: string[]): Step {
   return {
     name,
-    command: [process.execPath, 'node_modules/vitest/vitest.mjs', ...args, `--exclude=${CONTRACT_TESTS}`, `--maxWorkers=${VITEST_WORKERS}`],
+    command: [process.execPath, 'node_modules/vitest/vitest.mjs', ...args, `--exclude=${CONTRACT_FOLDER}**`, `--maxWorkers=${VITEST_WORKERS}`],
   };
 }
 
-function rustSteps(crates: Crate[], smoke: boolean, full: boolean): Step[] {
+function rustSteps(crates: Crate[], smoke: boolean): Step[] {
   if (!crates.length) return [];
   const packages = crates.length > 1 ? ['--workspace'] : crates.flatMap((crate) => ['-p', crate]);
   const build = ['--locked', '--jobs', String(CARGO_JOBS)];
   const test = [...CARGO, 'test', ...packages, ...build, '--', `--test-threads=${CARGO_JOBS}`].join(' ');
-  // CI and --full smoke test the release build. A debug build is enough to render every page.
-  const run = [...CARGO, 'run', '-p', 'ludyrudy-gpui', ...(full ? ['--release'] : []), ...build, '--', '--smoke'].join(' ');
+  const run = [...CARGO, 'run', '-p', 'ludyrudy-gpui', '--release', ...build, '--', '--smoke'].join(' ');
   return [
     { name: 'rust format', command: [...CARGO, 'fmt', '--all', '--', '--check'], resources: 'light' },
     { name: 'clippy', prerequisite: true, resources: CARGO_JOBS, command: [...CARGO, 'clippy', ...packages, '--all-targets', ...build, '--', '-D', 'warnings'] },
@@ -139,13 +138,19 @@ function rustSteps(crates: Crate[], smoke: boolean, full: boolean): Step[] {
   ];
 }
 
+function relatedArgs(files: string[]) {
+  // `related` accepts zero tests, which would hide a changed test file that lost its cases.
+  const strict = files.some((file) => TEST_FILE.test(file) && !file.startsWith(CONTRACT_FOLDER));
+  return ['related', '--run', ...(strict ? ['--passWithNoTests=false'] : []), ...files.map((file) => `./${file}`)];
+}
+
 export default function checks(context: Context) {
   const { staticJs, fullJs, related, crates, smokeNative, smokeElectron } = selection(context);
   const steps: Step[] = [
     ...(staticJs ? [{ name: 'lint', command: 'pnpm run lint' }, { name: 'typecheck', command: 'pnpm run typecheck' }] : []),
     ...(fullJs ? [vitest('test', ['run'])]
-      : related.length ? [vitest('affected tests', ['related', '--run', ...related.map((file) => `./${file}`)])] : []),
-    ...rustSteps(crates, smokeNative, context.full),
+      : related.length ? [vitest('affected tests', relatedArgs(related))] : []),
+    ...rustSteps(crates, smokeNative),
     ...(smokeElectron ? [{ name: 'smoke electron', command: 'pnpm run smoke:electron' }] : []),
   ];
   // The runner rejects an empty plan, and a documentation change has nothing else to check.

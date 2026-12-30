@@ -29,6 +29,7 @@ const FILES: Record<string, string> = {
   'scripts/loaded.mjs': '',
   'scripts/release.test.ts': "new URL('./fetch-rclone.mjs', import.meta.url); createRequire(import.meta.url)('./loaded.mjs');",
   'scripts/releasePlan.mts': '',
+  'scripts/contract/rc-contract.test.ts': '',
   'scripts/demo/launch.mts': "const ROOT = resolve(import.meta.dirname, '../..');",
   'crates/cli/src/main.rs': '',
   'crates/core/src/rc.rs': 'const KEY: &str = include_str!("../../../resources/update-public-key.pem");',
@@ -63,6 +64,14 @@ describe('verification plan', () => {
   it('runs only related tests for a traced module', () => {
     expect(select('src/shared/remoteName.ts')).toMatchObject({ fullJs: null, related: ['src/shared/remoteName.ts'], crates: [] });
     expect(names(['src/shared/remoteName.ts'])).toEqual(['lint', 'typecheck', 'affected tests', 'smoke electron']);
+  });
+
+  it('fails when a changed test file has no tests left', () => {
+    const command = (file: string) => checks({ root, changed: [file], full: false }).steps.find(({ name }) => name === 'affected tests')?.command;
+    expect(command('src/main/paths.test.ts')).toContain('--passWithNoTests=false');
+    // These have no matching test in the default suite, which is not a failure.
+    expect(command('src/shared/remoteName.ts')).not.toContain('--passWithNoTests=false');
+    expect(command('scripts/contract/rc-contract.test.ts')).not.toContain('--passWithNoTests=false');
   });
 
   it('starts no app for tests or release tooling', () => {
